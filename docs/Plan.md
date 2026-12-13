@@ -101,11 +101,11 @@
   - **目标**：配置 `vite-plugin-pwa`（`short_name: "Thoth"`、180×180 & 512×512 图标），确保仅缓存静态资源与音频，不跨账号缓存私有 `/api/*` 响应。
   - **Allowed Files**：`frontend/vite.config.ts`, `frontend/public/`
   - **Verify**：`npm run build` 生成合法 `manifest.webmanifest` 与 Service Worker。
-- [~] **4.2** **多阶段镜像与生产 3 容器编排**
+- [x] **4.2** **多阶段镜像与生产 3 容器编排**
   - **目标**：编写 `.dockerignore`、多阶段 `deploy/Dockerfile`、`deploy/docker-compose.yml`（`../data/` 挂载校验）与 `deploy/Caddyfile`（HTTPS、前端静态、`/audio/*:ro` 缺失返回 404、`Range` 支持、`/api/*` 反代）。
   - **Allowed Files**：`.dockerignore`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`
   - **Verify**：`docker compose -f deploy/docker-compose.yml config` 与本地 `docker build` 成功。
-- [ ] **4.3** **运维文档与 `pg_dump` 备份方案**
+- [~] **4.3** **运维文档与 `pg_dump` 备份方案**
   - **目标**：编写 `deploy/DEPLOY.md` 与定期备份脚本，说明环境变量配置、首次部署与升级重启持久化验证步骤。
   - **Allowed Files**：`deploy/DEPLOY.md`, `deploy/backup.sh`
   - **Verify**：脚本语法检查通过，停在 **Gate 4** 等生产验证签收。

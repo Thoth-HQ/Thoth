@@ -1,0 +1,29 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		header ?Cache-Control "no-store"
+		reverse_proxy thoth-backend:8080
+	}
+
+	handle_path /audio/* {
+		root * /data/audio
+		@missing not file
+		header @missing Cache-Control "no-store"
+		@existing file
+		header @existing Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /srv
+		route {
+			try_files {path} /index.html
+			@nocache path /index.html /sw.js /registerSW.js /manifest.webmanifest
+			header @nocache Cache-Control "no-cache"
+			@immutable path /assets/* /wallpapers/* /icons/*
+			header @immutable Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+	}
+}
