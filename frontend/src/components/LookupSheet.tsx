@@ -1,0 +1,142 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ApiError, lookupAudio, lookupWord } from '../api/client'
+import { audioPlayer } from '../audio/player'
+import type { LookupResult } from '../types/api'
+import { AudioStatus } from './AudioStatus'
+import { Icon } from './Icons'
+import { useLoad } from './LoadState'
+import { articleBadge, Senses } from './WordDetail'
+
+type Props = { token: string; onClose: () => void }
+
+export function LookupSheet({ token, onClose }: Props) {
+  return <Dialog key={token} token={token} onClose={onClose} />
+}
+
+function Dialog({ token, onClose }: Props) {
+  const [query, setQuery] = useState(token)
+  const ref = useRef<HTMLDialogElement>(null)
+  const title = useId()
+  const closed = useRef(false)
+  const close = useCallback(() => {
+    if (closed.current) return
+    closed.current = true
+    onClose()
+  }, [onClose])
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const dialog = ref.current!
+    if (dialog.showModal) dialog.showModal()
+    else dialog.open = true
+    dialog.querySelector('button')?.focus()
+    return () => {
+      dialog.close?.()
+      previous?.focus?.()
+    }
+  }, [])
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [close])
+
+  return (
+    <dialog role="dialog" aria-modal="true" aria-labelledby={title} ref={ref} onCancel={event => {
+      event.preventDefault()
+      close()
+    }} onClick={event => {
+      if (event.target === event.currentTarget) close()
+    }}
+      className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none bg-transparent text-[var(--ink)] backdrop:bg-black/25">
+      <section className="frost frost-strong absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[72dvh] max-w-2xl flex-col rounded-t-lg p-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <div aria-hidden="true" className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
+        <header className="flex items-center justify-between gap-3">
+          <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">查词 {query}</h2>
+          <button type="button" aria-label="关闭" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
+        </header>
+        <Result key={query} query={query} select={setQuery} />
+      </section>
+    </dialog>
+  )
+}
+
+function Result({ query, select }: { query: string; select: (query: string) => void }) {
+  const load = useCallback(async () => {
+    try {
+      return await lookupWord(query)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null
+      throw error
+    }
+  }, [query])
+  const { data, failed, retry } = useLoad(load)
+  if (failed) return <p role="alert" className="text-[var(--accent-danger)]">查词失败 <button type="button" className="underline" onClick={retry}>重试</button></p>
+  if (data === undefined) return <p role="status">正在查词</p>
+  if (!data) return <p role="status">词典未收录该词形</p>
+  return (
+    <div className="space-y-3 overflow-y-auto overscroll-contain wrap-anywhere">
+      <div className="flex flex-wrap items-center gap-2">
+        {data.article && <span className={articleBadge}>{data.article}</span>}
+        <h3 lang="nl" className="text-2xl font-bold">{data.lemma}</h3>
+        {data.ipa}
+        <Pronunciation result={data} />
+      </div>
+      {data.in_words && data.senses && <Senses senses={data.senses} />}
+      {data.entries?.map((entry, i) => <div key={i} lang="en">
+        <p className="text-sm font-semibold text-[var(--ink-muted)]">{entry.pos} {entry.article} {entry.ipa}</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed">{entry.senses.map((sense, j) => <li key={j}>{sense}</li>)}</ul>
+      </div>)}
+      {!!data.alternatives?.length && <div className="border-t border-black/10 pt-3">
+        <p className="text-sm text-[var(--ink-muted)]">相关词形</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {data.alternatives.map(lemma => <button type="button" key={lemma} lang="nl"
+            className="min-h-[36px] min-w-0 rounded-pill border border-black/10 bg-white/75 px-3 py-1 text-sm font-medium"
+            onClick={() => select(lemma)}>{lemma}</button>)}
+        </div>
+      </div>}
+    </div>
+  )
+}
+
+function Pronunciation({ result }: { result: LookupResult }) {
+  const [url, setUrl] = useState(result.audio_url)
+  const [status, setStatus] = useState<'ready' | 'loading' | 'missing'>('ready')
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      audioPlayer.stop()
+    }
+  }, [])
+
+  async function play() {
+    audioPlayer.unlock()
+    if (url) return audioPlayer.play(url)
+    setStatus('loading')
+    try {
+      const audio = await lookupAudio(result.lemma)
+      if (!active.current) return
+      if (audio.available && audio.audio_url) {
+        setUrl(audio.audio_url)
+        setStatus('ready')
+        return audioPlayer.play(audio.audio_url)
+      }
+      setStatus('missing')
+    } catch {
+      if (active.current) setStatus('missing')
+    }
+  }
+
+  return status === 'missing' ? <span role="status">暂无在线发音</span> :
+    <>
+      <button type="button" aria-label={'播放 ' + result.lemma} disabled={status === 'loading'} className="grid place-items-center disabled:opacity-50"
+        onClick={play}><Icon name="sound" /></button>
+      <AudioStatus url={url} />
+    </>
+}

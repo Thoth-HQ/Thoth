@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 2 已签收（Gate 2 Signed Off），待启动 Phase 3（React PWA 前端）**。  
+> **当前状态**：**Phase 3 前置自检全部通过，当前暂停于 Gate 3 等待 Reviewer 真机与桌面验收签收**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `DONE` | Gate 1 · Signed Off |
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
-| **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `PENDING` | Gate 3 · Locked |
+| **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `IN_REVIEW` | Gate 3 · Awaiting Sign-off |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `PENDING` | Gate 4 · Locked |
 | **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
 
@@ -71,23 +71,23 @@
 
 ## Phase 3：React PWA 前端与视觉验收
 
-- [ ] **3.1** **Vite 脚手架、代理与 Anti-Slop 令牌基座**
+- [x] **3.1** **Vite 脚手架、代理与 Anti-Slop 令牌基座**
   - **目标**：初始化 Vite + React + TS + Tailwind，配置 `server.host = true` 及 `/api`、`/audio` 代理至 `:8080`；配置 iOS `viewport-fit=cover`、`100dvh` 安全区样式、固定圆角/字重令牌与 `.unslop-anything/chart.md` 品牌豁免。
   - **Allowed Files**：`frontend/`, `.unslop-anything/chart.md`
   - **Verify**：`npx tsc --noEmit` 通过。
-- [ ] **3.2** **前端 3 个纯 TS 深模块与单元测试**
+- [x] **3.2** **前端 3 个纯 TS 深模块与单元测试**
   - **目标**：实现 `src/audio/player.ts`（全局唯一 `<audio>` 与手势解锁）、`src/session/learnMachine.ts`（3 点状态机、错词保 `stage`、插队与本地撤销）、`src/api/client.ts`。
   - **Allowed Files**：`frontend/src/audio/`, `frontend/src/session/`, `frontend/src/api/`
   - **Verify**：`npx vitest run` 覆盖状态机与撤销边界全部通过。
-- [ ] **3.3** **登录、首页、词书生词本与统计设置页**
+- [x] **3.3** **登录、首页、词书生词本与统计设置页**
   - **目标**：按概念图实现登录页（受 `allow_registration` 控制）、首页（全屏画作 + `签到` 卡含 `streak` + `Learn`/`Review` + 3 图标底栏）、词书计划与生词本/熟词页、统计页，严禁露出技术/环境词汇。
   - **Allowed Files**：`frontend/src/pages/`, `frontend/src/components/`, `frontend/public/wallpapers/`
   - **Verify**：`npx tsc --noEmit && npm run build` 零报错。
-- [ ] **3.4** **Learn 3 点流程、兼类共存详情四 Tab、点词浮层与 Review**
+- [x] **3.4** **Learn 3 点流程、兼类共存详情四 Tab、点词浮层与 Review**
   - **目标**：实现 Stage 0（`pos + concise English` 四选一）、Stage 1–2（可分动词多段高亮 + 无错「提示一下」）、详情页（名动兼类独立共存 + 底部四 Tab + `下一词`/`记错了`）、Review 评分与 Kaikki 点词底部毛玻璃浮层。
   - **Allowed Files**：`frontend/src/pages/`, `frontend/src/components/`
   - **Verify**：`npx tsc --noEmit && npm run build` 零报错。
-- [ ] **3.5** **`unslop-anything` 扫描与 Playwright 视口验收**
+- [x] **3.5** **`unslop-anything` 扫描与 Playwright 视口验收**
   - **目标**：运行 `detect.js` 确认零非豁免告警，使用 `webapp-testing` Playwright 验证 `402×874` / `375` / `1280` 布局、无横向滚动与核心交互路径。
   - **Allowed Files**：`frontend/`
   - **Verify**：`detect.js` 零非豁免命中、`npm run build` 通过、提供局域网预览 URL，停在 **Gate 3**。
@@ -134,6 +134,6 @@
 |---|---|---|---|
 | Gate 1 (Phase 1) | `Signed Off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
 | Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
-| Gate 3 (Phase 3) | `Pending` | — | — |
+| Gate 3 (Phase 3) | `Awaiting Sign-off` | — | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
 | Gate 4 (Phase 4) | `Pending` | — | — |
 | Gate 5 (Phase 5) | `Pending` | — | — |

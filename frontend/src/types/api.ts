@@ -1,0 +1,246 @@
+export interface HealthResponse {
+  status: string
+  db: string
+  allow_registration: boolean
+}
+
+export interface User {
+  id: number
+  email: string
+  display_name: string
+  role: string
+  created_at: string
+}
+
+export interface AuthResult {
+  token: string
+  user: User
+}
+
+export interface ActiveDeck {
+  id: number
+  slug: string
+  name: string
+  daily_new_limit: number
+  daily_review_limit: number
+  hide_article_before_answer: boolean
+}
+
+export interface DeckSummary extends ActiveDeck {
+  description: string
+  total_words: number
+  learned_words: number
+  mastered_words: number
+  is_active: boolean
+}
+
+export type DeckSettingsPatch = Partial<Pick<DeckSummary,
+  'daily_new_limit' | 'daily_review_limit' | 'hide_article_before_answer' | 'is_active'
+>>
+
+export interface HomeSummary {
+  active_deck: ActiveDeck
+  learn_remaining: number
+  review_due: number
+  today_learned: number
+  today_reviewed: number
+  checked_in_today: boolean
+  streak_days: number
+}
+
+export interface Conjugations {
+  is_separable: boolean
+  auxiliary: 'hebben' | 'zijn' | 'hebben/zijn'
+  present_sg: string
+  past_sg: string
+  past_pl: string
+  past_participle: string
+}
+
+export interface WordSense {
+  pos: string
+  nl: string
+  en: string
+  article?: string | null
+  is_reflexive?: boolean
+}
+
+export interface WordExample {
+  id: number
+  nl: string
+  target_forms: string[]
+  en: string
+  audio_url: string | null
+}
+
+export interface Collocation {
+  phrase: string
+  en: string
+}
+
+export interface Derivative {
+  word: string
+  pos: string
+  en: string
+}
+
+export interface Morphology {
+  parts: { piece: string; type: string; meaning: string }[]
+  summary: string
+}
+
+export interface Synonym extends Derivative {
+  nuance: string
+}
+
+export type WordStatus = 'new' | 'learned' | 'mastered'
+
+export interface Word {
+  id: number
+  lemma: string
+  syllables: string | null
+  variants: string[]
+  is_reflexive: boolean
+  ipa: string | null
+  pos: string
+  poses: string[]
+  article: string | null
+  plural: string | null
+  conjugations: Conjugations | null
+  senses: WordSense[]
+  examples: WordExample[]
+  collocations: Collocation[] | null
+  derivatives: Derivative[] | null
+  morphology: Morphology | null
+  synonyms: Synonym[] | null
+  audio_word_url: string | null
+  status: WordStatus
+  is_favorite: boolean
+  due_at: string | null
+  reps: number
+  lapses: number
+}
+
+export interface Choice {
+  word_id: number
+  pos: string
+  en: string
+}
+
+export interface LearnItem {
+  word: Word
+  choices: Choice[]
+}
+
+export interface LearnSessionResult {
+  deck: ActiveDeck
+  hide_article_before_answer: boolean
+  daily_new_limit: number
+  today_learned: number
+  items: LearnItem[]
+}
+
+interface ProgressResult {
+  word_id: number
+  status: WordStatus
+  due_at: string
+  reps: number
+  lapses: number
+}
+
+export interface GraduateResult extends ProgressResult {
+  already_graduated: boolean
+}
+
+export interface IntervalPreview {
+  due_at: string
+  interval_seconds: number
+  label: string
+}
+
+export type ReviewRating = 'good' | 'hard' | 'again'
+export type IntervalsPreview = Record<ReviewRating, IntervalPreview>
+
+export interface ReviewItem {
+  word: Word
+  intervals: IntervalsPreview
+}
+
+export interface ReviewSessionResult {
+  daily_review_limit: number
+  today_reviewed: number
+  items: ReviewItem[]
+}
+
+export interface ReviewResult extends ProgressResult {
+  already_reviewed: boolean
+}
+
+export type WordListFilter = 'favorites' | 'mastered' | 'learned'
+
+export interface WordListResult {
+  items: Word[]
+  total: number
+  page: number
+  limit: number
+}
+
+export interface WordFlagsPatch {
+  is_favorite?: boolean
+  mastered?: boolean
+}
+
+export interface WordFlagsResult {
+  word_id: number
+  status: WordStatus
+  is_favorite: boolean
+}
+
+export interface Checkin {
+  date: string
+  learned_count: number
+  reviewed_count: number
+}
+
+export interface Totals {
+  learned: number
+  mastered: number
+  favorites: number
+}
+
+export interface StatsResult {
+  checkins: Checkin[]
+  streak_days: number
+  totals: Totals
+  decks: DeckSummary[]
+}
+
+export interface DictPOSEntry {
+  pos: string
+  article: string | null
+  ipa: string | null
+  senses: string[]
+}
+
+export interface LookupResult {
+  query: string
+  lemma: string
+  in_words: boolean
+  word_id?: number
+  article?: string
+  plural?: string
+  ipa?: string
+  pos?: string
+  poses?: string[]
+  senses?: WordSense[]
+  entries?: DictPOSEntry[]
+  audio_url?: string
+  alternatives?: string[]
+}
+
+export interface LookupAudioResult {
+  lemma: string
+  audio_url: string
+  available: boolean
+  cached: boolean
+}
