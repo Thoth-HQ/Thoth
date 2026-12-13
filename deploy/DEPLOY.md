@@ -122,3 +122,55 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d --no-build
 ```
 
 保留 `data/pgdata/`、`data/audio/` 和 Caddy 证书卷。宿主机共享反向代理部署时，在上述 `pull` 与 `up` 命令中保留 `-f deploy/docker-compose.proxy.yml`。升级后重复第 4 节验证。
+
+## 7. CI/CD 自动构建与发布
+
+### 7.1 触发条件与镜像
+
+- `.github/workflows/ci.yml` 在面向 `master` 的 PR、推送至 `master` 和手动运行时执行 Go 编译、静态检查、数据库集成与竞态测试、前端类型检查、测试、PWA 构建及 Compose、镜像与 Caddy 配置校验。
+- `.github/workflows/deploy.yml` 仅在 `master` **推送**的 CI 成功后自动构建该次 CI 的提交。PR 和手动运行的 CI 不触发发布。推送 `v*` 标签或手动运行 Deploy 可独立触发发布。
+- 构建产物为 `ghcr.io/<owner>/thoth-backend` 和 `ghcr.io/<owner>/thoth-web`（小写所有者，`linux/amd64`）。默认部署 `sha-<提交 SHA 前 12 位>`。构建 `master` 时同时发布 `latest`，推送版本标签时同时发布同名标签。手动运行时留空 `image_tag` 构建所选提交，填写已有标签时跳过构建和推送。
+
+### 7.2 部署配置
+
+VPS 按第 1–3 节完成初始化。部署账号需有 Docker 权限、部署目录写权限及 `.env` 读取权限。Compose 文件由 VPS 保管，变更时需单独更新。仓库的 `GITHUB_TOKEN` 需对两个 GHCR 包有写权限。
+
+GitHub 仓库 **Settings → Secrets and variables → Actions** 配置如下。
+
+| 类型 | 名称 | 必填 | 用途或默认值 |
+|---|---|---|---|
+| Secret | `DEPLOY_HOST` | 是 | SSH 主机名，如 `example.com` |
+| Secret | `DEPLOY_USER` | 是 | SSH 部署账号 |
+| Secret | `DEPLOY_SSH_KEY` | 是 | 专用 Ed25519 私钥全文，支持非交互登录 |
+| Secret | `DEPLOY_SSH_KNOWN_HOSTS` | 是 | 已核验的主机公钥记录，需匹配主机名及端口 |
+| Secret | `GHCR_READ_USER` | 否 | 私有镜像拉取账号，与令牌成对配置 |
+| Secret | `GHCR_READ_TOKEN` | 否 | 具有两个包读取权限的令牌（`read:packages`） |
+| Variable | `DEPLOY_PATH` | 是 | VPS 部署根目录绝对路径，如 `/opt/thoth` |
+| Variable | `DEPLOY_HEALTH_URL` | 是 | 从 VPS 可访问的探活地址，如 `https://example.com/api/health` |
+| Variable | `DEPLOY_PORT` | 否 | SSH 端口，范围 1–65535，默认 `22` |
+| Variable | `DEPLOY_COMPOSE_FILES` | 否 | 默认 `-f deploy/docker-compose.yml`，仅接受成对的 `-f` 和相对 YAML 路径 |
+
+共享反代部署须将 `DEPLOY_COMPOSE_FILES` 设为 `-f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml`，与第 3.1 节保持一致。
+
+在可信环境生成专用密钥并采集主机公钥，`DEPLOY_PORT` 与仓库变量保持一致。
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/thoth_deploy
+ssh-keyscan -p "${DEPLOY_PORT:-22}" -t ed25519 example.com > ~/.ssh/thoth_known_hosts
+ssh-keygen -lf ~/.ssh/thoth_known_hosts
+```
+
+通过 VPS 控制台执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 核对指纹。确认一致后安装部署公钥，将 `~/.ssh/thoth_known_hosts` 内容存入 `DEPLOY_SSH_KNOWN_HOSTS`，将 `~/.ssh/thoth_deploy` 内容存入 `DEPLOY_SSH_KEY`。
+
+```bash
+ssh-copy-id -i ~/.ssh/thoth_deploy.pub -p "${DEPLOY_PORT:-22}" \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/thoth_known_hosts" deploy@example.com
+```
+
+### 7.3 验证与回滚
+
+Deploy 串行执行。SSH 会话记录旧镜像引用，先拉取两个目标镜像。拉取失败时保留原配置和容器。拉取成功后原子更新 `.env` 中的两个镜像引用，执行 `up -d --no-build`。每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。启动或探活失败时输出容器状态和后端最近 40 行日志，需手动回滚。
+
+回滚前确认旧版与当前数据库结构兼容。在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`，仅填写标签。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
+
+离线 ETL（`scripts/enrich_words.py`、`scripts/generate_tts.py`）和 Phase 5 公共表及音频同步（`scripts/sync_public.sh`、`rsync`）均为手动操作，排除在 CI/CD 之外。
