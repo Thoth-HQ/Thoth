@@ -1,0 +1,77 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	_ "time/tzdata"
+	"unicode/utf8"
+)
+
+type Config struct {
+	DatabaseURL       string
+	Port              string
+	AppTZ             string
+	Location          *time.Location
+	JWTSecret         string
+	AllowRegistration bool
+	SeedAdminEmail    string
+	SeedAdminPassword string
+	AudioDir          string
+	AzureSpeechKey    string
+	AzureSpeechRegion string
+	TTSVoice          string
+}
+
+func (Config) String() string   { return "Config{redacted}" }
+func (Config) GoString() string { return "Config{redacted}" }
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func Load() (Config, error) {
+	c := Config{
+		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		Port:              env("PORT", "8080"),
+		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
+		JWTSecret:         os.Getenv("JWT_SECRET"),
+		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
+		SeedAdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
+		AudioDir:          env("AUDIO_DIR", "./data/audio"),
+		AzureSpeechKey:    os.Getenv("AZURE_SPEECH_KEY"),
+		AzureSpeechRegion: env("AZURE_SPEECH_REGION", "westeurope"),
+		TTSVoice:          env("TTS_VOICE", "nl-NL-ColetteNeural"),
+	}
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		return Config{}, errors.New("DATABASE_URL is required")
+	}
+	port, err := strconv.ParseUint(c.Port, 10, 16)
+	if err != nil || port == 0 {
+		return Config{}, errors.New("PORT must be between 1 and 65535")
+	}
+	c.Location, err = time.LoadLocation(c.AppTZ)
+	if err != nil {
+		return Config{}, errors.New("invalid APP_TZ")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(c.JWTSecret)) < 16 {
+		return Config{}, errors.New("JWT_SECRET requires at least 16 characters")
+	}
+	c.AllowRegistration, err = strconv.ParseBool(env("ALLOW_REGISTRATION", "false"))
+	if err != nil {
+		return Config{}, errors.New("ALLOW_REGISTRATION must be boolean")
+	}
+	if c.SeedAdminEmail == "" && c.SeedAdminPassword != "" {
+		return Config{}, errors.New("SEED_ADMIN_PASSWORD requires SEED_ADMIN_EMAIL")
+	}
+	password := strings.TrimSpace(c.SeedAdminPassword)
+	if c.SeedAdminEmail != "" && (password == "changeme" || utf8.RuneCountInString(password) < 8) {
+		return Config{}, errors.New("SEED_ADMIN_PASSWORD requires at least 8 characters and cannot be a placeholder")
+	}
+	return c, nil
+}
