@@ -114,11 +114,11 @@
 
 ## Phase 4.5：CI/CD 质量门禁与 GHCR 自动发布流水线
 
-- [~] **4.5.1** **GitHub Actions CI 质量门禁（`.github/workflows/ci.yml`）**
+- [x] **4.5.1** **GitHub Actions CI 质量门禁（`.github/workflows/ci.yml`）**
   - **目标**：针对 `master` 分支 PR/Push 自动执行后端静态编译/`go vet`/`go test -race`（挂载 `postgres:16` service）、前端 `tsc`/`vitest`/`vite build`（含 PWA 产物）及 `docker compose -f deploy/docker-compose.yml config` 与镜像构建校验。
   - **Allowed Files**：`.github/workflows/ci.yml`, `backend/internal/db/testdata/ci_seed.sql`
   - **Verify**：GitHub Actions CI 全绿通过。
-- [ ] **4.5.2** **GHCR 镜像发布与 VPS 自动部署（`.github/workflows/deploy.yml`）**
+- [~] **4.5.2** **GHCR 镜像发布与 VPS 自动部署（`.github/workflows/deploy.yml`）**
   - **目标**：CI 通过后（或手动/打 `v*` Tag）构建推送 `backend` 与 `web` 镜像至 GHCR，SSH 登录生产 VPS 执行 `docker compose pull && docker compose up -d` 并探活 `/api/health`；明确将离线 LLM/TTS 与 Phase 5 公共表同步脚本排除在 CI/CD 之外。
   - **Allowed Files**：`.github/workflows/deploy.yml`, `deploy/DEPLOY.md`
   - **Verify**：验证改一行代码自动发布后 `data/pgdata` 与 `data/audio` 持久化无损、HTTPS 与 `/api/health` 正常，停在 **Gate 4.5**。
