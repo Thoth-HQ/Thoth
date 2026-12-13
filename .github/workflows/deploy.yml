@@ -1,0 +1,247 @@
+name: Deploy
+
+# 离线 LLM/TTS（scripts/enrich_words.py、scripts/generate_tts.py）及 Phase 5
+# 公共表和音频同步（scripts/sync_public.sh、rsync）仅手动执行。
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "指定已有 GHCR 标签重新部署或回滚，跳过构建。留空时构建所选提交。"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'master') }}
+    runs-on: ubuntu-latest
+    outputs:
+      backend_image: ${{ steps.images.outputs.backend_image }}
+      web_image: ${{ steps.images.outputs.web_image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve image references
+        id: images
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TAG="${IMAGE_TAG:-sha-${TARGET_SHA:0:12}}"
+          alias_tag=""
+          if [[ -z "$IMAGE_TAG" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+              alias_tag="$GITHUB_REF_NAME"
+            elif [[ "$GITHUB_EVENT_NAME" == workflow_run || "$GITHUB_REF" == refs/heads/master ]]; then
+              alias_tag=latest
+            fi
+          fi
+          for tag in "$TAG" "${alias_tag:-$TAG}"; do
+            if [[ ! "$tag" =~ ^[A-Za-z0-9._-]{1,128}$ || "$tag" == . || "$tag" == .. ]]; then
+              echo "::error::Invalid image tag"
+              exit 1
+            fi
+          done
+          for target in backend web; do
+            image="ghcr.io/${OWNER}/thoth-${target}"
+            echo "${target}_image=$image:$TAG" >> "$GITHUB_OUTPUT"
+            echo "${target}_tags=$image:$TAG${alias_tag:+,$image:$alias_tag}" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: docker/login-action@v3
+        if: inputs.image_tag == ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.image_tag == ''
+      - name: Publish backend
+        if: inputs.image_tag == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: backend
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.images.outputs.backend_tags }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+      - name: Publish web
+        if: inputs.image_tag == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: web
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.images.outputs.web_tags }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Deploy via OpenSSH
+        env:
+          NEW_BACKEND_IMAGE: ${{ needs.publish.outputs.backend_image }}
+          NEW_WEB_IMAGE: ${{ needs.publish.outputs.web_image }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          GHCR_READ_USER: ${{ secrets.GHCR_READ_USER }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_COMPOSE_FILES: ${{ vars.DEPLOY_COMPOSE_FILES || '-f deploy/docker-compose.yml' }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::Missing or invalid $1" >&2; exit 1; }
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS \
+                      DEPLOY_PATH DEPLOY_HEALTH_URL NEW_BACKEND_IMAGE NEW_WEB_IMAGE; do
+            [[ ${!name} =~ [^[:space:]] ]] || fail "$name"
+          done
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || fail DEPLOY_USER
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9:][a-zA-Z0-9.:-]*$ ]] || fail DEPLOY_HOST
+          [[ "$DEPLOY_PATH" == /* ]] || fail DEPLOY_PATH
+          [[ "$DEPLOY_HEALTH_URL" =~ ^https?://[^[:space:]]+$ ]] || fail DEPLOY_HEALTH_URL
+          PORT="$DEPLOY_PORT"
+          [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || fail DEPLOY_PORT
+          (( 10#$PORT >= 1 && 10#$PORT <= 65535 )) || fail DEPLOY_PORT
+          if [[ -n "$GHCR_READ_USER" || -n "$GHCR_READ_TOKEN" ]]; then
+            [[ -n "$GHCR_READ_USER" ]] || fail GHCR_READ_USER
+            [[ -n "$GHCR_READ_TOKEN" ]] || fail GHCR_READ_TOKEN
+          fi
+          compose_pair='-f[ ]+([a-zA-Z0-9_][a-zA-Z0-9_.-]*/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.ya?ml'
+          compose_pattern="^$compose_pair([ ]+$compose_pair)*$"
+          [[ "$DEPLOY_COMPOSE_FILES" =~ $compose_pattern ]] || fail DEPLOY_COMPOSE_FILES
+
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/thoth-ssh.XXXXXXXX")
+          echo "SSH_DIR=$ssh_dir" >> "$GITHUB_ENV"
+          KEY_FILE="$ssh_dir/key"
+          KNOWN_HOSTS_FILE="$ssh_dir/known_hosts"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          chmod 600 "$KEY_FILE" "$KNOWN_HOSTS_FILE"
+          unset DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS
+
+          remote_script=$(cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          for name in NEW_BACKEND_IMAGE NEW_WEB_IMAGE DEPLOY_PATH DEPLOY_HEALTH_URL \
+                      DEPLOY_COMPOSE_FILES GHCR_USER GHCR_TOKEN; do
+            IFS= read -r -d '' "$name"
+          done
+          read -r -a COMPOSE_ARGS <<< "$DEPLOY_COMPOSE_FILES"
+          compose() { docker compose --env-file .env "${COMPOSE_ARGS[@]}" "$@"; }
+
+          tmp_env=""
+          auth_dir=""
+          cleanup() {
+            if [[ -n "$tmp_env" ]]; then rm -f -- "$tmp_env"; fi
+            if [[ -n "$auth_dir" ]]; then rm -rf -- "$auth_dir"; fi
+          }
+          trap cleanup EXIT
+          if [[ -n "$GHCR_TOKEN" ]]; then
+            auth_dir=$(mktemp -d)
+            export DOCKER_CONFIG="$auth_dir"
+            printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          fi
+          unset GHCR_USER GHCR_TOKEN
+
+          cd "$DEPLOY_PATH"
+          [[ -f .env && -r .env ]] || { echo "Missing or unreadable .env" >&2; exit 1; }
+          command -v curl >/dev/null || { echo "Missing curl" >&2; exit 1; }
+          sed -nE 's/^[[:blank:]]*(export[[:blank:]]+)?(THOTH_(BACKEND|WEB)_IMAGE)[[:blank:]]*=[[:blank:]]*["\x27]?([a-zA-Z0-9_./:@-]+).*/Previous \2=\4/p' .env
+          export THOTH_BACKEND_IMAGE="$NEW_BACKEND_IMAGE" THOTH_WEB_IMAGE="$NEW_WEB_IMAGE"
+          compose pull thoth-backend thoth-caddy
+
+          tmp_env=$(mktemp ./.env.XXXXXXXX)
+          awk '
+            BEGIN {
+              image["THOTH_BACKEND_IMAGE"] = ENVIRON["THOTH_BACKEND_IMAGE"]
+              image["THOTH_WEB_IMAGE"] = ENVIRON["THOTH_WEB_IMAGE"]
+            }
+            /^[[:blank:]]*(export[[:blank:]]+)?THOTH_(BACKEND|WEB)_IMAGE[[:blank:]]*=/ {
+              match($0, /THOTH_(BACKEND|WEB)_IMAGE/)
+              key = substr($0, RSTART, RLENGTH)
+              suffix = match($0, /[[:blank:]]+#.*$|\r$/) ? substr($0, RSTART) : ""
+              print key "=" image[key] suffix
+              seen[key] = 1
+              next
+            }
+            { print }
+            END { for (key in image) if (!(key in seen)) print key "=" image[key] }
+          ' .env > "$tmp_env"
+          chmod 600 "$tmp_env"
+          mv -f -- "$tmp_env" .env
+          tmp_env=""
+          diagnostics() {
+            compose ps || true
+            compose logs --tail=40 thoth-backend || true
+          }
+          compose up -d --no-build || { diagnostics; exit 1; }
+
+          health_ok() {
+            local body
+            body=$(curl -fsS --max-time 5 -- "$DEPLOY_HEALTH_URL") || return 1
+            if command -v jq >/dev/null 2>&1; then
+              printf '%s' "$body" | jq -e '.status == "ok" and .db == "ok"' >/dev/null 2>&1
+            elif command -v python3 >/dev/null 2>&1; then
+              printf '%s' "$body" | python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and d.get("status") == "ok" and d.get("db") == "ok" else 1)' >/dev/null 2>&1
+            else
+              printf '%s\n' "$body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' &&
+                printf '%s\n' "$body" | grep -Eq '"db"[[:space:]]*:[[:space:]]*"ok"'
+            fi
+          }
+
+          for ((attempt=1; attempt<=30; attempt++)); do
+            next=$((SECONDS + 2))
+            if health_ok; then
+              exit 0
+            fi
+            delay=$((next - SECONDS))
+            if (( delay > 0 )); then sleep "$delay"; fi
+          done
+          echo "Health check failed" >&2
+          diagnostics
+          exit 1
+          REMOTE
+          )
+          # 远端命令只含静态脚本。所有参数及凭据均通过标准输入按 NUL 分隔传输。
+          printf '%s\0' "$NEW_BACKEND_IMAGE" "$NEW_WEB_IMAGE" "$DEPLOY_PATH" "$DEPLOY_HEALTH_URL" \
+            "$DEPLOY_COMPOSE_FILES" "$GHCR_READ_USER" "$GHCR_READ_TOKEN" |
+            ssh -i "$KEY_FILE" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" -p "$PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+              "bash -c '${remote_script//\'/\'\\\'\'}'"
+
+      - name: Remove SSH credentials
+        if: always()
+        run: |
+          if [[ -n "${SSH_DIR:-}" ]]; then rm -rf -- "$SSH_DIR"; fi

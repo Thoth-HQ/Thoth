@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Gate 4 已签收，正在推进 Phase 4.5（CI/CD 质量门禁与 GHCR 自动发布流水线）**。  
+> **当前状态**：**Phase 4.5 本地校验全部通过，当前暂停于 Gate 4.5 等待 Reviewer 验收 GitHub Actions CI 与 GHCR/VPS 自动发布**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -13,7 +13,7 @@
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `DONE` | Gate 3 · Signed Off |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `DONE` | Gate 4 · Signed Off |
-| **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `IN_PROGRESS` | Gate 4.5 · In Progress |
+| **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `IN_REVIEW` | Gate 4.5 · Awaiting Sign-off |
 | **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
 
 **状态标记**：`[ ]` 待办 · `[~]` 进行中 · `[x]` 已完成 · `[!]` 阻塞（每个子任务均含 `Allowed Files` 与 `Verify`，可直接作为 Codex 派发输入）。
@@ -118,7 +118,7 @@
   - **目标**：针对 `master` 分支 PR/Push 自动执行后端静态编译/`go vet`/`go test -race`（挂载 `postgres:16` service）、前端 `tsc`/`vitest`/`vite build`（含 PWA 产物）及 `docker compose -f deploy/docker-compose.yml config` 与镜像构建校验。
   - **Allowed Files**：`.github/workflows/ci.yml`, `backend/internal/db/testdata/ci_seed.sql`
   - **Verify**：GitHub Actions CI 全绿通过。
-- [~] **4.5.2** **GHCR 镜像发布与 VPS 自动部署（`.github/workflows/deploy.yml`）**
+- [x] **4.5.2** **GHCR 镜像发布与 VPS 自动部署（`.github/workflows/deploy.yml`）**
   - **目标**：CI 通过后（或手动/打 `v*` Tag）构建推送 `backend` 与 `web` 镜像至 GHCR，SSH 登录生产 VPS 执行 `docker compose pull && docker compose up -d` 并探活 `/api/health`；明确将离线 LLM/TTS 与 Phase 5 公共表同步脚本排除在 CI/CD 之外。
   - **Allowed Files**：`.github/workflows/deploy.yml`, `deploy/DEPLOY.md`
   - **Verify**：验证改一行代码自动发布后 `data/pgdata` 与 `data/audio` 持久化无损、HTTPS 与 `/api/health` 正常，停在 **Gate 4.5**。
@@ -150,5 +150,5 @@
 | Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
 | Gate 3 (Phase 3) | `Signed Off` | `2026-12-13` | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
 | Gate 4 (Phase 4) | `Signed Off` | `2026-12-13` | `生产环境 HTTPS/HTTP/2、GET /api/health、音频 206、共享反代覆盖配置 docker-compose.proxy.yml、移动端 PWA 与容器重启持久化验收通过` |
-| Gate 4.5 (Phase 4.5) | `In Progress` | — | — |
+| Gate 4.5 (Phase 4.5) | `Awaiting Sign-off` | — | `CI 本地演练（40 个 Go 顶层 -race 测试零跳过 / 108 Vitest / PWA / Compose+Caddy 校验）及 CD 工作流 YAML/Bash 安全检查/.env 原子更新测试全通过；离线 ETL 与 Phase 5 同步脚本已排除` |
 | Gate 5 (Phase 5) | `Pending` | — | — |
