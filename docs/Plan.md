@@ -97,11 +97,11 @@
 
 ## Phase 4：PWA 完善与 Docker 一键部署
 
-- [~] **4.1** **PWA Manifest、图标与离线缓存策略**
+- [x] **4.1** **PWA Manifest、图标与离线缓存策略**
   - **目标**：配置 `vite-plugin-pwa`（`short_name: "Thoth"`、180×180 & 512×512 图标），确保仅缓存静态资源与音频，不跨账号缓存私有 `/api/*` 响应。
   - **Allowed Files**：`frontend/vite.config.ts`, `frontend/public/`
   - **Verify**：`npm run build` 生成合法 `manifest.webmanifest` 与 Service Worker。
-- [ ] **4.2** **多阶段镜像与生产 3 容器编排**
+- [~] **4.2** **多阶段镜像与生产 3 容器编排**
   - **目标**：编写 `.dockerignore`、多阶段 `deploy/Dockerfile`、`deploy/docker-compose.yml`（`../data/` 挂载校验）与 `deploy/Caddyfile`（HTTPS、前端静态、`/audio/*:ro` 缺失返回 404、`Range` 支持、`/api/*` 反代）。
   - **Allowed Files**：`.dockerignore`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`
   - **Verify**：`docker compose -f deploy/docker-compose.yml config` 与本地 `docker build` 成功。
