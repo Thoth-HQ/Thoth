@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 3 前置自检全部通过，当前暂停于 Gate 3 等待 Reviewer 真机与桌面验收签收**。  
+> **当前状态**：**Phase 4 前置自检全部通过，当前暂停于 Gate 4 等待 Reviewer 生产环境验收签收**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -11,8 +11,9 @@
 |---|---|---|---|---|
 | **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `DONE` | Gate 1 · Signed Off |
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
-| **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `IN_REVIEW` | Gate 3 · Awaiting Sign-off |
-| **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `PENDING` | Gate 4 · Locked |
+| **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `DONE` | Gate 3 · Signed Off |
+| **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `IN_REVIEW` | Gate 4 · Awaiting Sign-off |
+| **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `PENDING` | Gate 4.5 · Locked |
 | **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
 
 **状态标记**：`[ ]` 待办 · `[~]` 进行中 · `[x]` 已完成 · `[!]` 阻塞（每个子任务均含 `Allowed Files` 与 `Verify`，可直接作为 Codex 派发输入）。
@@ -96,18 +97,31 @@
 
 ## Phase 4：PWA 完善与 Docker 一键部署
 
-- [ ] **4.1** **PWA Manifest、图标与离线缓存策略**
+- [x] **4.1** **PWA Manifest、图标与离线缓存策略**
   - **目标**：配置 `vite-plugin-pwa`（`short_name: "Thoth"`、180×180 & 512×512 图标），确保仅缓存静态资源与音频，不跨账号缓存私有 `/api/*` 响应。
   - **Allowed Files**：`frontend/vite.config.ts`, `frontend/public/`
   - **Verify**：`npm run build` 生成合法 `manifest.webmanifest` 与 Service Worker。
-- [ ] **4.2** **多阶段镜像与生产 3 容器编排**
+- [x] **4.2** **多阶段镜像与生产 3 容器编排**
   - **目标**：编写 `.dockerignore`、多阶段 `deploy/Dockerfile`、`deploy/docker-compose.yml`（`../data/` 挂载校验）与 `deploy/Caddyfile`（HTTPS、前端静态、`/audio/*:ro` 缺失返回 404、`Range` 支持、`/api/*` 反代）。
   - **Allowed Files**：`.dockerignore`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`
   - **Verify**：`docker compose -f deploy/docker-compose.yml config` 与本地 `docker build` 成功。
-- [ ] **4.3** **运维文档与 `pg_dump` 备份方案**
+- [x] **4.3** **运维文档与 `pg_dump` 备份方案**
   - **目标**：编写 `deploy/DEPLOY.md` 与定期备份脚本，说明环境变量配置、首次部署与升级重启持久化验证步骤。
   - **Allowed Files**：`deploy/DEPLOY.md`, `deploy/backup.sh`
   - **Verify**：脚本语法检查通过，停在 **Gate 4** 等生产验证签收。
+
+---
+
+## Phase 4.5：CI/CD 质量门禁与 GHCR 自动发布流水线
+
+- [ ] **4.5.1** **GitHub Actions CI 质量门禁（`.github/workflows/ci.yml`）**
+  - **目标**：针对 `master` 分支 PR/Push 自动执行后端静态编译/`go vet`/`go test -race`（挂载 `postgres:16` service）、前端 `tsc`/`vitest`/`vite build`（含 PWA 产物）及 `docker compose -f deploy/docker-compose.yml config` 与镜像构建校验。
+  - **Allowed Files**：`.github/workflows/ci.yml`
+  - **Verify**：GitHub Actions CI 全绿通过。
+- [ ] **4.5.2** **GHCR 镜像发布与 VPS 自动部署（`.github/workflows/deploy.yml`）**
+  - **目标**：CI 通过后（或手动/打 `v*` Tag）构建推送 `backend` 与 `web` 镜像至 GHCR，SSH 登录生产 VPS 执行 `docker compose pull && docker compose up -d` 并探活 `/api/health`；明确将离线 LLM/TTS 与 Phase 5 公共表同步脚本排除在 CI/CD 之外。
+  - **Allowed Files**：`.github/workflows/deploy.yml`, `deploy/DEPLOY.md`
+  - **Verify**：验证改一行代码自动发布后 `data/pgdata` 与 `data/audio` 持久化无损、HTTPS 与 `/api/health` 正常，停在 **Gate 4.5**。
 
 ---
 
@@ -134,6 +148,7 @@
 |---|---|---|---|
 | Gate 1 (Phase 1) | `Signed Off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
 | Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
-| Gate 3 (Phase 3) | `Awaiting Sign-off` | — | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
-| Gate 4 (Phase 4) | `Pending` | — | — |
+| Gate 3 (Phase 3) | `Signed Off` | `2026-12-13` | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
+| Gate 4 (Phase 4) | `Awaiting Sign-off` | — | `vite-plugin-pwa 产物/108 Vitest/detect.js 0 命中；多阶段 backend(32MB)+web(94.9MB) 镜像、3 容器隔离冒烟（206 音频/404 缺失/最小权限/重启持久化）及 backup.sh 实测归档校验全通过` |
+| Gate 4.5 (Phase 4.5) | `Pending` | — | — |
 | Gate 5 (Phase 5) | `Pending` | — | — |
