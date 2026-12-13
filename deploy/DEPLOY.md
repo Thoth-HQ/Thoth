@@ -30,6 +30,33 @@ docker compose --env-file .env -f deploy/docker-compose.yml ps
 
 `thoth-db` 和 `thoth-backend` 应为 `healthy`。`thoth-caddy` 应为 `running`，其镜像未定义健康检查，以第 4 节的 HTTPS 请求验证。后端启动时自动迁移数据库并初始化种子账号。词库和配套的 `data/audio/` 文件需单独导入。
 
+### 3.1 宿主机已有反向代理（共享 80/443）
+
+当宿主机 `80`/`443` 端口已由现有反向代理占用时（需 Docker Compose v2.24.4 及以上版本），启动命令追加 `-f deploy/docker-compose.proxy.yml`：
+
+- 该覆盖文件将 `thoth-caddy` 的 `DOMAIN` 覆盖为 `:80` 并覆盖端口映射，使其仅监听 `127.0.0.1:${THOTH_HTTP_PORT:-8088}:80`（`thoth-db` 与 `thoth-backend` 本身不暴露宿主机端口）。
+- 仅在首次部署或更新后启动时追加覆盖文件：
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build
+```
+
+在宿主机 `/etc/caddy/Caddyfile` 中添加站点反代配置（以 `example.com` 为例）：
+
+```caddy
+example.com {
+    reverse_proxy 127.0.0.1:8088
+}
+```
+
+确认域名 DNS 解析生效后，校验并重载宿主机 Caddy 配置：
+
+```bash
+caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+```
+
+`deploy/backup.sh` 仍直接操作同一 Compose 项目（`deploy`）中的 `thoth-db`，无需额外参数。
+
 ## 4. 验证清单
 
 将当前 Shell 的 `DOMAIN` 设为部署域名，`AUDIO_PATH` 设为已存在的 `/audio/words/…mp3` 路径。
@@ -94,4 +121,4 @@ docker compose --env-file .env -f deploy/docker-compose.yml pull &&
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --no-build
 ```
 
-保留 `data/pgdata/`、`data/audio/` 和 Caddy 证书卷。升级后重复第 4 节验证。
+保留 `data/pgdata/`、`data/audio/` 和 Caddy 证书卷。宿主机共享反向代理部署时，在上述 `pull` 与 `up` 命令中保留 `-f deploy/docker-compose.proxy.yml`。升级后重复第 4 节验证。
