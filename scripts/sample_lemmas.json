@@ -1,0 +1,9 @@
+{
+  "lemmas": [
+    "eten", "wagen", "leven", "schamen", "opnemen",
+    "september", "eind", "geval", "stellen", "idee",
+    "fiets", "gemakkelijk", "opbellen", "website", "rugzak",
+    "uitspraak", "klant", "gevaar", "verbeteren", "akkoord"
+  ],
+  "tts_fallback_test_lemma": "fiets"
+}

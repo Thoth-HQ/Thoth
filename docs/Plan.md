@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：规格与架构已定稿，**Phase 1 待启动**（尚未生成业务代码或启动容器）。  
+> **当前状态**：**Phase 1 已完成前置自检，停在 Gate 1 等待 Reviewer 签收**（尚未启动 Phase 2）。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -9,7 +9,7 @@
 
 | Phase | 核心范围 | 绑定 Skills | 状态 | Gate |
 |---|---|---|---|---|
-| **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `PENDING` | Gate 1 · Locked |
+| **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `IN_REVIEW` | Gate 1 · Awaiting Sign-off |
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `PENDING` | Gate 2 · Locked |
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `PENDING` | Gate 3 · Locked |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `PENDING` | Gate 4 · Locked |
@@ -21,23 +21,23 @@
 
 ## Phase 1：数据库底座与离线 ETL（20 词样本）
 
-- [ ] **1.1** **开发环境与首版 SQL Migration**
+- [x] **1.1** **开发环境与首版 SQL Migration**
   - **目标**：初始化 `deploy/docker-compose.dev.yml`（`thoth-db` PG 16）与 `backend/internal/db/migrations/001_init.sql`（严格按 `SPEC.md` 第 6 节含局部索引与外键索引）。
   - **Allowed Files**：`deploy/docker-compose.dev.yml`, `backend/internal/db/migrations/001_init.sql`, `.env.example`
   - **Verify**：`docker compose -f deploy/docker-compose.dev.yml up -d` 且 `\dt`、`\di` 验证 10 张表与全部索引就绪。
-- [ ] **1.2** **Anki `.apkg` 清洗、同形词合并与 6 词书映射**
+- [x] **1.2** **Anki `.apkg` 清洗、同形词合并与 6 词书映射**
   - **目标**：编写 `scripts/import_anki.py`，执行 5 步清洗（先提取 `<br>`/`<b>` 后清 HTML）与 81 组同形词合并（含 `september`/`September`），输出全量 ~5,083 词与 6 本词书 `Rank` 统计至 `data/staged/anki_cleaned.jsonl`。
   - **Allowed Files**：`scripts/import_anki.py`, `scripts/requirements.txt`
   - **Verify**：运行 `python3 scripts/import_anki.py` 核对 5,083 唯一词条数及 6 本词书数量分布（零异常报错）。
-- [ ] **1.3** **Kaikki 英文版荷兰语词典导入与还原自测**
+- [x] **1.3** **Kaikki 英文版荷兰语词典导入与还原自测**
   - **目标**：编写 `scripts/build_dict.py` 导入 `kaikki.org-dictionary-Dutch.jsonl(.gz)`（支持 `--download` 或本地读取）至 `dict_entries`（含 `entries JSONB`）与 `dict_forms`。
   - **Allowed Files**：`scripts/build_dict.py`
   - **Verify**：SQL 验证 `dict_entries` / `dict_forms` 非空，并验证 5 个荷兰语变位/复数词（`liepen`, `huizen`, `kinderen`, `opgebeld`, `gewerkt`）可还原并保留多词性英文释义。
-- [ ] **1.4** **`--limit 20` 固定分层样本 LLM 补全与校验入库**
+- [x] **1.4** **`--limit 20` 固定分层样本 LLM 补全与校验入库**
   - **目标**：编写 `scripts/enrich_words.py`（默认 `--limit 20`，支持断点续传与失败清单），生成荷/英双语释义、例句 `target_forms[]` 与四模块至 `data/staged/words_enriched.jsonl`，仅将校验合格词条幂等 `UPSERT` 入库 `words`、`decks`、`deck_words`。
   - **Allowed Files**：`scripts/enrich_words.py`, `scripts/sample_lemmas.json`
   - **Verify**：PostgreSQL `words` 恰好 20 条完整记录（覆盖 `de/het`、`(zich)`、`eten`/`wagen` 兼类、搭配、多标签词）、`decks` 6 条且无半成品混入。
-- [ ] **1.5** **分级音频生成与 `data/sample_preview.md` 交付**
+- [x] **1.5** **分级音频生成与 `data/sample_preview.md` 交付**
   - **目标**：编写 `scripts/generate_tts.py`（单词优先 `.apkg` 真人 `.mp3` 标 `anki_human`，支持模拟缺失触发 `edge-tts` 回退标 `tts_fallback`；例句统一 `edge-tts`），生成含 6 词书统计、20 词详情与音频路径的 `data/sample_preview.md`。
   - **Allowed Files**：`scripts/generate_tts.py`
   - **Verify**：所有 20 词及例句 `.mp3` 文件可正常解码非空，含 1 项 `tts_fallback` 验证记录，停在 **Gate 1** 等审阅签收。
@@ -132,7 +132,7 @@
 
 | Gate | 状态 | 签收时间 | 核查摘要 |
 |---|---|---|---|
-| Gate 1 (Phase 1) | `Pending` | — | — |
+| Gate 1 (Phase 1) | `Awaiting Sign-off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
 | Gate 2 (Phase 2) | `Pending` | — | — |
 | Gate 3 (Phase 3) | `Pending` | — | — |
 | Gate 4 (Phase 4) | `Pending` | — | — |
