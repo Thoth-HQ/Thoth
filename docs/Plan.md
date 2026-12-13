@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 3 已签收（Gate 3 Signed Off），当前进行 Phase 4（PWA 完善与 Docker 一键部署）**。  
+> **当前状态**：**Phase 4 前置自检全部通过，当前暂停于 Gate 4 等待 Reviewer 生产环境验收签收**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -12,7 +12,7 @@
 | **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `DONE` | Gate 1 · Signed Off |
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `DONE` | Gate 3 · Signed Off |
-| **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `IN_PROGRESS` | Gate 4 · In Progress |
+| **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `IN_REVIEW` | Gate 4 · Awaiting Sign-off |
 | **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `PENDING` | Gate 4.5 · Locked |
 | **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
 
@@ -105,7 +105,7 @@
   - **目标**：编写 `.dockerignore`、多阶段 `deploy/Dockerfile`、`deploy/docker-compose.yml`（`../data/` 挂载校验）与 `deploy/Caddyfile`（HTTPS、前端静态、`/audio/*:ro` 缺失返回 404、`Range` 支持、`/api/*` 反代）。
   - **Allowed Files**：`.dockerignore`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`
   - **Verify**：`docker compose -f deploy/docker-compose.yml config` 与本地 `docker build` 成功。
-- [~] **4.3** **运维文档与 `pg_dump` 备份方案**
+- [x] **4.3** **运维文档与 `pg_dump` 备份方案**
   - **目标**：编写 `deploy/DEPLOY.md` 与定期备份脚本，说明环境变量配置、首次部署与升级重启持久化验证步骤。
   - **Allowed Files**：`deploy/DEPLOY.md`, `deploy/backup.sh`
   - **Verify**：脚本语法检查通过，停在 **Gate 4** 等生产验证签收。
@@ -149,6 +149,6 @@
 | Gate 1 (Phase 1) | `Signed Off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
 | Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
 | Gate 3 (Phase 3) | `Signed Off` | `2026-12-13` | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
-| Gate 4 (Phase 4) | `In Progress` | — | — |
+| Gate 4 (Phase 4) | `Awaiting Sign-off` | — | `vite-plugin-pwa 产物/108 Vitest/detect.js 0 命中；多阶段 backend(32MB)+web(94.9MB) 镜像、3 容器隔离冒烟（206 音频/404 缺失/最小权限/重启持久化）及 backup.sh 实测归档校验全通过` |
 | Gate 4.5 (Phase 4.5) | `Pending` | — | — |
 | Gate 5 (Phase 5) | `Pending` | — | — |
