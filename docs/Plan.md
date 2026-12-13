@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 1 已完成前置自检，停在 Gate 1 等待 Reviewer 签收**（尚未启动 Phase 2）。  
+> **当前状态**：**Phase 2 已签收（Gate 2 Signed Off），待启动 Phase 3（React PWA 前端）**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -9,8 +9,8 @@
 
 | Phase | 核心范围 | 绑定 Skills | 状态 | Gate |
 |---|---|---|---|---|
-| **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `IN_REVIEW` | Gate 1 · Awaiting Sign-off |
-| **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `PENDING` | Gate 2 · Locked |
+| **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `DONE` | Gate 1 · Signed Off |
+| **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `PENDING` | Gate 3 · Locked |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `PENDING` | Gate 4 · Locked |
 | **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
@@ -46,23 +46,23 @@
 
 ## Phase 2：Go 后端与 `go-fsrs/v4` 核心引擎
 
-- [ ] **2.1** **Go 工程骨架、配置与嵌入式 Migration**
+- [x] **2.1** **Go 工程骨架、配置与嵌入式 Migration**
   - **目标**：初始化 `backend/go.mod`、`cmd/server/`、`internal/config/`、`internal/db/`，实现 `pgxpool` 连接管理与启动自动执行 SQL Migration。
   - **Allowed Files**：`backend/go.mod`, `backend/go.sum`, `backend/cmd/server/`, `backend/internal/config/`, `backend/internal/db/`
   - **Verify**：`CGO_ENABLED=0 go build ./...` 通过，服务启动自动迁移成功。
-- [ ] **2.2** **多用户认证与注册开关（`internal/auth`）**
+- [x] **2.2** **多用户认证与注册开关（`internal/auth`）**
   - **目标**：实现 `bcrypt` 密码校验、JWT 签发/验签中间件（`user_id` 写入 Context）、`ALLOW_REGISTRATION` 门控与幂等种子管理员初始化（不覆盖已有密码）。
   - **Allowed Files**：`backend/internal/auth/`
   - **Verify**：`go test -race ./internal/auth/...` 验证登录、禁用/开放注册、越权 Token 拦截通过。
-- [ ] **2.3** **FSRS 跨天调度引擎（`internal/srs`）**
+- [x] **2.3** **FSRS 跨天调度引擎（`internal/srs`）**
   - **目标**：封装 `go-fsrs/v4`（`EnableShortTerm = false`），实现 Learn 毕业初始化（零错 `Good`/有错 `Hard` 必跨天）、Review `Repeat()` 间隔预测与 `fsrs_card` JSONB 往返。
   - **Allowed Files**：`backend/internal/srs/`
   - **Verify**：`go test -race ./internal/srs/...` 验证 `Good`/`Hard` 跨天到期、`Again` 调度及 JSONB 序列化一致。
-- [ ] **2.4** **学习核心业务与点词即查（`internal/study` & `internal/lookup`）**
+- [x] **2.4** **学习核心业务与点词即查（`internal/study` & `internal/lookup`）**
   - **目标**：实现 `study`（Learn `JOIN deck_words` + 4 级干扰项、全库 Review 到期、单事务锁序毕业/提交、首次自动打卡、每日限额校验、`/words` 分页、`/stats` 聚合）与 `lookup`（`dict_forms -> dict_entries` + `TTSProvider` Seam 含 `Azure`/`Noop`/`Mock` Adapter）。
   - **Allowed Files**：`backend/internal/study/`, `backend/internal/lookup/`
   - **Verify**：`go test -race ./internal/study/... ./internal/lookup/...` 覆盖跨词书共享、并发首次毕业、变位还原与 TTS 降级。
-- [ ] **2.5** **HTTP 路由组装、隔离测试与 `code-review` 自检**
+- [x] **2.5** **HTTP 路由组装、隔离测试与 `code-review` 自检**
   - **目标**：在 `internal/httpapi` 挂载 `SPEC.md` 第 7 节全部 `/api/*` 路由（含 `GET /api/health` 暴露 `allow_registration`），补齐两用户并发越权隔离集成测试。
   - **Allowed Files**：`backend/internal/httpapi/`, `backend/cmd/server/`
   - **Verify**：`CGO_ENABLED=0 go build ./... && go vet ./... && go test -race -v ./...` 100% 通过，完成 `code-review` 后停在 **Gate 2**。
@@ -132,8 +132,8 @@
 
 | Gate | 状态 | 签收时间 | 核查摘要 |
 |---|---|---|---|
-| Gate 1 (Phase 1) | `Awaiting Sign-off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
-| Gate 2 (Phase 2) | `Pending` | — | — |
+| Gate 1 (Phase 1) | `Signed Off` | `2026-12-13` | `10 表/10 显式索引/20 词/79 MP3/138,944 词目自检通过；14 词 gemini-4-hydrogen + 6 词 deepseek-chat 实测全通过，.env 端口 5433 已同步` |
+| Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
 | Gate 3 (Phase 3) | `Pending` | — | — |
 | Gate 4 (Phase 4) | `Pending` | — | — |
 | Gate 5 (Phase 5) | `Pending` | — | — |
