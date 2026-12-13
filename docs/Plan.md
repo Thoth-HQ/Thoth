@@ -1,0 +1,139 @@
+# Plan.md — Thoth 分阶段开发计划与进度追踪
+
+> **当前状态**：规格与架构已定稿，**Phase 1 待启动**（尚未生成业务代码或启动容器）。  
+> 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
+
+---
+
+## 阶段总览
+
+| Phase | 核心范围 | 绑定 Skills | 状态 | Gate |
+|---|---|---|---|---|
+| **Phase 1** | 数据库基础设施 + 离线 ETL（20 词样本） | `supabase-postgres-best-practices` | `PENDING` | Gate 1 · Locked |
+| **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `PENDING` | Gate 2 · Locked |
+| **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `PENDING` | Gate 3 · Locked |
+| **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `PENDING` | Gate 4 · Locked |
+| **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
+
+**状态标记**：`[ ]` 待办 · `[~]` 进行中 · `[x]` 已完成 · `[!]` 阻塞（每个子任务均含 `Allowed Files` 与 `Verify`，可直接作为 Codex 派发输入）。
+
+---
+
+## Phase 1：数据库底座与离线 ETL（20 词样本）
+
+- [ ] **1.1** **开发环境与首版 SQL Migration**
+  - **目标**：初始化 `deploy/docker-compose.dev.yml`（`thoth-db` PG 16）与 `backend/internal/db/migrations/001_init.sql`（严格按 `SPEC.md` 第 6 节含局部索引与外键索引）。
+  - **Allowed Files**：`deploy/docker-compose.dev.yml`, `backend/internal/db/migrations/001_init.sql`, `.env.example`
+  - **Verify**：`docker compose -f deploy/docker-compose.dev.yml up -d` 且 `\dt`、`\di` 验证 10 张表与全部索引就绪。
+- [ ] **1.2** **Anki `.apkg` 清洗、同形词合并与 6 词书映射**
+  - **目标**：编写 `scripts/import_anki.py`，执行 5 步清洗（先提取 `<br>`/`<b>` 后清 HTML）与 81 组同形词合并（含 `september`/`September`），输出全量 ~5,083 词与 6 本词书 `Rank` 统计至 `data/staged/anki_cleaned.jsonl`。
+  - **Allowed Files**：`scripts/import_anki.py`, `scripts/requirements.txt`
+  - **Verify**：运行 `python3 scripts/import_anki.py` 核对 5,083 唯一词条数及 6 本词书数量分布（零异常报错）。
+- [ ] **1.3** **Kaikki 英文版荷兰语词典导入与还原自测**
+  - **目标**：编写 `scripts/build_dict.py` 导入 `kaikki.org-dictionary-Dutch.jsonl(.gz)`（支持 `--download` 或本地读取）至 `dict_entries`（含 `entries JSONB`）与 `dict_forms`。
+  - **Allowed Files**：`scripts/build_dict.py`
+  - **Verify**：SQL 验证 `dict_entries` / `dict_forms` 非空，并验证 5 个荷兰语变位/复数词（`liepen`, `huizen`, `kinderen`, `opgebeld`, `gewerkt`）可还原并保留多词性英文释义。
+- [ ] **1.4** **`--limit 20` 固定分层样本 LLM 补全与校验入库**
+  - **目标**：编写 `scripts/enrich_words.py`（默认 `--limit 20`，支持断点续传与失败清单），生成荷/英双语释义、例句 `target_forms[]` 与四模块至 `data/staged/words_enriched.jsonl`，仅将校验合格词条幂等 `UPSERT` 入库 `words`、`decks`、`deck_words`。
+  - **Allowed Files**：`scripts/enrich_words.py`, `scripts/sample_lemmas.json`
+  - **Verify**：PostgreSQL `words` 恰好 20 条完整记录（覆盖 `de/het`、`(zich)`、`eten`/`wagen` 兼类、搭配、多标签词）、`decks` 6 条且无半成品混入。
+- [ ] **1.5** **分级音频生成与 `data/sample_preview.md` 交付**
+  - **目标**：编写 `scripts/generate_tts.py`（单词优先 `.apkg` 真人 `.mp3` 标 `anki_human`，支持模拟缺失触发 `edge-tts` 回退标 `tts_fallback`；例句统一 `edge-tts`），生成含 6 词书统计、20 词详情与音频路径的 `data/sample_preview.md`。
+  - **Allowed Files**：`scripts/generate_tts.py`
+  - **Verify**：所有 20 词及例句 `.mp3` 文件可正常解码非空，含 1 项 `tts_fallback` 验证记录，停在 **Gate 1** 等审阅签收。
+
+---
+
+## Phase 2：Go 后端与 `go-fsrs/v4` 核心引擎
+
+- [ ] **2.1** **Go 工程骨架、配置与嵌入式 Migration**
+  - **目标**：初始化 `backend/go.mod`、`cmd/server/`、`internal/config/`、`internal/db/`，实现 `pgxpool` 连接管理与启动自动执行 SQL Migration。
+  - **Allowed Files**：`backend/go.mod`, `backend/go.sum`, `backend/cmd/server/`, `backend/internal/config/`, `backend/internal/db/`
+  - **Verify**：`CGO_ENABLED=0 go build ./...` 通过，服务启动自动迁移成功。
+- [ ] **2.2** **多用户认证与注册开关（`internal/auth`）**
+  - **目标**：实现 `bcrypt` 密码校验、JWT 签发/验签中间件（`user_id` 写入 Context）、`ALLOW_REGISTRATION` 门控与幂等种子管理员初始化（不覆盖已有密码）。
+  - **Allowed Files**：`backend/internal/auth/`
+  - **Verify**：`go test -race ./internal/auth/...` 验证登录、禁用/开放注册、越权 Token 拦截通过。
+- [ ] **2.3** **FSRS 跨天调度引擎（`internal/srs`）**
+  - **目标**：封装 `go-fsrs/v4`（`EnableShortTerm = false`），实现 Learn 毕业初始化（零错 `Good`/有错 `Hard` 必跨天）、Review `Repeat()` 间隔预测与 `fsrs_card` JSONB 往返。
+  - **Allowed Files**：`backend/internal/srs/`
+  - **Verify**：`go test -race ./internal/srs/...` 验证 `Good`/`Hard` 跨天到期、`Again` 调度及 JSONB 序列化一致。
+- [ ] **2.4** **学习核心业务与点词即查（`internal/study` & `internal/lookup`）**
+  - **目标**：实现 `study`（Learn `JOIN deck_words` + 4 级干扰项、全库 Review 到期、单事务锁序毕业/提交、首次自动打卡、每日限额校验、`/words` 分页、`/stats` 聚合）与 `lookup`（`dict_forms -> dict_entries` + `TTSProvider` Seam 含 `Azure`/`Noop`/`Mock` Adapter）。
+  - **Allowed Files**：`backend/internal/study/`, `backend/internal/lookup/`
+  - **Verify**：`go test -race ./internal/study/... ./internal/lookup/...` 覆盖跨词书共享、并发首次毕业、变位还原与 TTS 降级。
+- [ ] **2.5** **HTTP 路由组装、隔离测试与 `code-review` 自检**
+  - **目标**：在 `internal/httpapi` 挂载 `SPEC.md` 第 7 节全部 `/api/*` 路由（含 `GET /api/health` 暴露 `allow_registration`），补齐两用户并发越权隔离集成测试。
+  - **Allowed Files**：`backend/internal/httpapi/`, `backend/cmd/server/`
+  - **Verify**：`CGO_ENABLED=0 go build ./... && go vet ./... && go test -race -v ./...` 100% 通过，完成 `code-review` 后停在 **Gate 2**。
+
+---
+
+## Phase 3：React PWA 前端与视觉验收
+
+- [ ] **3.1** **Vite 脚手架、代理与 Anti-Slop 令牌基座**
+  - **目标**：初始化 Vite + React + TS + Tailwind，配置 `server.host = true` 及 `/api`、`/audio` 代理至 `:8080`；配置 iOS `viewport-fit=cover`、`100dvh` 安全区样式、固定圆角/字重令牌与 `.unslop-anything/chart.md` 品牌豁免。
+  - **Allowed Files**：`frontend/`, `.unslop-anything/chart.md`
+  - **Verify**：`npx tsc --noEmit` 通过。
+- [ ] **3.2** **前端 3 个纯 TS 深模块与单元测试**
+  - **目标**：实现 `src/audio/player.ts`（全局唯一 `<audio>` 与手势解锁）、`src/session/learnMachine.ts`（3 点状态机、错词保 `stage`、插队与本地撤销）、`src/api/client.ts`。
+  - **Allowed Files**：`frontend/src/audio/`, `frontend/src/session/`, `frontend/src/api/`
+  - **Verify**：`npx vitest run` 覆盖状态机与撤销边界全部通过。
+- [ ] **3.3** **登录、首页、词书生词本与统计设置页**
+  - **目标**：按概念图实现登录页（受 `allow_registration` 控制）、首页（全屏画作 + `签到` 卡含 `streak` + `Learn`/`Review` + 3 图标底栏）、词书计划与生词本/熟词页、统计页，严禁露出技术/环境词汇。
+  - **Allowed Files**：`frontend/src/pages/`, `frontend/src/components/`, `frontend/public/wallpapers/`
+  - **Verify**：`npx tsc --noEmit && npm run build` 零报错。
+- [ ] **3.4** **Learn 3 点流程、兼类共存详情四 Tab、点词浮层与 Review**
+  - **目标**：实现 Stage 0（`pos + concise English` 四选一）、Stage 1–2（可分动词多段高亮 + 无错「提示一下」）、详情页（名动兼类独立共存 + 底部四 Tab + `下一词`/`记错了`）、Review 评分与 Kaikki 点词底部毛玻璃浮层。
+  - **Allowed Files**：`frontend/src/pages/`, `frontend/src/components/`
+  - **Verify**：`npx tsc --noEmit && npm run build` 零报错。
+- [ ] **3.5** **`unslop-anything` 扫描与 Playwright 视口验收**
+  - **目标**：运行 `detect.js` 确认零非豁免告警，使用 `webapp-testing` Playwright 验证 `402×874` / `375` / `1280` 布局、无横向滚动与核心交互路径。
+  - **Allowed Files**：`frontend/`
+  - **Verify**：`detect.js` 零非豁免命中、`npm run build` 通过、提供局域网预览 URL，停在 **Gate 3**。
+
+---
+
+## Phase 4：PWA 完善与 Docker 一键部署
+
+- [ ] **4.1** **PWA Manifest、图标与离线缓存策略**
+  - **目标**：配置 `vite-plugin-pwa`（`short_name: "Thoth"`、180×180 & 512×512 图标），确保仅缓存静态资源与音频，不跨账号缓存私有 `/api/*` 响应。
+  - **Allowed Files**：`frontend/vite.config.ts`, `frontend/public/`
+  - **Verify**：`npm run build` 生成合法 `manifest.webmanifest` 与 Service Worker。
+- [ ] **4.2** **多阶段镜像与生产 3 容器编排**
+  - **目标**：编写 `.dockerignore`、多阶段 `deploy/Dockerfile`、`deploy/docker-compose.yml`（`../data/` 挂载校验）与 `deploy/Caddyfile`（HTTPS、前端静态、`/audio/*:ro` 缺失返回 404、`Range` 支持、`/api/*` 反代）。
+  - **Allowed Files**：`.dockerignore`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`
+  - **Verify**：`docker compose -f deploy/docker-compose.yml config` 与本地 `docker build` 成功。
+- [ ] **4.3** **运维文档与 `pg_dump` 备份方案**
+  - **目标**：编写 `deploy/DEPLOY.md` 与定期备份脚本，说明环境变量配置、首次部署与升级重启持久化验证步骤。
+  - **Allowed Files**：`deploy/DEPLOY.md`, `deploy/backup.sh`
+  - **Verify**：脚本语法检查通过，停在 **Gate 4** 等生产验证签收。
+
+---
+
+## Phase 5：全量 ~5,083 词灌库与生产同步
+
+- [ ] **5.1** **全量 LLM 费用与耗时评估**
+  - **目标**：统计 `data/staged/anki_cleaned.jsonl` 全量唯一词条及待补全数，结合 Phase 1 单词 Token 消耗估算总费用与耗时，提交审批。
+  - **Allowed Files**：`docs/Plan.md`
+  - **Verify**：向 Reviewer 提交预算清单并获明确批准。
+- [ ] **5.2** **全量断点续传补全与音频生成**
+  - **目标**：获批后全量运行 `enrich_words.py` 与 `generate_tts.py`，清零失败清单并校验全量入库完整性。
+  - **Allowed Files**：`data/staged/`, `data/audio/`
+  - **Verify**：PostgreSQL `words` 数量匹配全量清洗词条，无缺失音频或失败残留。
+- [ ] **5.3** **生产环境公共表幂等同步与音频推送**
+  - **目标**：提供通过 staging 表按 `slug`/`lemma` 幂等合并同步 5 张公共表（`decks`, `words`, `deck_words`, `dict_entries`, `dict_forms`，**严禁清空覆盖 `words.id`**）的 SQL/脚本与 `rsync` 音频推送命令。
+  - **Allowed Files**：`scripts/sync_public.sh`
+  - **Verify**：核对生产库已有 `user_progress` 行数与外键完整，停在 **Gate 5** 终验交付。
+
+---
+
+## Gate 审批记录
+
+| Gate | 状态 | 签收时间 | 核查摘要 |
+|---|---|---|---|
+| Gate 1 (Phase 1) | `Pending` | — | — |
+| Gate 2 (Phase 2) | `Pending` | — | — |
+| Gate 3 (Phase 3) | `Pending` | — | — |
+| Gate 4 (Phase 4) | `Pending` | — | — |
+| Gate 5 (Phase 5) | `Pending` | — | — |
