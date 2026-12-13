@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 4.5 本地校验全部通过，当前暂停于 Gate 4.5 等待 Reviewer 验收 GitHub Actions CI 与 GHCR/VPS 自动发布**。  
+> **当前状态**：**Gate 4.5 已签收，正在推进 Phase 5（Task 5.1 全量 LLM 预算待审批，审批通过后执行全量灌库）**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -13,8 +13,8 @@
 | **Phase 2** | Go 后端深模块 + `go-fsrs/v4` 引擎 | `codebase-design` · `supabase-postgres-best-practices` · `code-review` | `DONE` | Gate 2 · Signed Off |
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `DONE` | Gate 3 · Signed Off |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `DONE` | Gate 4 · Signed Off |
-| **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `IN_REVIEW` | Gate 4.5 · Awaiting Sign-off |
-| **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `PENDING` | Gate 5 · Locked |
+| **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `DONE` | Gate 4.5 · Signed Off |
+| **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `IN_PROGRESS` | Gate 5 · In Progress |
 
 **状态标记**：`[ ]` 待办 · `[~]` 进行中 · `[x]` 已完成 · `[!]` 阻塞（每个子任务均含 `Allowed Files` 与 `Verify`，可直接作为 Codex 派发输入）。
 
@@ -127,10 +127,15 @@
 
 ## Phase 5：全量 ~5,083 词灌库与生产同步
 
-- [ ] **5.1** **全量 LLM 费用与耗时评估**
+- [~] **5.1** **全量 LLM 费用与耗时评估**
   - **目标**：统计 `data/staged/anki_cleaned.jsonl` 全量唯一词条及待补全数，结合 Phase 1 单词 Token 消耗估算总费用与耗时，提交审批。
   - **Allowed Files**：`docs/Plan.md`
   - **Verify**：向 Reviewer 提交预算清单并获明确批准。
+  - **预算核算**：
+    - 规模体检：全量唯一词条 `5,083`（已补全 `20`，待补全 `5,063`；全部 `5,083` 词均含 Anki 真人音频，无缺失；另有 `10` 个 `noun, pl` 无冠词词条需在 `5.2` 兼容校验）。
+    - Token 体量：共享前缀约 `5,872` 字符（~`1,550` tokens，可命中前缀缓存）+ 词条输入约 `436` 字符（~`130` tokens）；单条输出均值 `1,981` 字符（保守按 `650` tokens 估算）；含 `5%` 重试余量（~`5,320` 次调用）总计输入约 `8.94M` tokens（缓存命中约 `8.25M` + 未命中约 `0.69M`）、输出约 `3.46M` tokens。
+    - 参考费用（DeepSeek 官方价目，按 1M tokens 计）：`deepseek-flash` Off-Peak 命中缓存约 `$2.21`（无缓存上限约 `$3.42`），Peak 命中缓存约 `$4.41`（无缓存上限约 `$6.83`）；`deepseek-v4-pro` Off-Peak 命中缓存约 `$7.49`（Peak 约 `$14.97`）。
+    - 耗时与音频：16 并发 LLM 补全预计 `18–30 分钟`；`edge-tts`（免费）生成约 `10,700–12,500` 条全量例句音频预计 `15–25 分钟`，全量 `data/audio/` 约 `300–340 MB`。
 - [ ] **5.2** **全量断点续传补全与音频生成**
   - **目标**：获批后全量运行 `enrich_words.py` 与 `generate_tts.py`，清零失败清单并校验全量入库完整性。
   - **Allowed Files**：`data/staged/`, `data/audio/`
@@ -150,5 +155,5 @@
 | Gate 2 (Phase 2) | `Signed Off` | `2026-12-13` | `7 个 Go 包 CGO_ENABLED=0 编译/vet/全量 -race 测试与静态二进制冒烟全通过；code-review 双轴发现项已修复复测` |
 | Gate 3 (Phase 3) | `Signed Off` | `2026-12-13` | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
 | Gate 4 (Phase 4) | `Signed Off` | `2026-12-13` | `生产环境 HTTPS/HTTP/2、GET /api/health、音频 206、共享反代覆盖配置 docker-compose.proxy.yml、移动端 PWA 与容器重启持久化验收通过` |
-| Gate 4.5 (Phase 4.5) | `Awaiting Sign-off` | — | `CI 本地演练（40 个 Go 顶层 -race 测试零跳过 / 108 Vitest / PWA / Compose+Caddy 校验）及 CD 工作流 YAML/Bash 安全检查/.env 原子更新测试全通过；离线 ETL 与 Phase 5 同步脚本已排除` |
-| Gate 5 (Phase 5) | `Pending` | — | — |
+| Gate 4.5 (Phase 4.5) | `Signed Off` | `2026-12-14` | `GitHub Actions CI (#49175044061) 与 Deploy (#49175312480) 在 master (a1d2f7e) 全绿通过；私有 GHCR 镜像推送拉取、VPS 自动发布与生产探活验证完成` |
+| Gate 5 (Phase 5) | `In Progress` | — | `Task 5.1 全量预算清单已核算，待 Reviewer 审批模型与预算后启动 5.2` |
