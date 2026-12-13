@@ -235,7 +235,7 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 ---
 
 ## 7. 后端 API 契约（Go `chi`）
-除 `/api/health`、`/api/auth/login`、`/api/auth/register` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，并关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度）；写操作必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
+除 `/api/health`、`/api/auth/login`、`/api/auth/register` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，其中 Learn 队列关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度；干扰项候选池不排除已学或标熟词，避免词书末期选项不足）；写操作必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
 
 - `GET /api/health` — 返回服务与数据库连接状态及公开配置 `{status, db, allow_registration}`。
 - `POST /api/auth/login` — 邮箱密码登录，返回 `{token, user}`。
