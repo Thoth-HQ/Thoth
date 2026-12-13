@@ -1,0 +1,43 @@
+:root {
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --r-sm: 10px;
+  --r-md: 16px;
+  --r-lg: 28px;
+  --r-pill: 999px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --bg-canvas: #f2dfe3;
+  --ink: #1a1a1e;
+  --ink-muted: #4a4a52;
+  --ink-soft: #63636c;
+  --surface-glass: rgba(255, 255, 255, 0.68);
+  --surface-glass-strong: rgba(255, 255, 255, 0.86);
+  --surface-veil: rgba(246, 238, 240, 0.72);
+  --border-glass: rgba(255, 255, 255, 0.72);
+  --accent-teal: #10b981;
+  --accent-teal-ink: #047857;
+  --accent-terracotta: #d95d28;
+  --accent-noun: #1d4ed8;
+  --accent-amber: #b45309;
+  --accent-amber-bar: #f59e0b;
+  --accent-danger: #b91c1c;
+  --accent-danger-bar: #ef4444;
+  --action-primary: #1f2229;
+}
+
+@theme inline {
+  --font-sans: var(--font-system);
+  --radius-*: initial;
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-pill: var(--r-pill);
+  --font-weight-*: initial;
+  --font-weight-normal: var(--weight-normal);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-semibold);
+  --font-weight-bold: var(--weight-bold);
+}
