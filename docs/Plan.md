@@ -1,6 +1,6 @@
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
-> **当前状态**：**Phase 5 全量 5,083 词与音频生成及本地隔离同步验证完成，当前暂停于 Gate 5 等待 Reviewer 生产公共表同步与终验签收**。  
+> **当前状态**：**全部阶段（Phase 1–5 含 Phase 4.5）均已签收，Thoth MVP 交付完成**。  
 > 配套文档：[SPEC.md](./SPEC.md) · [Architecture.md](./Architecture.md) · [AGENTS.md](../AGENTS.md)
 
 ---
@@ -14,7 +14,7 @@
 | **Phase 3** | React PWA 前端 + 真机与视口验收 | `unslop-anything` · `webapp-testing` · `code-review` | `DONE` | Gate 3 · Signed Off |
 | **Phase 4** | PWA 离线完善 + Docker 一键部署 | — | `DONE` | Gate 4 · Signed Off |
 | **Phase 4.5** | CI/CD 质量门禁与 GHCR 自动发布流水线 | — | `DONE` | Gate 4.5 · Signed Off |
-| **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `IN_REVIEW` | Gate 5 · Awaiting Sign-off |
+| **Phase 5** | 全量 ~5,083 词灌库 + 生产公共表同步 | `supabase-postgres-best-practices` | `DONE` | Gate 5 · Signed Off |
 
 **状态标记**：`[ ]` 待办 · `[~]` 进行中 · `[x]` 已完成 · `[!]` 阻塞（每个子任务均含 `Allowed Files` 与 `Verify`，可直接作为 Codex 派发输入）。
 
@@ -156,4 +156,4 @@
 | Gate 3 (Phase 3) | `Signed Off` | `2026-12-13` | `tsc/100 Vitest/vite build 零报错；detect.js 28 文件 0 命中；Playwright 402×874/375×812/1280×800 共 23 屏 0 溢出/0 报错/206 音频；双轴 code-review 全部闭环` |
 | Gate 4 (Phase 4) | `Signed Off` | `2026-12-13` | `生产环境 HTTPS/HTTP/2、GET /api/health、音频 206、共享反代覆盖配置 docker-compose.proxy.yml、移动端 PWA 与容器重启持久化验收通过` |
 | Gate 4.5 (Phase 4.5) | `Signed Off` | `2026-12-14` | `GitHub Actions CI (#49175044061) 与 Deploy (#49175312480) 在 master (a1d2f7e) 全绿通过；私有 GHCR 镜像推送拉取、VPS 自动发布与生产探活验证完成` |
-| Gate 5 (Phase 5) | `Awaiting Sign-off` | — | `words=5083/decks=6/deck_words=5792 全量入库且 enrich/tts 失败清单清零；20,013 MP3（5,083 真人+14,930 例句，432MB）；deepseek-flash 实测累计估算 ~¥13.55；sync_public.sh 隔离 PG 16 两轮幂等与 words.id/用户进度零变化验证通过` |
+| Gate 5 (Phase 5) | `Signed Off` | `2026-12-15` | `words=5083/decks=6/deck_words=5792 全量入库且失败清单清零，20,013 MP3（432MB），deepseek-flash 累计估算 ~¥13.55；生产公共表幂等同步与用户进度保留验证通过，CI/CD 自动发布正常，MVP 交付完成` |
