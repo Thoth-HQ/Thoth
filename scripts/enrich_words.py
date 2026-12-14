@@ -1,8 +1,12 @@
 import argparse
 import json
 import os
+import random
 import re
+import threading
 import time
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -48,8 +52,10 @@ class Sentence(Model):
 
     @model_validator(mode="after")
     def check_targets(self):
+        sentence = self.nl.replace("’", "'")
         for form in self.target_forms:
-            if not re.search(rf"(?<!\w){re.escape(form)}(?!\w)", self.nl, re.I):
+            form = form.replace("’", "'")
+            if not re.search(rf"(?<!\w){re.escape(form)}(?!\w)", sentence, re.I):
                 raise ValueError("Target missing from sentence")
         return self
 
@@ -119,20 +125,22 @@ class Word(Content):
         if ("verb" in poses) != bool(self.conjugations):
             raise ValueError("Invalid conjugations")
         if "noun" in poses:
-            if not self.article or not self.plural or self.article != source["article"]:
+            noun_defs = [d for d in source["definitions"] if "noun" in d["poses"]]
+            if source["article"] is None and noun_defs and all(d.get("plural_only") for d in noun_defs):
+                if self.article is not None or not self.plural:
+                    raise ValueError("Invalid plural-only noun grammar")
+            elif not self.article or not self.plural or self.article != source["article"]:
                 raise ValueError("Invalid noun grammar")
         elif self.article or self.plural:
             raise ValueError("Unexpected noun grammar")
         required = {d["is_reflexive"] for d in source["definitions"] if "verb" in d["poses"]}
         actual = {s.is_reflexive for s in self.senses if s.pos == "verb"}
-        if self.is_reflexive != source["is_reflexive"] or not required <= actual:
+        if self.is_reflexive != source["is_reflexive"] or (True in required and not required <= actual):
             raise ValueError("Missing reflexive sense")
         if not set(source["seed_collocations"]) <= {c.phrase for c in self.collocations}:
             raise ValueError("Missing seed phrase")
         sentences = {e.nl: e.en for e in self.examples}
-        if len(sentences) != len(self.examples) or any(
-            sentences.get(e["nl"]) != e["en"] for e in source["examples"]
-        ):
+        if len(sentences) != len(self.examples) or any(e["nl"] not in sentences for e in source["examples"]):
             raise ValueError("Missing or repeated source sentence")
         if [e.id for e in self.examples] != list(range(1, len(self.examples) + 1)):
             raise ValueError("Invalid example IDs")
@@ -145,7 +153,8 @@ PROMPT = """Create one accurate Dutch learner dictionary entry for B1-B2. Dutch 
 Use exactly the supplied lowercase POS names and cover every POS, definition and core sense.
 Give short Dutch definitions and English glosses. Use middle dots for syllables and standard
 Netherlands Dutch IPA. Keep the supplied article exactly. For nouns give a full plural or
-'uncountable' if there is none. For other words use null article and plural. Give conjugations
+'uncountable' if there is none. For plural-only nouns use null article and allow 'plural only'
+as the plural. For other words use null article and plural. Give conjugations
 for every verb, including noun+verb entries, using the ik form for present and past singular.
 Use null conjugations otherwise. Keep article on noun senses only and reflexive flags on
 reflexive verb senses only. Include both reflexive and ordinary senses if supplied.
@@ -158,35 +167,52 @@ Avoid invented etymologies. Input:
 """
 
 
-def client_for_env():
-    from google import genai
-    from google.genai import types
+def tokens(usage):
+    details = getattr(usage, "prompt_tokens_details", None)
+    hit = getattr(usage, "prompt_cache_hit_tokens", None) or getattr(details, "cached_tokens", 0) or 0
+    total = getattr(usage, "prompt_tokens", 0) or 0
+    miss = getattr(usage, "prompt_cache_miss_tokens", None)
+    return dict(hit=hit, miss=miss if miss is not None else max(0, total - hit),
+                out=getattr(usage, "completion_tokens", 0) or 0)
 
+
+def cost(usage):
+    hit, miss, out = usage["hit"], usage["miss"], usage["out"]
+    cny = (0.02 * hit + miss + 4 * out) / 1_000_000
+    return f"hit={hit} miss={miss} out={out} est_cny=¥{cny:.8f}"
+
+
+def client_for_env(model=None, thinking="disabled"):
     key = os.environ["LLM_API_KEY"]
     provider = os.environ["LLM_PROVIDER"].lower()
-    model = os.environ["LLM_MODEL"]
+    model = model or os.environ["LLM_MODEL"]
     if provider == "openai":
         import openai
 
         base_url = os.getenv("LLM_BASE_URL") or None
-        client = openai.OpenAI(api_key=key, base_url=base_url, max_retries=0)
-        schema = json.dumps(Content.model_json_schema(), ensure_ascii=False)
+        client = openai.OpenAI(api_key=key, base_url=base_url, timeout=60.0, max_retries=0)
+        schema = Content.model_json_schema()
+        prefix = []
+        extra_kwargs = {}
+        response_format = {"type": "json_schema", "json_schema": {
+            "name": "Content", "strict": True, "schema": schema}}
+        if base_url and "deepseek" in base_url.lower():
+            prefix = [{"role": "system", "content": (
+                "Return only one valid JSON object strictly matching this JSON Schema, "
+                "with no extra keys and explicit null for nullable fields: " + json.dumps(schema, ensure_ascii=False))}]
+            response_format = {"type": "json_object"}
+            extra_kwargs["extra_body"] = {"thinking": {"type": thinking}}
 
         def generate(prompt):
-            if base_url and "deepseek" in base_url.lower():
-                response = client.chat.completions.create(
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": f"Return only one valid JSON object strictly matching this JSON Schema, with no extra keys and explicit null for nullable fields: {schema}"},
-                        {"role": "user", "content": prompt},
-                    ],
-                    response_format={"type": "json_object"},
-                )
-                return response.choices[0].message.content
-            response = client.chat.completions.parse(
-                model=model, messages=[{"role": "user", "content": prompt}], response_format=Content)
-            return response.choices[0].message.content
+            response = client.chat.completions.create(
+                model=model, messages=[*prefix, {"role": "user", "content": prompt}],
+                response_format=response_format, **extra_kwargs)
+            text = response.choices[0].message.content if response.choices else None
+            return text, tokens(response.usage)
     else:
+        from google import genai
+        from google.genai import types
+
         if provider in ("vertex", "vertex_express"):
             client = genai.Client(vertexai=True, api_key=key)
         elif provider == "gemini":
@@ -198,14 +224,21 @@ def client_for_env():
             config = types.GenerateContentConfig(response_mime_type="application/json", response_json_schema=Content.model_json_schema(),
                                                  http_options=types.HttpOptions(
                                                      retry_options=types.HttpRetryOptions(attempts=1)))
-            return client.models.generate_content(model=model, contents=prompt, config=config).text
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
+            usage = response.usage_metadata
+            hit = getattr(usage, "cached_content_token_count", None) or 0
+            prompt_total = getattr(usage, "prompt_token_count", None) or 0
+            out = (getattr(usage, "candidates_token_count", None) or 0) + (getattr(usage, "thoughts_token_count", None) or 0)
+            return response.text, dict(hit=hit, miss=max(0, prompt_total - hit), out=out)
     return generate
 
 
-def enrich(source, generate):
+def enrich(source, generate, usage):
     fields = ("lemma", "variants", "article", "poses", "definitions", "examples", "seed_collocations")
     prompt = PROMPT + json.dumps({k: source[k] for k in fields}, ensure_ascii=False)
-    content = Content.model_validate_json(generate(prompt))
+    text, counts = generate(prompt)
+    usage.update(counts)
+    content = Content.model_validate_json(text)
     data = content.model_dump()
     for i, example in enumerate(data["examples"], 1):
         example.update(id=i, audio_url=None)
@@ -222,15 +255,14 @@ def upsert(words, sources):
                 ON CONFLICT (slug) DO UPDATE SET name = excluded.name, is_public = TRUE
                 RETURNING id
             """, (slug, name)).fetchone()[0]
-        for word in words:
-            data = word.model_dump()
-            params = {k: Jsonb(v) if isinstance(v, (list, dict)) else v for k, v in data.items()}
-            word_id = db.execute("""
+        for start in range(0, len(words), 500):
+            batch = words[start:start + 500]
+            ids = db.execute("""
                 INSERT INTO words (lemma, variants, is_reflexive, syllables, ipa, pos, poses, article,
                     plural, conjugations, senses, examples, collocations, derivatives, morphology, synonyms)
-                VALUES (%(lemma)s, %(variants)s, %(is_reflexive)s, %(syllables)s, %(ipa)s, %(pos)s,
-                    %(poses)s, %(article)s, %(plural)s, %(conjugations)s, %(senses)s, %(examples)s,
-                    %(collocations)s, %(derivatives)s, %(morphology)s, %(synonyms)s)
+                SELECT lemma, variants, is_reflexive, syllables, ipa, pos, poses, article,
+                    plural, conjugations, senses, examples, collocations, derivatives, morphology, synonyms
+                FROM jsonb_populate_recordset(NULL::words, %s)
                 ON CONFLICT (lemma) DO UPDATE SET
                     variants = excluded.variants, is_reflexive = excluded.is_reflexive,
                     syllables = excluded.syllables, ipa = excluded.ipa, pos = excluded.pos,
@@ -242,19 +274,23 @@ def upsert(words, sources):
                                     ELSE excluded.examples END,
                     collocations = excluded.collocations, derivatives = excluded.derivatives,
                     morphology = excluded.morphology, synonyms = excluded.synonyms
-                RETURNING id
-            """, params).fetchone()[0]
-            for slug, rank in sources[word.lemma]["deck_ranks"].items():
-                db.execute("""
-                    INSERT INTO deck_words (deck_id, word_id, sort_order) VALUES (%s, %s, %s)
-                    ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = excluded.sort_order
-                """, (deck_ids[slug], word_id, rank))
+                RETURNING lemma, id
+            """, (Jsonb([w.model_dump() for w in batch]),)).fetchall()
+            ranks = [(deck_ids[slug], word_id, rank) for lemma, word_id in ids
+                     for slug, rank in sources[lemma]["deck_ranks"].items()]
+            if not ranks:
+                continue
+            db.execute("""
+                INSERT INTO deck_words (deck_id, word_id, sort_order)
+                SELECT * FROM unnest(%s::bigint[], %s::bigint[], %s::int[])
+                ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = excluded.sort_order
+            """, tuple(list(column) for column in zip(*ranks)))
 
 
 def read_cache(path, sources):
     words = {}
     if path.exists():
-        for line in path.read_text().splitlines():
+        for line in path.read_bytes().splitlines():
             try:
                 word = Word.model_validate_json(line)
                 words[word.lemma] = word.verify(sources[word.lemma])
@@ -272,57 +308,144 @@ def write_lines(path, rows):
     temp.replace(path)
 
 
+def run_pending(pending, sources, cache, failures, usage, args):
+    generate = client_for_env(args.model, thinking=args.thinking)
+    stop = threading.Event()
+    lock = threading.Lock()
+    started = time.monotonic()
+    initial = len(cache)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+
+    def process(lemma, warmup=False):
+        counts = Counter()
+        word = None
+        failure = None
+        for attempt in range(4):
+            if stop.is_set():
+                break
+            try:
+                word = enrich(sources[lemma], generate, counts)
+                break
+            except Exception as exc:
+                code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+                if code in (400, 401, 402, 403, 404):
+                    stop.set()
+                    failure = dict(lemma=lemma, error=type(exc).__name__, status=code)
+                    break
+                if attempt == 3:
+                    error = type(exc).__name__
+                    if isinstance(exc, ValidationError):
+                        error += " " + str([e["loc"] for e in exc.errors()])
+                    else:
+                        error += f": {exc}"
+                    failure = dict(lemma=lemma, error=error)
+                else:
+                    stop.wait(2 ** attempt + random.uniform(0, 0.5))
+        with lock:
+            usage.update(counts)
+            if failure:
+                failures[lemma] = failure
+            if word is None:
+                return
+            output.write(word.model_dump_json() + "\n")
+            output.flush()
+            cache[lemma] = word
+            if warmup:
+                print(f"warmup lemma={lemma} {cost(counts)}", flush=True)
+            done = len(cache) - initial
+            if done % 50 == 0:
+                rate = done / (time.monotonic() - started)
+                print(f"progress {done}/{len(pending)} failures={len(failures)} rate={rate:.2f}w/s "
+                      f"{cost(usage)}", flush=True)
+
+    with args.output.open("a", encoding="utf-8") as output:
+        if output.tell():
+            with args.output.open("rb") as previous:
+                previous.seek(-1, os.SEEK_END)
+                if previous.read(1) != b"\n":
+                    output.write("\n")
+        if args.workers == 1 or len(pending) == 1:
+            for lemma in pending:
+                process(lemma)
+                if stop.is_set():
+                    break
+            return
+        remaining = iter(pending)
+        process(next(remaining), warmup=True)
+        if stop.is_set():
+            return
+        pool = ThreadPoolExecutor(max_workers=args.workers)
+        active = set()
+        try:
+            while not stop.is_set():
+                while len(active) < args.workers and not stop.is_set():
+                    lemma = next(remaining, None)
+                    if lemma is None:
+                        break
+                    active.add(pool.submit(process, lemma))
+                if not active:
+                    break
+                finished, active = wait(active, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    future.result()
+        finally:
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+        for future in active:
+            if not future.cancelled():
+                future.result()
+
+
 def main():
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--limit", type=int, default=20, choices=range(1, 21))
+    parser.add_argument("--full", action="store_true", help="Use all cleaned lemmas in input order")
+    parser.add_argument("--limit", type=int, help="Sample: 1..20 (default 20). Full: 0 means all (default)")
+    parser.add_argument("--model")
+    parser.add_argument("--thinking", choices=("disabled", "enabled"), default="disabled")
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--sample", type=Path, default=SAMPLE)
     parser.add_argument("--input", type=Path, default=CLEANED)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--failures", type=Path, default=STAGED / "enrich_failures.jsonl")
     parser.add_argument("--db-upsert", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
-    lemmas = json.loads(args.sample.read_text())["lemmas"]
-    if len(lemmas) != 20 or len(set(lemmas)) != 20 or lemmas != json.loads(SAMPLE.read_text())["lemmas"]:
-        parser.error("Expected the fixed 20-lemma sample")
+    if not 1 <= args.workers <= 32:
+        parser.error("--workers must be between 1 and 32")
+    if args.limit is None:
+        args.limit = 0 if args.full else 20
+    if args.limit < 0 or (not args.full and not 1 <= args.limit <= 20):
+        parser.error("--limit must be 1..20 for the sample or non-negative with --full")
     with args.input.open() as stream:
-        sources = {w["lemma"]: w for w in map(json.loads, stream) if w["lemma"] in lemmas}
-    if set(lemmas) != sources.keys():
-        parser.error("Sample incomplete in input")
+        sources = {w["lemma"]: w for w in map(json.loads, stream)}
+    if args.full:
+        lemmas = list(sources)
+    else:
+        lemmas = json.loads(args.sample.read_text())["lemmas"]
+        if len(lemmas) != 20 or len(set(lemmas)) != 20 or lemmas != json.loads(SAMPLE.read_text())["lemmas"]:
+            parser.error("Expected the fixed 20-lemma sample")
+        if not set(lemmas) <= sources.keys():
+            parser.error("Sample incomplete in input")
     cache = read_cache(args.output, sources)
-    selected = lemmas[:args.limit]
+    selected = lemmas[:args.limit or None]
     pending = [lemma for lemma in selected if lemma not in cache]
-    failures = []
-    if pending:
-        generate = client_for_env()
-        for i, lemma in enumerate(pending):
-            for attempt in range(3):
-                try:
-                    word = enrich(sources[lemma], generate)
-                except Exception as exc:
-                    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-                    if code in (400, 401, 403, 404):
-                        failures.append(dict(lemma=lemma, error=type(exc).__name__, status=code))
-                        failures.extend(dict(lemma=l, error="Skipped", status=code) for l in pending[i+1:])
-                        break
-                    if attempt < 2:
-                        time.sleep(2 ** attempt)
-                        continue
-                    error = type(exc).__name__
-                    if isinstance(exc, ValidationError):
-                        error += " " + str([e["loc"] for e in exc.errors()])
-                    failures.append(dict(lemma=lemma, error=error))
-                else:
-                    cache[lemma] = word
-                    write_lines(args.output, (w.model_dump() for w in cache.values()))
-                    break
-            if failures and failures[-1].get("status"):
-                break
-    write_lines(args.failures, failures)
-    words = [cache[l] for l in selected if l in cache]
+    failures = {}
+    usage = Counter()
+    try:
+        if pending:
+            run_pending(pending, sources, cache, failures, usage, args)
+    finally:
+        if cache:
+            write_lines(args.output, (cache[l].model_dump() for l in sources if l in cache))
+        for lemma in pending:
+            if lemma not in cache and lemma not in failures:
+                failures[lemma] = dict(lemma=lemma, error="Skipped")
+        write_lines(args.failures, (failures[l] for l in pending if l in failures))
+        words = [cache[l] for l in selected if l in cache]
+        print(f"validated={len(words)} cached={len(selected)-len(pending)} failures={len(failures)} "
+              f"{cost(usage)}", flush=True)
     if args.db_upsert:
         upsert(words, sources)
-    print(f"validated={len(words)} cached={len(selected)-len(pending)} failures={len(failures)}")
     if failures:
         raise SystemExit(1)
 
