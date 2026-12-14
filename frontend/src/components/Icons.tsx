@@ -1,5 +1,4 @@
 const paths = {
-  quill: 'M3 21 16 8M7 17C4 10 12 4 21 3c0 3-1 6-3 8l-4 1 2 1c-2 3-5 5-9 4Z',
   book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
   decks: 'M3 4h4v16H3zM7 5h4v15H7zM13 5l4-1 4 15-4 1z',
   stats: 'M4 20v-6h4v6zM10 20V4h4v16zM16 20V9h4v11z',

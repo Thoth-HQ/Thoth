@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, getHealth, login, register } from '../api/client'
 import { Backdrop } from '../components/Backdrop'
-import { Icon } from '../components/Icons'
 import type { AuthResult } from '../types/api'
 
 const inputStyle = 'mt-1 min-h-12 w-full rounded-sm bg-[var(--surface-glass-strong)] px-3 text-base border border-black/10 focus:border-[var(--action-primary)]'
@@ -55,7 +54,7 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
     <main lang="zh-CN" className="safe-frame pb-[env(safe-area-inset-bottom)] isolate h-[100dvh] overflow-y-auto">
       <Backdrop variant="soft" />
       <div className="flex min-h-full flex-col items-center justify-center gap-6 p-5">
-        <h1 className="flex items-center gap-3 text-4xl font-semibold"><Icon name="quill" size={40} />Thoth</h1>
+        <h1 className="flex items-center gap-3 text-4xl font-semibold"><img src="/icons/thoth-mark.png" alt="" aria-hidden="true" className="size-12 shrink-0" />Thoth</h1>
         <form className="frost flex w-full max-w-sm flex-col gap-4 rounded-lg p-5" onSubmit={submit} aria-busy={busy}>
           <div>
             <label htmlFor="email">邮箱</label>
