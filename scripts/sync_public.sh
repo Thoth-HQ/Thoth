@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+default_compose='-f deploy/docker-compose.yml'
+csv=(decks.csv words.csv deck_words_natural.csv dict_entries.csv dict_forms.csv)
+decks='slug,name,description,is_public'
+words='lemma,syllables,variants,is_reflexive,ipa,pos,poses,article,plural,conjugations,senses,examples,collocations,derivatives,morphology,synonyms,audio_word_url'
+entries='lemma,ipa,pos,article,en_meaning,entries'
+headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order' "$entries" 'form,lemma')
+
+usage() {
+    cat <<'HELP'
+Usage:
+  scripts/sync_public.sh --export DIR
+  scripts/sync_public.sh --apply DIR
+  scripts/sync_public.sh --sync-remote --host USER@HOST --remote-path /ABS/PATH [options]
+  scripts/sync_public.sh --help
+
+Remote options:
+  --port PORT          SSH port (default 22)
+  --compose-files STR  One or more "-f FILE" pairs (default "-f deploy/docker-compose.yml")
+  --env-file PATH      Relative to the remote repository (default .env)
+  --audio-dir PATH     Local audio source (default data/audio under the repository)
+  --skip-backup        Omit the remote database backup
+  --skip-audio         Omit audio transfer
+
+LOCAL_DATABASE_URL and TARGET_DATABASE_URL select direct psql connections.
+Otherwise Compose paths are relative to the repository. Export uses LOCAL_COMPOSE_FILE
+(default deploy/docker-compose.dev.yml). Apply uses TARGET_COMPOSE_FILES (as above).
+Each side accepts LOCAL_ or TARGET_ prefixed ENV_FILE (.env), SERVICE (thoth-db)
+and PROJECT_NAME (optional). The env file supplies POSTGRES_USER and POSTGRES_DB.
+Apply replaces membership only for exported decks. Audio sync never deletes files.
+HELP
+}
+
+die() { printf 'sync_public: %s\n' "$*" >&2; exit 1; }
+
+# Compose 参数仅接受独立的 -f 路径对，不执行 shell 展开。
+parse_compose() {
+    [[ $1 != *$'\n'* && $1 != *$'\r'* ]] || die 'Invalid Compose arguments'
+    read -r -a compose_files <<< "$1"
+    local i
+    (( ${#compose_files[@]} && ${#compose_files[@]} % 2 == 0 )) || die 'Expected -f FILE pairs'
+    for ((i=0; i<${#compose_files[@]}; i+=2)); do
+        [[ ${compose_files[i]} == -f && ${compose_files[i+1]} =~ ^[[:alnum:]_./][[:alnum:]_./-]*$ ]] ||
+            die 'Invalid Compose file argument'
+    done
+}
+
+read_setting() {
+    awk -v key="$1" '
+        $0 ~ "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=" {
+            sub(/^[^=]*=[[:space:]]*/, "")
+            sub(/[[:space:]]+#.*$/, "")
+            sub(/[[:space:]]+$/, "")
+            if (/^".*"$/ || /^\047.*\047$/) $0 = substr($0, 2, length($0) - 2)
+            value = $0
+        }
+        END { print value }
+    ' < "$2"
+}
+
+run_sql() (
+    local mode=$1 url env_file project service pg_user pg_db
+    local -a compose input=("$1.sql")
+    cd "$root"
+    if [[ $mode == export ]]; then
+        url=${LOCAL_DATABASE_URL:-}
+        env_file=${LOCAL_ENV_FILE:-.env}
+        project=${LOCAL_PROJECT_NAME:-}
+        service=${LOCAL_SERVICE:-thoth-db}
+        compose_files=(-f "${LOCAL_COMPOSE_FILE:-deploy/docker-compose.dev.yml}")
+    else
+        url=${TARGET_DATABASE_URL:-}
+        env_file=${TARGET_ENV_FILE:-.env}
+        project=${TARGET_PROJECT_NAME:-}
+        service=${TARGET_SERVICE:-thoth-db}
+        input+=("${csv[@]}")
+        if [[ -z $url ]]; then parse_compose "${TARGET_COMPOSE_FILES:-$default_compose}"; fi
+    fi
+    if [[ -n $url ]]; then
+        cd "$work"
+        psql -X -w -q -v ON_ERROR_STOP=1 --dbname="$url" -f "$mode.sql"
+        return
+    fi
+
+    [[ -f $env_file && -r $env_file ]] || die 'Missing or unreadable Compose env file'
+    pg_user=$(read_setting POSTGRES_USER "$env_file")
+    pg_db=$(read_setting POSTGRES_DB "$env_file")
+    [[ -n $pg_user && -n $pg_db && $pg_db != *=* && $pg_db != *://* ]] ||
+        die 'Expected POSTGRES_USER and POSTGRES_DB in the env file'
+    [[ $service =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ]] || die 'Invalid Compose service'
+    compose=(docker compose --env-file "$env_file" "${compose_files[@]}")
+    if [[ -n $project ]]; then compose+=(-p "$project"); fi
+
+    # 导出流只包含 tar 数据，psql 诊断信息走 stderr。
+    tar -C "$work" -cf - "${input[@]}" |
+        "${compose[@]}" exec -T "$service" sh -ec '
+            umask 077
+            tmp=$(mktemp -d)
+            trap '\''rm -rf -- "$tmp"'\'' EXIT
+            cd "$tmp"
+            tar -xf -
+            mode=$1 user=$2 db=$3
+            shift 3
+            if [ "$mode" = export ]; then
+                psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f export.sql >&2
+                tar -cf - "$@"
+            else
+                psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f apply.sql
+            fi
+        ' sh "$mode" "$pg_user" "$pg_db" "${csv[@]}" |
+        if [[ $mode == export ]]; then tar -C "$work" -xf -; else cat; fi
+)
+
+export_bundle() {
+    cat > "$work/export.sql" <<SQL
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path = pg_catalog, public;
+\copy (SELECT $decks FROM decks ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT $words FROM words ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT $entries FROM dict_entries ORDER BY lemma) TO 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT form, lemma FROM dict_forms ORDER BY form, lemma) TO 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
+COMMIT;
+SQL
+    run_sql export
+    (cd "$work" && sha256sum "${csv[@]}" > manifest.sha256)
+}
+
+verify_bundle() (
+    cd "$work"
+    local i line
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[0-9a-f]{64}'  '[a-z_]+\.csv$ ]] || die 'Malformed SHA256 manifest'
+    done < manifest.sha256
+    [[ $(awk '{print $2}' manifest.sha256 | sort) == "$(printf '%s\n' "${csv[@]}" | sort)" ]] ||
+        die 'Manifest must cover exactly the five public CSV files'
+    sha256sum -c manifest.sha256
+    for i in "${!csv[@]}"; do
+        [[ $(head -n 1 "${csv[i]}") == "${headers[i]}" ]] || die "Invalid header in ${csv[i]}"
+    done
+)
+
+apply_bundle() {
+    # 校验和导入使用同一份私有副本。
+    (cd -- "$1" && cp -- "${csv[@]}" manifest.sha256 "$work/")
+    verify_bundle
+    cat > "$work/apply.sql" <<SQL
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SET LOCAL search_path = pg_catalog, public;
+CREATE TEMP TABLE stg_decks ON COMMIT DROP AS SELECT $decks FROM decks WITH NO DATA;
+CREATE TEMP TABLE stg_words ON COMMIT DROP AS SELECT $words FROM words WITH NO DATA;
+CREATE TEMP TABLE stg_deck_words (deck_slug text, word_lemma text, sort_order integer) ON COMMIT DROP;
+CREATE TEMP TABLE stg_dict_entries ON COMMIT DROP AS SELECT $entries FROM dict_entries WITH NO DATA;
+CREATE TEMP TABLE stg_dict_forms ON COMMIT DROP AS SELECT form, lemma FROM dict_forms WITH NO DATA;
+\copy stg_decks FROM 'decks.csv' WITH (FORMAT csv, HEADER true)
+\copy stg_words FROM 'words.csv' WITH (FORMAT csv, HEADER true)
+\copy stg_deck_words FROM 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
+\copy stg_dict_entries FROM 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
+\copy stg_dict_forms FROM 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
+
+CREATE TEMP TABLE pre_words ON COMMIT DROP AS SELECT lemma, id FROM words;
+CREATE TEMP TABLE pre_decks ON COMMIT DROP AS SELECT slug, id FROM decks;
+CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
+    ('decks',              false, (SELECT count(*) FROM decks)),
+    ('words',              false, (SELECT count(*) FROM words)),
+    ('deck_words',         false, (SELECT count(*) FROM deck_words)),
+    ('dict_entries',       false, (SELECT count(*) FROM dict_entries)),
+    ('dict_forms',         false, (SELECT count(*) FROM dict_forms)),
+    ('users',              true,  (SELECT count(*) FROM users)),
+    ('user_deck_settings', true,  (SELECT count(*) FROM user_deck_settings)),
+    ('user_progress',      true,  (SELECT count(*) FROM user_progress)),
+    ('review_logs',        true,  (SELECT count(*) FROM review_logs)),
+    ('daily_checkins',     true,  (SELECT count(*) FROM daily_checkins));
+CREATE TEMP TABLE pre_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
+
+INSERT INTO decks ($decks) SELECT * FROM stg_decks
+ON CONFLICT (slug) DO UPDATE SET
+    name = EXCLUDED.name, description = EXCLUDED.description, is_public = EXCLUDED.is_public;
+
+INSERT INTO words ($words) SELECT * FROM stg_words
+ON CONFLICT (lemma) DO UPDATE SET
+    syllables = EXCLUDED.syllables, variants = EXCLUDED.variants, is_reflexive = EXCLUDED.is_reflexive,
+    ipa = EXCLUDED.ipa, pos = EXCLUDED.pos, poses = EXCLUDED.poses, article = EXCLUDED.article,
+    plural = EXCLUDED.plural, conjugations = EXCLUDED.conjugations, senses = EXCLUDED.senses,
+    examples = EXCLUDED.examples, collocations = EXCLUDED.collocations, derivatives = EXCLUDED.derivatives,
+    morphology = EXCLUDED.morphology, synonyms = EXCLUDED.synonyms, audio_word_url = EXCLUDED.audio_word_url;
+
+-- 缺失源键时由非空约束中止事务，防止关联被静默丢弃。
+CREATE TEMP TABLE synced_links (
+    deck_id bigint, word_id bigint, sort_order integer NOT NULL, PRIMARY KEY (deck_id, word_id)
+) ON COMMIT DROP;
+INSERT INTO synced_links
+SELECT d.id, w.id, s.sort_order FROM stg_deck_words s
+LEFT JOIN stg_decks sd ON sd.slug = s.deck_slug
+LEFT JOIN stg_words sw ON sw.lemma = s.word_lemma
+LEFT JOIN decks d ON d.slug = sd.slug
+LEFT JOIN words w ON w.lemma = sw.lemma;
+
+DELETE FROM deck_words dw
+USING decks d, stg_decks s
+WHERE dw.deck_id = d.id AND d.slug = s.slug
+  AND NOT EXISTS (SELECT 1 FROM synced_links l WHERE l.deck_id = dw.deck_id AND l.word_id = dw.word_id);
+INSERT INTO deck_words (deck_id, word_id, sort_order) SELECT * FROM synced_links
+ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order
+WHERE deck_words.sort_order IS DISTINCT FROM EXCLUDED.sort_order;
+
+INSERT INTO dict_entries ($entries) SELECT * FROM stg_dict_entries
+ON CONFLICT (lemma) DO UPDATE SET
+    ipa = EXCLUDED.ipa, pos = EXCLUDED.pos, article = EXCLUDED.article,
+    en_meaning = EXCLUDED.en_meaning, entries = EXCLUDED.entries
+WHERE dict_entries.* IS DISTINCT FROM EXCLUDED.*;
+INSERT INTO dict_forms (form, lemma) SELECT * FROM stg_dict_forms
+ON CONFLICT (form, lemma) DO NOTHING;
+SQL
+    cat >> "$work/apply.sql" <<'SQL'
+CREATE TEMP TABLE post_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pre_words p WHERE NOT EXISTS
+               (SELECT 1 FROM words w WHERE w.lemma = p.lemma AND w.id = p.id)) THEN
+        RAISE EXCEPTION 'Existing word ID changed or disappeared';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pre_decks p WHERE NOT EXISTS
+               (SELECT 1 FROM decks d WHERE d.slug = p.slug AND d.id = p.id)) THEN
+        RAISE EXCEPTION 'Existing deck ID changed or disappeared';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pre_counts p JOIN post_counts q USING (table_name)
+               WHERE p.user_data AND p.n <> q.n) THEN
+        RAISE EXCEPTION 'User table row count changed';
+    END IF;
+END $$;
+SELECT table_name, p.n AS before, q.n AS after
+FROM pre_counts p JOIN post_counts q USING (table_name)
+ORDER BY p.user_data, table_name;
+COMMIT;
+SQL
+    run_sql apply
+}
+
+remote_tmp=
+cleanup() {
+    rm -rf -- "$work"
+    if [[ -n $remote_tmp ]]; then
+        "${ssh_cmd[@]}" "rm -rf -- '$remote_tmp'" || printf 'Remote cleanup failed\n' >&2
+    fi
+}
+
+sync_remote() {
+    local host= remote_path= port=22 files=$default_compose env_file=.env audio_dir="$root/data/audio"
+    local backup=true audio=true tmp
+    while (( $# )); do
+        case $1 in
+            --skip-backup) backup=false; shift; continue ;;
+            --skip-audio) audio=false; shift; continue ;;
+            --host|--remote-path|--port|--compose-files|--env-file|--audio-dir)
+                [[ -n ${2:-} ]] || die "Missing value for $1" ;;
+            *) die "Unknown option: $1" ;;
+        esac
+        case $1 in
+            --host) host=$2 ;;
+            --remote-path) remote_path=$2 ;;
+            --port) port=$2 ;;
+            --compose-files) files=$2 ;;
+            --env-file) env_file=$2 ;;
+            --audio-dir) audio_dir=$2 ;;
+        esac
+        shift 2
+    done
+    [[ $host =~ ^[[:alnum:]_][[:alnum:]_.-]*@[[:alnum:]_][[:alnum:]_.-]*$ ]] || die 'Expected --host USER@HOST'
+    [[ $remote_path =~ ^/[[:alnum:]_./-]+$ && /$remote_path/ != */../* ]] || die 'Expected an absolute --remote-path'
+    [[ $env_file =~ ^[[:alnum:]_.][[:alnum:]_./-]*$ && /$env_file/ != */../* ]] || die 'Expected a relative --env-file'
+    [[ $port =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) || die 'Invalid SSH port'
+    parse_compose "$files"
+    if "$audio"; then [[ -d $audio_dir ]] || die 'Missing audio directory'; fi
+
+    ssh_cmd=(ssh -o BatchMode=yes -p "$port" "$host")
+    local transport="ssh -p $port -o BatchMode=yes"
+    export_bundle
+    if "$backup"; then
+        # backup.sh 仅接受一个基础 Compose 文件。
+        "${ssh_cmd[@]}" "cd '$remote_path' && ENV_FILE='$env_file' COMPOSE_FILE='${compose_files[1]}' '$remote_path/deploy/backup.sh'"
+    fi
+    if "$audio"; then
+        rsync -avz -e "$transport" -- "$audio_dir/" "$host:$remote_path/data/audio/"
+    fi
+
+    tmp=$("${ssh_cmd[@]}" 'mktemp -d /tmp/thoth-sync.XXXXXXXXXX')
+    [[ $tmp =~ ^/tmp/thoth-sync\.[[:alnum:]]{10}$ ]] || die 'Unexpected remote temporary path'
+    remote_tmp=$tmp
+    (cd "$work" && rsync -avz -e "$transport" -- "${csv[@]}" manifest.sha256 "$host:$remote_tmp/")
+    "${ssh_cmd[@]}" "cd '$remote_path' && TARGET_COMPOSE_FILES='$files' TARGET_ENV_FILE='$env_file' bash '$remote_path/scripts/sync_public.sh' --apply '$remote_tmp'"
+}
+
+case ${1:-} in
+    --help|-h) usage; exit 0 ;;
+    --export|--apply) [[ $# == 2 && -n ${2:-} ]] || die "Expected $1 DIR" ;;
+    --sync-remote) ;;
+    *) usage >&2; exit 1 ;;
+esac
+work=$(mktemp -d)
+work=$(cd "$work" && pwd)
+trap cleanup EXIT
+case $1 in
+    --export)
+        export_bundle
+        mkdir -p -- "$2"
+        for file in "${csv[@]}" manifest.sha256; do mv -f -- "$work/$file" "$2/"; done ;;
+    --apply) apply_bundle "$2" ;;
+    --sync-remote) shift; sync_remote "$@" ;;
+esac
