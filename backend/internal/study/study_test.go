@@ -651,3 +651,69 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeBoundedQuotas(t *testing.T) {
+	s := testService(t)
+	ctx := context.Background()
+	u := user(t, s)
+
+	h0, err := s.Home(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h0.LearnRemaining < 2 {
+		t.Fatalf("expected >= 2 unlearned words in active deck, got %d", h0.LearnRemaining)
+	}
+
+	// Mark 4 words (preferring words outside active deck) as learned & due relative to service clock.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO user_progress (user_id, word_id, status, due_at)
+SELECT $1, w.id, 'learned', $2::timestamptz - interval '1 hour'
+FROM words w
+LEFT JOIN deck_words dw ON dw.word_id=w.id AND dw.deck_id=$3
+ORDER BY CASE WHEN dw.word_id IS NULL THEN 0 ELSE 1 END, w.id
+LIMIT 4`, u, s.now(), h0.ActiveDeck.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Lower quotas below available counts (1 new, 2 review) and verify Home bounds both cleanly.
+	if _, err := s.pool.Exec(ctx, `UPDATE user_deck_settings
+SET daily_new_limit=1, daily_review_limit=2
+WHERE user_id=$1 AND deck_id=$2`, u, h0.ActiveDeck.ID); err != nil {
+		t.Fatal(err)
+	}
+	h1, err := s.Home(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1.LearnRemaining != 1 || h1.ReviewDue != 2 {
+		t.Fatalf("want LearnRemaining=1 ReviewDue=2, got %d %d", h1.LearnRemaining, h1.ReviewDue)
+	}
+
+	// Exhaust both daily quotas and verify Home returns 0.
+	date, _, _ := s.day(s.now())
+	if _, err := s.pool.Exec(ctx, `INSERT INTO daily_checkins (user_id, checkin_date, learned_count, reviewed_count)
+VALUES ($1, $2, 1, 2)`, u, date); err != nil {
+		t.Fatal(err)
+	}
+	h2, err := s.Home(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h2.LearnRemaining != 0 || h2.ReviewDue != 0 {
+		t.Fatalf("want exhausted LearnRemaining=0 ReviewDue=0, got %d %d", h2.LearnRemaining, h2.ReviewDue)
+	}
+
+	// Exceed limits (TodayLearned > DailyNewLimit) to verify over-quota stays clamped at 0.
+	if _, err := s.pool.Exec(ctx, `UPDATE daily_checkins
+SET learned_count=2, reviewed_count=3
+WHERE user_id=$1 AND checkin_date=$2`, u, date); err != nil {
+		t.Fatal(err)
+	}
+	h3, err := s.Home(ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h3.LearnRemaining != 0 || h3.ReviewDue != 0 {
+		t.Fatalf("want over-quota LearnRemaining=0 ReviewDue=0, got %d %d", h3.LearnRemaining, h3.ReviewDue)
+	}
+}
