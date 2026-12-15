@@ -11,6 +11,7 @@ import { LoginPage } from './pages/LoginPage'
 import { StatsPage } from './pages/StatsPage'
 import { setCacheUser } from './session/cache'
 import { clearLearnCheckpoint } from './session/learnCheckpoint'
+import { setPreferencesUser } from './session/preferences'
 import type { AuthResult, User } from './types/api'
 
 const userKey = 'thoth.user'
@@ -38,6 +39,7 @@ function saveUser(user: User | null) {
 function restoreSession() {
   const user = restoreUser()
   setCacheUser(user?.id ?? null)
+  setPreferencesUser(user?.id ?? null)
   return user
 }
 
@@ -49,6 +51,7 @@ export default function App() {
     saveUser(user)
     setToken(token)
     setCacheUser(user.id)
+    setPreferencesUser(user.id)
     setUser(user)
   }
 
@@ -58,6 +61,7 @@ export default function App() {
     clearToken()
     saveUser(null)
     setCacheUser(null)
+    setPreferencesUser(null)
     setUser(null)
   }
 

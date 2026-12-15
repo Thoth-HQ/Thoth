@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
+import { usePreferences } from '../session/preferences'
 import type { ReviewRating, Word, WordExample } from '../types/api'
 import { ExampleSentence, type Lookup } from './ExampleSentence'
 import { LoadState } from './LoadState'
 import { LookupSheet } from './LookupSheet'
 
 export function useStudy(word: Word | undefined, revealed: boolean) {
+  const { autoPlay } = usePreferences()
   const [token, setToken] = useState('')
   const [error, setError] = useState(false)
   const [notice, setNotice] = useState('')
@@ -25,9 +27,9 @@ export function useStudy(word: Word | undefined, revealed: boolean) {
   }
 
   useEffect(() => {
-    if (url) void audioPlayer.play(url)
+    if (url && autoPlay === 'all') void audioPlayer.play(url)
     return audioPlayer.stop
-  }, [word?.id, url, revealed])
+  }, [word?.id, url, revealed, autoPlay])
 
   async function save(action: () => Promise<void>, onConflict?: () => void | Promise<void>) {
     if (locked.current) return
@@ -65,7 +67,7 @@ export function useStudy(word: Word | undefined, revealed: boolean) {
     clearError: () => setError(false),
     feedback: <>
       {notice && <p role="status" className="text-center">{notice}</p>}
-      {error && <p className="py-2 text-center text-[var(--accent-danger)]" role="alert">未能保存，请重试</p>}
+      {error && <p className="py-2 text-center text-[var(--accent-danger)]" role="alert">Could not save. Try again.</p>}
       {token && <LookupSheet token={token} onClose={() => setToken('')} />}
     </>,
   }
@@ -98,11 +100,11 @@ export function SessionState({ failed, retry, complete }: {
   return (
     <section className="my-auto flex flex-col items-center gap-3">
       {complete ? <>
-        <h1 className="text-xl font-semibold">{complete === 'learn' ? '今日新词已全部完成' : '今日到期复习已全部完成'}</h1>
+        <h1 className="text-xl font-semibold">{complete === 'learn' ? 'All new words done for today' : 'All due reviews done for today'}</h1>
         {complete === 'learn' && <Link to="/review" onClick={audioPlayer.unlock}
-          className="frost flex items-center rounded-md px-5 font-semibold">去复习</Link>}
+          className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Go to Review</Link>}
       </> : <LoadState failed={failed} retry={retry} />}
-      <Link to="/" className="inline-flex items-center underline">返回首页</Link>
+      <Link to="/" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">Back to Home</Link>
     </section>
   )
 }

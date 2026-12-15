@@ -1,23 +1,33 @@
 import { useCallback, useState, type KeyboardEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { getDecks, listWords, updateDeckSettings, updateWordFlags } from '../api/client'
+import { Navigate, useSearchParams } from 'react-router-dom'
+import { listWords, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { AudioStatus } from '../components/AudioStatus'
-import { articleBadge } from '../components/WordDetail'
-import { DeckProgress } from '../components/DeckProgress'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
+import { ArticlePill } from '../components/WordDetail'
 import { invalidateStudyCache } from '../session/cache'
-import type { DeckSettingsPatch } from '../types/api'
+import type { Word, WordListFilter } from '../types/api'
 
-const tabs = [['plan', '词书计划'], ['favorites', '生词本'], ['mastered', '熟词本']] as const
-const limits = [['daily_new_limit', '每日新词', 5, 100], ['daily_review_limit', '每日复习', 10, 300]] as const
+const tabs = [
+  ['favorites', 'Favorites'],
+  ['learned', 'Learned'],
+  ['mastered', 'Mastered'],
+] as const
 const limit = 20
+
+const emptyMessages: Record<WordListFilter, string> = {
+  favorites: 'No favorite words yet',
+  learned: 'No learned words yet',
+  mastered: 'No mastered words yet',
+}
 
 export function DecksPage() {
   const [params, setParams] = useSearchParams()
-  const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'plan'
-  const page = Number(params.get('page')) || 1
+  if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
+  const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
+  const rawPage = Number(params.get('page')) || 1
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }
@@ -31,93 +41,27 @@ export function DecksPage() {
 
   return (
     <>
-      <div role="tablist" aria-label="词书" className="frost grid grid-cols-3 rounded-md p-1">
-        {tabs.map(([key, label], index) => (
-          <button key={key} id={key} role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
-            aria-controls="deck-panel" onKeyDown={event => move(event, index)} onClick={() => setParams({ tab: key })}
-            className="rounded-sm text-[var(--ink-muted)] transition-colors aria-selected:bg-white aria-selected:font-semibold aria-selected:text-[var(--ink)]">
-            {label}
-          </button>
-        ))}
+      <div className="flex justify-center pt-1">
+        <div role="tablist" aria-label="Content" className="grid w-full max-w-sm grid-cols-3 rounded-pill bg-[var(--surface-muted)] p-1">
+          {tabs.map(([key, label], index) => (
+            <button key={key} id={key} role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
+              aria-controls="content-panel" onKeyDown={event => move(event, index)} onClick={() => setParams({ tab: key })}
+              className="rounded-pill px-3 text-sm text-[var(--ink-muted)] transition-colors aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
-      <div role="tabpanel" id="deck-panel" aria-labelledby={tab} className="flex flex-col gap-3">
-        {tab === 'plan' ? <Plan /> : <Words key={tab + page} filter={tab}
-          page={Number.isSafeInteger(page) && page > 0 ? page : 1}
-          changePage={value => setParams({ tab, page: String(value) })} />}
+      <div role="tabpanel" id="content-panel" aria-labelledby={tab} className="flex flex-col gap-3">
+        <Words key={tab + page} filter={tab} page={page}
+          changePage={value => setParams({ tab, page: String(value) })} />
       </div>
-    </>
-  )
-}
-
-function Plan() {
-  const { data, setData, failed, retry } = useLoad(getDecks)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
-  if (!data) return <LoadState failed={failed} retry={retry} />
-  const { decks } = data
-  const active = decks.find(deck => deck.is_active)
-
-  async function save(id: number, patch: DeckSettingsPatch) {
-    if (saving) return
-    setSaving(true)
-    setError(false)
-    const updated = decks.map(deck => deck.id === id ? { ...deck, ...patch }
-      : patch.is_active ? { ...deck, is_active: false } : deck)
-    setData({ decks: updated })
-    try {
-      const confirmed = await updateDeckSettings(id, patch)
-      invalidateStudyCache()
-      setData({ decks: updated.map(deck => deck.id === id ? confirmed : deck) })
-    } catch {
-      setData({ decks })
-      setError(true)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <>
-      {active && <section className="frost rounded-md p-4">
-        <h1 className="mb-2 text-xl font-semibold">{active.name}</h1>
-        {limits.map(([key, label, step, max]) => (
-          <div className="flex items-center justify-between gap-2" key={key}>
-            {label}
-            <div className="flex items-center tabular-nums">
-              <button aria-label={'减少' + label} className="text-xl disabled:opacity-40"
-                disabled={saving || active[key] <= step} onClick={() => save(active.id, { [key]: Math.max(step, active[key] - step) })}>−</button>
-              <output aria-label={label} className="w-10 text-center font-semibold">{active[key]}</output>
-              <button aria-label={'增加' + label} className="text-xl disabled:opacity-40"
-                disabled={saving || active[key] >= max} onClick={() => save(active.id, { [key]: Math.min(max, active[key] + step) })}>+</button>
-            </div>
-          </div>
-        ))}
-        <button role="switch" aria-checked={active.hide_article_before_answer} disabled={saving}
-          className="flex w-full items-center justify-between gap-2 text-left disabled:opacity-50"
-          onClick={() => save(active.id, { hide_article_before_answer: !active.hide_article_before_answer })}>
-          答题前隐藏 de/het 冠词
-          <span className={'w-12 shrink-0 rounded-pill p-1 transition-colors ' +
-            (active.hide_article_before_answer ? 'bg-[var(--accent-teal-ink)]' : 'bg-[var(--ink-soft)]')}>
-            <span className={'block size-5 rounded-pill bg-white transition-transform ' +
-              (active.hide_article_before_answer ? 'translate-x-5' : '')} />
-          </span>
-        </button>
-      </section>}
-      {error && <p role="alert" className="text-[var(--accent-danger)]">未能保存词书设置，请重试</p>}
-      <section className="frost divide-y divide-black/10 rounded-md px-4">
-        {decks.map(deck => (
-          <button key={deck.id} disabled={saving || deck.is_active} className="block w-full py-4 text-left"
-            onClick={() => save(deck.id, { is_active: true })}>
-            <DeckProgress deck={deck} current={deck.is_active} />
-          </button>
-        ))}
-      </section>
     </>
   )
 }
 
 type WordsProps = {
-  filter: 'favorites' | 'mastered'
+  filter: WordListFilter
   page: number
   changePage: (value: number) => void
 }
@@ -127,7 +71,6 @@ function Words({ filter, page, changePage }: WordsProps) {
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const favorites = filter === 'favorites'
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { items, total } = data
 
@@ -135,7 +78,7 @@ function Words({ filter, page, changePage }: WordsProps) {
     setBusy(true)
     setError(false)
     try {
-      await updateWordFlags(id, favorites ? { is_favorite: false } : { mastered: false })
+      await updateWordFlags(id, filter === 'favorites' ? { is_favorite: false } : { mastered: false })
       invalidateStudyCache()
       if (items.length === 1 && page > 1) changePage(page - 1)
       else if (total > page * limit) setData(await load())
@@ -147,37 +90,76 @@ function Words({ filter, page, changePage }: WordsProps) {
     }
   }
 
+  async function toggleFavorite(word: Word) {
+    setBusy(true)
+    setError(false)
+    try {
+      const result = await updateWordFlags(word.id, { is_favorite: !word.is_favorite })
+      invalidateStudyCache()
+      setData({
+        ...data!,
+        items: items.map(item => item.id === word.id ? { ...item, is_favorite: result.is_favorite } : item),
+      })
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <section className="frost rounded-md px-4">
-      {error && <p role="alert" className="py-3 text-[var(--accent-danger)]">未能更新单词，请重试</p>}
-      {!items.length && <p className="py-6 text-center">{page > 1 ? '本页暂无单词' : favorites ? '还没有收藏单词' : '还没有熟词'}</p>}
-      <ul className="divide-y divide-black/10">
+    <section className="paper-card rounded-md px-4">
+      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update word. Try again.</p>}
+      {!items.length && (
+        <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
+          {page > 1 ? 'No words on this page' : emptyMessages[filter]}
+        </p>
+      )}
+      <ul className="divide-y divide-[var(--border-subtle)]">
         {items.map(word => {
           const url = word.audio_word_url
           return (
-            <li key={word.id} className="flex items-center gap-2 py-3">
+            <li key={word.id} className="flex items-center gap-3 py-3.5">
               <div className="min-w-0 flex-1 wrap-anywhere">
-                <p lang="nl" className="text-lg font-semibold">
-                  {word.article && <span className={articleBadge + ' mr-2'}>{word.article}</span>}
-                  {word.lemma}
-                </p>
-                <p lang="en" className="text-sm text-[var(--ink-muted)]">{word.senses[0]?.en}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span lang="nl" className="text-lg font-semibold">{word.lemma}</span>
+                  {word.article && <ArticlePill article={word.article} />}
+                </div>
+                {word.senses[0]?.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{word.senses[0].en}</p>}
                 <AudioStatus url={url} />
               </div>
-              {url && <button className="grid place-items-center" aria-label={'播放 ' + word.lemma}
-                onClick={() => void audioPlayer.play(url)}><Icon name="sound" /></button>}
-              <button className="shrink-0 text-sm font-medium underline disabled:opacity-50" disabled={busy} onClick={() => remove(word.id)}>
-                {favorites ? '取消收藏' : '恢复学习'}
-              </button>
+              {url && (
+                <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                  aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url)}>
+                  <Icon name="sound" size={20} />
+                </button>
+              )}
+              {filter === 'learned' ? (
+                <button type="button" aria-label={word.is_favorite ? 'Remove favorite' : 'Add favorite'}
+                  aria-pressed={word.is_favorite} disabled={busy} onClick={() => void toggleFavorite(word)}
+                  className={'grid place-items-center disabled:opacity-50 ' +
+                    (word.is_favorite ? 'text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]' : 'text-[var(--ink-soft)]')}>
+                  <Icon name="star" size={20} />
+                </button>
+              ) : (
+                <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
+                  disabled={busy} onClick={() => void remove(word.id)}>
+                  {filter === 'favorites' ? 'Remove' : 'Restore'}
+                </button>
+              )}
             </li>
           )
         })}
       </ul>
-      {(total > limit || page > 1) && <div className="flex items-center justify-between py-2">
-        <button disabled={busy || page <= 1} className="disabled:opacity-50" onClick={() => changePage(page - 1)}>上一页</button>
-        <span>{page} / {Math.max(1, Math.ceil(total / limit))}</span>
-        <button disabled={busy || page * limit >= total} className="disabled:opacity-50" onClick={() => changePage(page + 1)}>下一页</button>
-      </div>}
+      {(total > limit || page > 1) && (
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] py-2 text-sm">
+          <button type="button" disabled={busy || page <= 1} className="px-2 font-medium disabled:opacity-40"
+            onClick={() => changePage(page - 1)}>Previous</button>
+          <span className="text-[var(--ink-muted)] tabular-nums">{page} / {Math.max(1, Math.ceil(total / limit))}</span>
+          <button type="button" disabled={busy || page * limit >= total} className="px-2 font-medium disabled:opacity-40"
+            onClick={() => changePage(page + 1)}>Next</button>
+        </div>
+      )}
     </section>
   )
 }

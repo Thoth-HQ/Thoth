@@ -1,19 +1,20 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../App'
 import { audioPlayer } from '../audio/player'
 import { getLearnSessionCached, getReviewSessionCached, setCacheUser } from '../session/cache'
+import { getPreferences, setPreferencesUser } from '../session/preferences'
 
 const user = { id: 1, email: 'learner@example.org', display_name: 'Eva', role: 'user', created_at: '' }
 const deck = {
-  id: 1, name: '通用主力词', is_active: true, daily_new_limit: 20, daily_review_limit: 100,
+  id: 1, name: 'General Dutch', is_active: true, daily_new_limit: 20, daily_review_limit: 100,
   hide_article_before_answer: false, learned_words: 3, mastered_words: 2, total_words: 20,
 }
-const second = { ...deck, id: 2, name: '核心基础词', is_active: false }
+const second = { ...deck, id: 2, name: 'Core Vocabulary', is_active: false }
 const home = { learn_remaining: 12, review_due: 7, streak_days: 4, checked_in_today: false }
-const word = { id: 3, lemma: 'huis', article: 'het', senses: [{ en: 'house' }], audio_word_url: '/audio/huis.mp3' }
+const word = { id: 3, lemma: 'huis', article: 'het', senses: [{ en: 'house' }], audio_word_url: '/audio/huis.mp3', is_favorite: false }
 const request = vi.fn<typeof fetch>()
 
 function reply(body: unknown, status = 200) {
@@ -35,6 +36,7 @@ function open(path: string, authenticated = true) {
 
 beforeEach(() => {
   setCacheUser(null)
+  setPreferencesUser(null)
   request.mockReset()
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -50,6 +52,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  setPreferencesUser(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -58,13 +61,13 @@ it('protects private routes and preserves email after invalid credentials', asyn
   reply({ allow_registration: false })
   reply({}, 401)
   open('/stats', false)
-  const email = await screen.findByLabelText('邮箱')
+  const email = await screen.findByLabelText('Email')
   fireEvent.change(email, { target: { value: user.email } })
-  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'incorrect' } })
-  fireEvent.click(screen.getByRole('button', { name: '登录' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('邮箱或密码不正确')
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'incorrect' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect email or password')
   expect(email).toHaveValue(user.email)
-  expect(screen.queryByText('注册账号')).toBeNull()
+  expect(screen.queryByText('Create an account')).toBeNull()
   expect(screen.getByTestId('location')).toHaveTextContent('/login')
 })
 
@@ -73,17 +76,17 @@ it('offers registration only when allowed and persists the resulting session', a
   reply({ token: 'session', user })
   reply({ ...home, learn_remaining: 0, review_due: 0 })
   open('/login', false)
-  fireEvent.click(await screen.findByText('注册账号'))
-  expect(screen.getByLabelText(/昵称/)).not.toBeRequired()
-  fireEvent.change(screen.getByLabelText('邮箱'), { target: { value: user.email } })
-  const password = screen.getByLabelText('密码')
+  fireEvent.click(await screen.findByText('Create an account'))
+  expect(screen.getByLabelText(/Name/)).not.toBeRequired()
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: user.email } })
+  const password = screen.getByLabelText('Password')
   expect(password).toHaveAttribute('autocomplete', 'new-password')
   fireEvent.change(password, { target: { value: 'short' } })
-  fireEvent.click(screen.getByText('创建账号'))
-  expect(screen.getByRole('alert')).toHaveTextContent('密码至少需要 8 位字符')
+  fireEvent.click(screen.getByText('Create account'))
+  expect(screen.getByRole('alert')).toHaveTextContent('Password must be at least 8 characters')
   fireEvent.change(password, { target: { value: 'longer-password' } })
-  fireEvent.click(screen.getByText('创建账号'))
-  await screen.findByText('签到')
+  fireEvent.click(screen.getByText('Create account'))
+  await screen.findByText('Check in')
   expect(localStorage.getItem('thoth.user')).toBe(JSON.stringify(user))
   expect(localStorage.getItem('thoth.token')).toBe('session')
 })
@@ -95,30 +98,31 @@ it.each([['Learn', '/learn'], ['Review', '/review']])('prefetches both sessions 
   reply({ hide_article_before_answer: false, items: [] })
   reply({ items: [] })
   open('/')
-  await screen.findByText('签到')
-  expect(screen.getByText('4d streak')).toBeVisible()
-  expect(screen.queryByText(/Auto/)).toBeNull()
+  await screen.findByText('Check in')
+  expect(screen.queryByText(/streak/)).toBeNull()
+  expect(screen.queryByText(/B1/)).toBeNull()
   expect(screen.getByRole('button', { name: 'Learn 12' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Review 7' })).toBeVisible()
   const urls = ['/api/home', '/api/learn/session', '/api/review/session']
   await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toEqual(urls))
-  const button = screen.getByText(label)
+  const button = screen.getByRole('button', { name: new RegExp('^' + label + '\\b') })
   fireEvent.focus(button)
   fireEvent.pointerDown(button)
   fireEvent.click(button)
   expect(calls).toEqual(['/'])
   expect(screen.getByTestId('location').textContent).toBe(path)
-  expect(screen.getByText(/已全部完成/)).toBeVisible()
+  expect(await screen.findByText(/done for today/)).toBeVisible()
   expect(request.mock.calls.map(([url]) => url)).toEqual(urls)
 })
 
 it('skips empty sessions even on focus and pointer down', async () => {
   reply({ ...home, learn_remaining: 0, review_due: 0 })
   open('/')
-  await screen.findByText('签到')
+  await screen.findByText('Check in')
   for (const label of ['Learn', 'Review']) {
-    fireEvent.focus(screen.getByText(label))
-    fireEvent.pointerDown(screen.getByText(label))
+    const button = screen.getByRole('button', { name: new RegExp('^' + label + '\\b') })
+    fireEvent.focus(button)
+    fireEvent.pointerDown(button)
   }
   expect(request).toHaveBeenCalledOnce()
 })
@@ -130,10 +134,10 @@ it('retries failed prefetches on focus and pointer down, without passing events 
   reply({ items: [] })
   reply({ items: [] })
   open('/')
-  await screen.findByText('签到')
+  await screen.findByText('Check in')
   await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
-  fireEvent.focus(screen.getByText('Learn'))
-  fireEvent.pointerDown(screen.getByText('Review'))
+  fireEvent.focus(screen.getByRole('button', { name: /^Learn\b/ }))
+  fireEvent.pointerDown(screen.getByRole('button', { name: /^Review\b/ }))
   expect(request.mock.calls.slice(3).map(([url]) => url)).toEqual(['/api/learn/session', '/api/review/session'])
 })
 
@@ -141,21 +145,21 @@ it('retries a failed home request without showing fake counts', async () => {
   reply({}, 500)
   reply({ ...home, checked_in_today: true, learn_remaining: 0, review_due: 0 })
   open('/')
-  const retry = await screen.findByText('重试')
-  const section = screen.getByLabelText('今日学习')
+  const retry = await screen.findByText('Retry')
+  const section = screen.getByLabelText("Today's study")
   expect(section).toHaveAttribute('aria-busy', 'false')
   expect(section.querySelector('[class~="bg-black/5"], [class~="bg-white/40"]')).toBeNull()
-  expect(screen.getByText('签到')).toBeVisible()
+  expect(screen.getByText('Check in')).toBeVisible()
   expect(screen.getAllByText('—')).toHaveLength(2)
   fireEvent.click(retry)
-  expect(await screen.findByText('已签到')).toBeVisible()
+  expect(await screen.findByText('Checked in')).toBeVisible()
 })
 
 it('clears expired credentials on protected API errors', async () => {
   reply({}, 401)
   reply({ allow_registration: false })
   open('/')
-  await screen.findByText('登录')
+  await screen.findByRole('button', { name: 'Sign in' })
   expect(localStorage.length).toBe(0)
 })
 
@@ -163,54 +167,80 @@ it('invalidates prefetched sessions and home when deck settings change', async (
   reply(home)
   reply({ items: [] })
   reply({ items: [] })
-  reply({ decks: [deck] })
+  reply({ checkins: [], streak_days: 0, totals: { learned: 0, mastered: 0, favorites: 0 }, decks: [deck] })
   reply({ ...deck, daily_new_limit: 25 })
   reply({ ...home, learn_remaining: 17 })
   reply({ items: [] })
   reply({ items: [] })
   open('/')
-  await screen.findByText('签到')
+  await screen.findByText('Check in')
   await Promise.all([getLearnSessionCached(), getReviewSessionCached()])
-  fireEvent.click(screen.getByRole('link', { name: '词书' }))
-  fireEvent.click(await screen.findByLabelText('增加每日新词'))
-  await waitFor(() => expect(screen.getByLabelText('增加每日新词')).toBeEnabled())
-  fireEvent.click(screen.getByRole('link', { name: '学习' }))
+  fireEvent.click(screen.getByRole('link', { name: 'My Study' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  expect(screen.getByTestId('location')).toHaveTextContent('/stats?tab=preferences')
+  fireEvent.click(screen.getByLabelText('Increase Daily new'))
+  await waitFor(() => expect(screen.getByLabelText('Increase Daily new')).toBeEnabled())
+  fireEvent.click(screen.getByRole('link', { name: 'Learn' }))
   await screen.findByRole('button', { name: 'Learn 17' })
   await waitFor(() => expect(request.mock.calls.slice(5).map(([url]) => url)).toEqual([
     '/api/home', '/api/learn/session', '/api/review/session',
   ]))
 })
 
-it('saves limits and article preference, rolls back failures and switches decks', async () => {
-  reply({ decks: [deck, second] })
-  reply({ ...deck, daily_new_limit: 25 })
-  reply({}, 500)
-  reply({ ...deck, daily_new_limit: 25, hide_article_before_answer: true })
+it('saves limits, switches local and deck preferences cleanly, and switches active deck', async () => {
+  const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
+  reply({ checkins: [{ date, learned_count: 1, reviewed_count: 1 }], streak_days: 2, totals: { learned: 3, mastered: 2, favorites: 1 }, decks: [deck, second] })
   reply({ ...second, is_active: true })
-  open('/decks')
-  fireEvent.click(await screen.findByLabelText('增加每日新词'))
-  await waitFor(() => expect(screen.getByLabelText('减少每日复习')).toBeEnabled())
-  expect(screen.getByLabelText('每日新词')).toHaveTextContent('25')
-  fireEvent.click(screen.getByLabelText('减少每日复习'))
+  reply({ ...second, is_active: true, daily_new_limit: 25 })
+  reply({}, 500)
+  reply({ ...second, is_active: true, daily_new_limit: 25, hide_article_before_answer: true })
+  open('/stats')
+  fireEvent.click(await screen.findByRole('button', { name: 'Change deck' }))
+  fireEvent.click(screen.getByRole('button', { name: /Core Vocabulary/ }))
+  await waitFor(() => expect(screen.getByRole('heading', { name: second.name })).toBeVisible())
+  fireEvent.click(screen.getByRole('button', { name: 'Change deck' }))
+  expect(screen.getByRole('button', { name: /General Dutch/ })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /Core Vocabulary/ })).toBeDisabled()
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Preferences' }))
+  fireEvent.click(screen.getByLabelText('Increase Daily new'))
+  await waitFor(() => expect(screen.getByLabelText('Decrease Daily review')).toBeEnabled())
+  expect(screen.getByLabelText('Daily new')).toHaveTextContent('25')
+  fireEvent.click(screen.getByLabelText('Decrease Daily review'))
   await screen.findByRole('alert')
-  expect(screen.getByLabelText('每日复习')).toHaveTextContent('100')
-  fireEvent.click(screen.getByRole('switch'))
-  await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled())
-  expect(screen.getByRole('switch')).toBeChecked()
-  fireEvent.click(screen.getByRole('button', { name: /核心基础词/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: /通用主力词/ })).toBeEnabled())
-  expect(screen.getByRole('heading')).toHaveTextContent(second.name)
+  expect(screen.getByLabelText('Daily review')).toHaveTextContent('100')
+
+  const hideSwitch = screen.getByRole('switch', { name: 'Hide de/het' })
+  fireEvent.click(hideSwitch)
+  await waitFor(() => expect(hideSwitch).toBeEnabled())
+  expect(hideSwitch).toBeChecked()
+
+  const autoPlay = screen.getByRole('button', { name: 'Auto-play' })
+  expect(autoPlay).toHaveTextContent('All')
+  fireEvent.click(autoPlay)
+  expect(autoPlay).toHaveTextContent('Off')
+  fireEvent.click(screen.getByRole('switch', { name: 'Article colors' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Syllable breaks' }))
+  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false })
+
   expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method, JSON.parse(String(options?.body))])).toEqual([
-    ['/api/decks/1/settings', 'PATCH', { daily_new_limit: 25 }],
-    ['/api/decks/1/settings', 'PATCH', { daily_review_limit: 90 }],
-    ['/api/decks/1/settings', 'PATCH', { hide_article_before_answer: true }],
     ['/api/decks/2/settings', 'PATCH', { is_active: true }],
+    ['/api/decks/2/settings', 'PATCH', { daily_new_limit: 25 }],
+    ['/api/decks/2/settings', 'PATCH', { daily_review_limit: 90 }],
+    ['/api/decks/2/settings', 'PATCH', { hide_article_before_answer: true }],
   ])
 })
 
+it('redirects legacy /decks?tab=plan bookmarks to /stats', async () => {
+  reply({ checkins: [], streak_days: 0, totals: { learned: 0, mastered: 0, favorites: 0 }, decks: [deck] })
+  open('/decks?tab=plan')
+  await screen.findByRole('tab', { name: 'My Study', selected: true })
+  expect(screen.getByTestId('location')).toHaveTextContent('/stats')
+})
+
 it.each([
-  ['favorites', '生词本', '取消收藏', { is_favorite: false }],
-  ['mastered', '熟词本', '恢复学习', { mastered: false }],
+  ['favorites', 'Favorites', 'Remove', { is_favorite: false }],
+  ['mastered', 'Mastered', 'Restore', { mastered: false }],
 ] as const)('loads the %s URL and removes a word after saving', async (tab, label, action, patch) => {
   const play = vi.spyOn(audioPlayer, 'play').mockResolvedValue()
   reply({ items: [word], total: 1 })
@@ -219,26 +249,54 @@ it.each([
   await screen.findByText('house')
   expect(screen.getByRole('tab', { selected: true })).toHaveTextContent(label)
   expect(request.mock.calls[0][0]).toBe('/api/words?filter=' + tab + '&page=1&limit=20')
-  fireEvent.click(screen.getByLabelText('播放 huis'))
+  fireEvent.click(screen.getByLabelText('Play huis'))
   expect(play).toHaveBeenCalledWith(word.audio_word_url)
   fireEvent.click(screen.getByText(action))
   await waitFor(() => expect(screen.queryByText('house')).toBeNull())
   expect(request).toHaveBeenLastCalledWith('/api/words/3/flags', expect.objectContaining({ method: 'PATCH', body: JSON.stringify(patch) }))
 })
 
-it('displays 30 dates, current totals and deck progress, then signs out', async () => {
+it('loads Learned words and toggles favorites in place', async () => {
+  reply({ items: [word], total: 1 })
+  reply({ word_id: 3, status: 'learned', is_favorite: true })
+  open('/decks?tab=learned')
+  await screen.findByText('house')
+  expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Learned')
+  const star = screen.getByRole('button', { name: 'Add favorite' })
+  expect(star).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(star)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove favorite' })).toHaveAttribute('aria-pressed', 'true'))
+  expect(screen.getByText('house')).toBeVisible()
+  expect(request).toHaveBeenLastCalledWith('/api/words/3/flags', expect.objectContaining({
+    method: 'PATCH',
+    body: JSON.stringify({ is_favorite: true }),
+  }))
+})
+
+it('displays 30 dates, weekly strip, statistics totals and plan progress, then signs out', async () => {
   const stop = vi.spyOn(audioPlayer, 'stop')
   const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
-  reply({ streak_days: 9, checkins: [{ date, learned_count: 7, reviewed_count: 2 }], totals: { learned: 3, mastered: 2 }, decks: [deck] })
+  reply({
+    streak_days: 9,
+    checkins: [{ date, learned_count: 7, reviewed_count: 2 }],
+    totals: { learned: 3, mastered: 2, favorites: 6 },
+    decks: [deck],
+  })
   reply({ allow_registration: false })
   open('/stats')
-  expect(await screen.findByText('9')).toBeVisible()
+  expect(await screen.findByText('9 day streak')).toBeVisible()
+  expect(screen.getByText('Learned 5/20')).toBeVisible()
+  expect(screen.getByText('1 days left')).toBeVisible()
+  const stats = within(screen.getByText('Statistics').closest('section')!)
+  expect(stats.getByText('Today').closest('div')).toHaveTextContent('9words')
+  expect(stats.getByText('Learned').closest('div')).toHaveTextContent('3words')
+  expect(stats.getByText('Mastered').closest('div')).toHaveTextContent('2words')
+  expect(stats.getByText('Favorites').closest('div')).toHaveTextContent('6words')
   expect(screen.getAllByRole('listitem')).toHaveLength(30)
-  expect(screen.getAllByRole('listitem').at(-1)).toHaveAttribute('title', date + ' 新学 7，复习 2')
-  expect(screen.getByText('5 / 20')).toBeVisible()
+  expect(screen.getAllByRole('listitem').at(-1)).toHaveAttribute('title', `${date}: 7 learned, 2 reviewed`)
   expect(screen.getByText(user.email)).toBeVisible()
-  fireEvent.click(screen.getByText('退出登录'))
-  await screen.findByText('登录')
+  fireEvent.click(screen.getByText('Sign out'))
+  await screen.findByRole('button', { name: 'Sign in' })
   expect(stop).toHaveBeenCalledOnce()
   expect(localStorage.length).toBe(0)
   expect(screen.getByTestId('location')).toHaveTextContent('/login')
@@ -249,14 +307,14 @@ it('keeps pagination and keyboard tab navigation in the URL', async () => {
   reply({ items: [{ ...word, lemma: 'huizen' }], total: 21 })
   reply({ items: [], total: 0 })
   open('/decks?tab=favorites')
-  fireEvent.click(await screen.findByText('下一页'))
+  fireEvent.click(await screen.findByText('Next'))
   await screen.findByText('huizen')
   expect(screen.getByTestId('location')).toHaveTextContent('/decks?tab=favorites&page=2')
   expect(request.mock.calls[1][0]).toBe('/api/words?filter=favorites&page=2&limit=20')
   fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowRight' })
-  await screen.findByText('还没有熟词')
+  await screen.findByText('No learned words yet')
   expect(screen.getByRole('tab', { selected: true })).toHaveFocus()
-  expect(screen.getByTestId('location')).toHaveTextContent('/decks?tab=mastered')
+  expect(screen.getByTestId('location')).toHaveTextContent('/decks?tab=learned')
 })
 
 it('drops cached home and study data on a cross-tab account switch', async () => {
@@ -266,7 +324,7 @@ it('drops cached home and study data on a cross-tab account switch', async () =>
   reply({ ...home, learn_remaining: 3, review_due: 0 })
   reply({ items: [] })
   open('/')
-  await screen.findByText('签到')
+  await screen.findByText('Check in')
   await Promise.all([getLearnSessionCached(), getReviewSessionCached()])
   localStorage.setItem('thoth.user', JSON.stringify({ ...user, id: 2 }))
   localStorage.setItem('thoth.token', 'second')
@@ -281,9 +339,9 @@ it('leaves protected content when another tab signs out', async () => {
   reply({ ...home, learn_remaining: 0, review_due: 0 })
   reply({ allow_registration: false })
   open('/')
-  await screen.findByText('签到')
+  await screen.findByText('Check in')
   localStorage.clear()
   fireEvent(window, new StorageEvent('storage', { key: 'thoth.token' }))
-  await screen.findByText('登录')
-  expect(screen.queryByText('签到')).toBeNull()
+  await screen.findByRole('button', { name: 'Sign in' })
+  expect(screen.queryByText('Check in')).toBeNull()
 })

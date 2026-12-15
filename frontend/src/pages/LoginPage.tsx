@@ -7,12 +7,12 @@ const inputStyle = 'mt-1 min-h-12 w-full rounded-sm bg-[var(--surface-glass-stro
 
 function message(error: unknown) {
   if (error instanceof ApiError) {
-    if (error.status === 401) return '邮箱或密码不正确'
-    if (error.status === 409) return '该邮箱已注册'
-    if (error.status === 403) return '暂不开放注册'
-    if (error.status === 400) return '请检查邮箱和密码格式'
+    if (error.status === 401) return 'Incorrect email or password'
+    if (error.status === 409) return 'Email is already registered'
+    if (error.status === 403) return 'Registration is closed'
+    if (error.status === 400) return 'Check your email and password'
   }
-  return '无法连接服务器，请稍后重试'
+  return 'Unable to reach server. Try again later.'
 }
 
 export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }) {
@@ -36,7 +36,7 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
     const email = String(form.get('email')).trim()
     const password = String(form.get('password'))
     if (joining && Array.from(password).length < 8) {
-      setError('密码至少需要 8 位字符')
+      setError('Password must be at least 8 characters')
       return
     }
     setBusy(true)
@@ -51,32 +51,35 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
   }
 
   return (
-    <main lang="zh-CN" className="safe-frame pb-[env(safe-area-inset-bottom)] isolate h-[100dvh] overflow-y-auto">
+    <main lang="en" className="safe-frame pb-[env(safe-area-inset-bottom)] isolate h-[100dvh] overflow-y-auto">
       <Backdrop variant="soft" />
       <div className="flex min-h-full flex-col items-center justify-center gap-6 p-5">
-        <h1 className="flex items-center gap-3 text-4xl font-semibold"><img src="/icons/thoth-mark.png" alt="" aria-hidden="true" className="size-12 shrink-0" />Thoth</h1>
+        <h1 className="flex items-center gap-3 text-4xl font-semibold">
+          <img src="/icons/thoth-mark.png" alt="" aria-hidden="true" className="size-12 shrink-0" />
+          Thoth
+        </h1>
         <form className="frost flex w-full max-w-sm flex-col gap-4 rounded-lg p-5" onSubmit={submit} aria-busy={busy}>
           <div>
-            <label htmlFor="email">邮箱</label>
+            <label htmlFor="email">Email</label>
             <input id="email" name="email" className={inputStyle} type="email" autoComplete="email" required />
           </div>
           {joining && <div>
-            <label htmlFor="name">昵称（可选）</label>
+            <label htmlFor="name">Name (optional)</label>
             <input id="name" name="name" className={inputStyle} type="text" autoComplete="nickname" />
           </div>}
           <div>
-            <label htmlFor="password">密码</label>
+            <label htmlFor="password">Password</label>
             <input id="password" name="password" className={inputStyle} type="password" required
               autoComplete={joining ? 'new-password' : 'current-password'} />
           </div>
           {error && <p role="alert" className="font-medium text-[var(--accent-danger)]">{error}</p>}
           <button type="submit" disabled={busy} className="min-h-12 rounded-sm bg-[var(--action-primary)] font-semibold text-white disabled:opacity-70">
-            {joining ? '创建账号' : '登录'}
+            {joining ? 'Create account' : 'Sign in'}
           </button>
           {allowed && <button type="button" className="disabled:opacity-50" disabled={busy} onClick={() => {
             setJoining(!joining)
             setError('')
-          }}>{joining ? '返回登录' : '注册账号'}</button>}
+          }}>{joining ? 'Back to sign in' : 'Create an account'}</button>}
         </form>
       </div>
     </main>

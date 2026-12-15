@@ -56,14 +56,14 @@ export function LearnPage({ userId }: { userId: number }) {
   async function resync() {
     invalidateStudyCache()
     graduationKey.current = null
-    study.setNotice('学习队列已更新，正在重新同步')
+    study.setNotice('Queue updated, syncing')
     try {
       const fresh = await getLearnSessionCached()
       setData(fresh)
       setProgress(state && fresh.deck?.id === deckId && date === learnDate()
         ? reconcileLearnSession(fresh.items, exportLearnCheckpointQueue(state))
         : undefined)
-      study.setNotice('学习队列已同步')
+      study.setNotice('Queue synced')
     } catch {
       study.setNotice('')
       reload()
@@ -119,10 +119,10 @@ export function LearnPage({ userId }: { userId: number }) {
       {detail ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
         lit={(correct ? entry.stage + 1 : entry.stage) as Mastery} /> :
         <div key={word.id} className={scrollArea}>
-          <WordHead word={word} lit={entry.stage} showArticle={stage0 && !session.hide_article_before_answer} />
+          <WordHead word={word} lit={entry.stage} showArticle={!session.hide_article_before_answer} />
           {stage0 ? choices.map(choice => (
             <button key={choice.word_id} disabled={study.busy} lang="en"
-              className="frost flex min-h-20 items-center gap-3 rounded-md p-4 text-left transition-opacity hover:opacity-80 disabled:opacity-50"
+              className="frost frost-strong flex min-h-16 items-center gap-3 rounded-md p-4 text-left transition-opacity hover:opacity-85 disabled:opacity-50"
               onClick={() => change(chooseOption(state, choice.word_id))}>
               <span className="w-12 shrink-0 whitespace-nowrap text-sm text-[var(--ink-muted)]">{choice.pos}</span>
               <span className="min-w-0 flex-1 text-lg font-semibold leading-snug">{choice.en}</span>
@@ -133,19 +133,19 @@ export function LearnPage({ userId }: { userId: number }) {
             <button type="button" aria-pressed={attempt.hintVisible} disabled={study.busy} onClick={hint}
               className="my-auto flex flex-col items-center gap-1.5 self-center text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
               <span className="frost frost-strong grid size-12 place-items-center rounded-pill text-[var(--ink)]"><Icon name="bulb" size={22} /></span>
-              提示一下
+              Hint
             </button>
           </>}
         </div>}
       {study.feedback}
       <footer className="shrink-0 py-2">
         {detail ? <div className={mistake ? 'flex items-center gap-3' : undefined}>
-          <button disabled={study.busy} className={primary + (mistake ? ' flex-1' : ' w-full')} onClick={advance}>下一词</button>
-          {mistake && <button className="px-3 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50" disabled={study.busy} onClick={mistake}>记错了</button>}
-        </div> : stage0 ? <button className={primary + ' w-full'} disabled={study.busy} onClick={next}>看答案</button> :
+          <button disabled={study.busy} className={primary + (mistake ? ' flex-1' : ' w-full')} onClick={advance}>Next</button>
+          {mistake && <button className="px-3 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50" disabled={study.busy} onClick={mistake}>Forgot</button>}
+        </div> : stage0 ? <button className={primary + ' w-full'} disabled={study.busy} onClick={next}>Show answer</button> :
           <div className="grid grid-cols-2 gap-3">
-            <RatingButton disabled={study.busy} label="认识" rating="good" onClick={() => change(markKnown(state))} />
-            <RatingButton disabled={study.busy} label="不认识" rating="again" onClick={() => change(markUnknown(state))} />
+            <RatingButton disabled={study.busy} label="Know" rating="good" onClick={() => change(markKnown(state))} />
+            <RatingButton disabled={study.busy} label="Don't know" rating="again" onClick={() => change(markUnknown(state))} />
           </div>}
       </footer>
     </>

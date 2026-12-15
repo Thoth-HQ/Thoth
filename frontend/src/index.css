@@ -43,6 +43,11 @@ input, select, textarea {
   background-color: var(--surface-glass-strong);
 }
 
+.paper-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
 @layer base {
   button, a {
     min-height: 44px;

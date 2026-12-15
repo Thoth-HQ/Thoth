@@ -18,20 +18,23 @@ const action = 'grid min-h-[44px] min-w-[44px] place-items-center rounded-sm dis
 export function StudyTopBar({ completed, total, busy, canUndo, onUndo, isFavorite, onFavorite, onMastered }: Props) {
   const navigate = useNavigate()
   return (
-    <header className="mb-3 flex shrink-0 items-center">
-      <button className={action} aria-label="返回首页" onClick={() => {
+    <header className="mb-3 flex shrink-0 items-center gap-1">
+      <button className={action} aria-label="Back to Home" onClick={() => {
         audioPlayer.stop()
         navigate('/')
       }}><Icon name="back" /></button>
       <span className="mr-auto font-medium tabular-nums">{completed}/{total}</span>
-      {onUndo && <button className={action} aria-label="撤销" disabled={busy || !canUndo} onClick={onUndo}>
+      {onUndo && <button className={action} aria-label="Undo" disabled={busy || !canUndo} onClick={onUndo}>
         <Icon name="undo" />
       </button>}
-      <button aria-label="收藏" aria-pressed={isFavorite} disabled={busy} onClick={onFavorite}
+      <button aria-label="Favorite" aria-pressed={isFavorite} disabled={busy} onClick={onFavorite}
         className={action + (isFavorite ? ' text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]' : '')}>
         <Icon name="star" />
       </button>
-      <button aria-label="标为熟词" disabled={busy} onClick={onMastered} className={action + ' font-semibold'}>熟</button>
+      <button aria-label="Mark as known" disabled={busy} onClick={onMastered}
+        className="frost frost-strong min-h-[44px] rounded-pill px-4 text-sm font-semibold disabled:opacity-40">
+        Known
+      </button>
     </header>
   )
 }

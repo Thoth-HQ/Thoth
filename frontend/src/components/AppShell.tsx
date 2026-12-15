@@ -2,14 +2,15 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Backdrop } from './Backdrop'
 import { Icon } from './Icons'
 
-const destinations = [['/', '学习', 'book'], ['/decks', '词书', 'decks'], ['/stats', '统计', 'stats']] as const
+const destinations = [['/', 'Learn', 'book'], ['/decks', 'Content', 'decks'], ['/stats', 'My Study', 'stats']] as const
 
 export function AppShell() {
   const { pathname } = useLocation()
   const inSession = pathname === '/learn' || pathname === '/review'
+  const isPaper = pathname === '/decks' || pathname === '/stats'
   return (
-    <div lang="zh-CN" className="safe-frame isolate flex h-[100dvh] flex-col md:flex-row">
-      <Backdrop variant={pathname === '/' ? 'sharp' : 'soft'} />
+    <div lang="en" className={'safe-frame isolate flex h-[100dvh] flex-col md:flex-row' + (isPaper ? ' bg-[var(--bg-paper)]' : '')}>
+      {!isPaper && <Backdrop variant={pathname === '/' ? 'sharp' : 'soft'} />}
       <main key={pathname} className={inSession
         ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
         : 'min-h-0 min-w-0 flex-1 overflow-y-auto'}>
@@ -19,14 +20,17 @@ export function AppShell() {
           <Outlet />
         </div>
       </main>
-      <nav aria-label="主导航" className={(inSession ? 'hidden md:flex' : 'flex') +
-        ' shrink-0 justify-around border-t border-[var(--border-glass)] bg-[var(--surface-glass)] pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-lg md:border-t-0 md:border-r md:order-first md:w-44 md:flex-col md:justify-start md:gap-3 md:p-5 md:pb-5'}>
+      <nav aria-label="Primary navigation" className={(inSession ? 'hidden md:flex' : 'flex') +
+        (isPaper
+          ? ' shrink-0 justify-around border-t border-[var(--border-subtle)] bg-[var(--surface-card)]/90 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md md:border-t-0 md:border-r md:order-first md:w-44 md:flex-col md:justify-start md:gap-2 md:p-5 md:pb-5'
+          : ' shrink-0 justify-around border-t border-[var(--border-glass)] bg-[var(--surface-glass)] pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-lg md:border-t-0 md:border-r md:order-first md:w-44 md:flex-col md:justify-start md:gap-2 md:p-5 md:pb-5')}>
         {destinations.map(([path, label, icon]) => (
           <NavLink key={path} to={path} end className={({ isActive }) =>
-            'flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 py-1 text-sm transition-colors md:flex-none md:flex-row md:gap-3 md:text-base ' +
-            (isActive ? 'font-bold text-[var(--ink)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)]')
+            'flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 py-1 text-sm transition-colors md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-sm md:px-3 md:text-base ' +
+            (isActive ? 'font-semibold text-[var(--ink)]' : 'text-[var(--ink-soft)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)]')
           }>
-            <Icon name={icon} />{label}
+            <Icon name={icon} size={22} />
+            <span className="sr-only md:not-sr-only">{label}</span>
           </NavLink>
         ))}
       </nav>
