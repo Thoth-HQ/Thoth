@@ -9,6 +9,7 @@ import { LearnPage } from './pages/LearnPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { LoginPage } from './pages/LoginPage'
 import { StatsPage } from './pages/StatsPage'
+import { setCacheUser } from './session/cache'
 import type { AuthResult, User } from './types/api'
 
 const userKey = 'thoth.user'
@@ -33,12 +34,19 @@ function saveUser(user: User | null) {
   }
 }
 
+function restoreSession() {
+  const user = restoreUser()
+  setCacheUser(user?.id ?? null)
+  return user
+}
+
 export default function App() {
-  const [user, setUser] = useState(restoreUser)
+  const [user, setUser] = useState(restoreSession)
 
   function signIn({ token, user }: AuthResult) {
     saveUser(user)
     setToken(token)
+    setCacheUser(user.id)
     setUser(user)
   }
 
@@ -46,6 +54,7 @@ export default function App() {
     audioPlayer.stop()
     clearToken()
     saveUser(null)
+    setCacheUser(null)
     setUser(null)
   }
 
@@ -54,7 +63,7 @@ export default function App() {
     function syncSession(event: StorageEvent) {
       if (event.key && event.key !== userKey && event.key !== 'thoth.token') return
       audioPlayer.stop()
-      setUser(restoreUser())
+      setUser(restoreSession())
     }
     window.addEventListener('storage', syncSession)
     return () => {

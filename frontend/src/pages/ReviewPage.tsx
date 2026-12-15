@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ApiError, getReviewSession, newIdempotencyKey, submitReview } from '../api/client'
+import { ApiError, newIdempotencyKey, submitReview } from '../api/client'
 import { useLoad } from '../components/LoadState'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
-import type { ReviewIntervals, ReviewRating } from '../types/api'
+import { collectItemAudioUrls, getReviewSessionCached, invalidateStudyCache, peekReviewSession, warmAudio } from '../session/cache'
+import type { ReviewIntervals, ReviewItem, ReviewRating } from '../types/api'
 
 const ratings = [['good', '认识'], ['hard', '模糊'], ['again', '忘记']] as const
 
@@ -19,26 +20,37 @@ export function ReviewPage() {
 function ReviewSession({ deckId }: { deckId?: number }) {
   const load = useCallback(async () => {
     try {
-      const { items } = await getReviewSession(deckId)
-      return { queue: items, total: items.length }
+      return await getReviewSessionCached(deckId)
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return null
       throw error
     }
   }, [deckId])
-  const { data, setData, failed, retry } = useLoad(load)
+  const { data: session = peekReviewSession(deckId), failed, retry } = useLoad(load)
+  const [remaining, setRemaining] = useState<ReviewItem[]>()
   const [revealed, setRevealed] = useState(false)
-  const item = data?.queue[0]
+  const queue = remaining ?? session?.items
+  const item = queue?.[0]
   const word = item?.word
   const study = useStudy(word, revealed)
   const pending = useRef<{ rating: ReviewRating; key: string } | null>(null)
 
+  useEffect(() => {
+    if (queue) warmAudio(collectItemAudioUrls(queue.slice(0, 3).map(item => item.word)))
+  }, [queue])
+
+  function reload() {
+    invalidateStudyCache()
+    retry()
+  }
+
   function advance(retest?: ReviewIntervals) {
-    if (!data || !item) return
+    if (!queue || !item) return
+    invalidateStudyCache()
     pending.current = null
-    const queue = data.queue.slice(1)
-    if (retest) queue.splice(3 + Math.floor(Math.random() * 3), 0, { ...item, intervals: retest })
-    setData({ ...data, queue })
+    const next = queue.slice(1)
+    if (retest) next.splice(3 + Math.floor(Math.random() * 3), 0, { ...item, intervals: retest })
+    setRemaining(next)
     study.setNotice(retest ? '稍后将再次复习该词' : '')
     setRevealed(false)
   }
@@ -69,19 +81,20 @@ function ReviewSession({ deckId }: { deckId?: number }) {
     '1': () => rate('good'), '2': () => rate('hard'), '3': () => rate('again'),
   })
 
-  if (data === null) return <section className="my-auto flex flex-col items-center gap-3">
+  if (session === null) return <section className="my-auto flex flex-col items-center gap-3">
     <h1 className="text-xl font-semibold">未找到该词书</h1>
     <Link to="/decks" className="inline-flex items-center underline">返回词书</Link>
   </section>
-  if (!data || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={retry} complete={data && 'review'} /></>
+  if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && 'review'} /></>
 
   return (
     <>
-      <StudyTopBar completed={data.total - data.queue.length} total={data.total}
+      <StudyTopBar completed={session.items.length - queue.length} total={session.items.length}
         {...study.flags(word, value => {
-          const queue = data.queue.slice()
-          queue[0] = { ...item, word: { ...word, is_favorite: value } }
-          setData({ ...data, queue })
+          invalidateStudyCache()
+          const next = queue.slice()
+          next[0] = { ...item, word: { ...word, is_favorite: value } }
+          setRemaining(next)
         }, advance)} />
       {revealed ? <WordDetail word={word} onLookup={study.lookup} /> :
         <div className={scrollArea}>

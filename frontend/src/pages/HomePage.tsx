@@ -1,13 +1,23 @@
+import { useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { getHome } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
+import { getHomeCached, prefetchLearnSession, prefetchReviewSession } from '../session/cache'
 
-const actions = [['Learn', '/learn', 'learn_remaining'], ['Review', '/review', 'review_due']] as const
+const actions = [
+  ['Learn', '/learn', 'learn_remaining', prefetchLearnSession],
+  ['Review', '/review', 'review_due', prefetchReviewSession],
+] as const
 
 export function HomePage() {
-  const { data, failed, retry } = useLoad(getHome)
+  const { data, failed, retry } = useLoad(getHomeCached)
+  useEffect(() => {
+    if (!data) return
+    for (const [, , key, prefetch] of actions) {
+      if (data[key] > 0) prefetch()
+    }
+  }, [data])
   const navigate = useNavigate()
   const date = new Date()
   const day = date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Europe/Amsterdam' })
@@ -29,8 +39,10 @@ export function HomePage() {
       </Link>
       {failed && <LoadState failed retry={retry} />}
       <div className="mt-auto grid w-full max-w-lg grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-3">
-        {actions.map(([label, path, key]) => (
+        {actions.map(([label, path, key, prefetch]) => (
           <button key={path} disabled={!data} className="frost frost-strong flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg p-4 text-xl font-semibold disabled:opacity-60"
+            onPointerDown={data && data[key] > 0 ? () => prefetch() : undefined}
+            onFocus={data && data[key] > 0 ? () => prefetch() : undefined}
             onClick={() => {
               audioPlayer.unlock()
               navigate(path)

@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { audioPlayer } from '../audio/player'
 import { WordDetail } from '../components/WordDetail'
+import { peekLearnSession, peekReviewSession, prefetchLearnSession, setCacheUser } from '../session/cache'
 import type { Word } from '../types/api'
 import { LearnPage } from './LearnPage'
 import { ReviewPage } from './ReviewPage'
@@ -28,6 +29,7 @@ const choices = ['vehicle', 'door', 'house', 'boat'].map((en, i) => ({ word_id: 
 const learn = { hide_article_before_answer: true, items: [{ word, choices }] }
 const intervals = { good: { label: '8 天' }, hard: { label: '3 天' }, again: { label: '1 天' } }
 const request = vi.fn<typeof fetch>()
+const audio = vi.fn<typeof fetch>()
 function reply(body: unknown, status = 200) {
   request.mockResolvedValueOnce(Response.json(body, { status }))
 }
@@ -47,8 +49,12 @@ function operationKey(index: number) {
 }
 
 beforeEach(() => {
+  setCacheUser(null)
+  setCacheUser(1)
   request.mockReset()
-  vi.stubGlobal('fetch', request)
+  audio.mockReset().mockImplementation(async () => new Response())
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
+    url.startsWith('/api/') ? request(url, options) : audio(url))
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => {})
   vi.spyOn(audioPlayer, 'play').mockResolvedValue()
@@ -57,6 +63,35 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('renders a prefetched Learn word synchronously with a single session request', async () => {
+  reply(learn)
+  prefetchLearnSession()
+  await waitFor(() => expect(peekLearnSession()).toBeDefined())
+  render(<MemoryRouter><LearnPage /></MemoryRouter>)
+  expect(screen.getByText('wagen')).toBeVisible()
+  expect(screen.queryByText('正在加载')).toBeNull()
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0][0]).toBe('/api/learn/session')
+  await waitFor(() => expect(audio.mock.calls).toEqual([['/wagen.mp3'], ['/call.mp3']]))
+})
+
+it.each(['learn', 'review'])('warms the current and next two %s words and examples as the queue moves', async mode => {
+  const items = ['wagen', 'eten', 'huis', 'boot'].map((lemma, i) => ({
+    word: { ...word, id: i + 1, lemma, audio_word_url: '/' + lemma + '.mp3' }, choices, intervals,
+  }))
+  reply({ items })
+  if (mode === 'review') reply({})
+  render(<MemoryRouter>{mode === 'learn' ? <LearnPage /> : <ReviewPage />}</MemoryRouter>)
+  await screen.findByText('wagen')
+  await waitFor(() => expect(audio.mock.calls.map(([url]) => url)).toEqual([
+    '/wagen.mp3', '/call.mp3', '/eten.mp3', '/huis.mp3',
+  ]))
+  click('看答案')
+  click(mode === 'learn' ? '下一词' : '认识')
+  await screen.findByText('eten')
+  expect(audio).toHaveBeenLastCalledWith('/boot.mp3')
 })
 
 it('keeps noun and verb grammar together above all four detail tabs', () => {
@@ -110,6 +145,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   expect(body(1)).toEqual({ word_id: 1, had_errors: mistake })
   click('下一词')
   await screen.findByText('今日新词已全部完成')
+  expect(peekLearnSession()).toBeUndefined()
   expect(body(2)).toEqual(body(1))
   expect(operationKey(2)).toBe(operationKey(1))
   expect(screen.queryByLabelText('撤销')).toBeNull()
@@ -171,6 +207,7 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   await screen.findByRole('alert')
   key('3')
   await screen.findByText('稍后将再次复习该词')
+  expect(peekReviewSession(7)).toBeUndefined()
   expect(screen.getByText('0/1')).toBeVisible()
   expect(body(2)).toEqual({ word_id: 1, rating: 'again' })
   expect(operationKey(2)).toBe(operationKey(1))
@@ -197,6 +234,7 @@ it('persists favorites across local undo and commits mastered words', async () =
   click('下一词')
   fireEvent.click(screen.getByLabelText('收藏'))
   await waitFor(() => expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true'))
+  expect(peekLearnSession()).toBeUndefined()
   fireEvent.click(screen.getByLabelText('撤销'))
   expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(screen.getByLabelText('标为熟词'))
