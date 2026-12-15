@@ -8,18 +8,20 @@
 
 ### 1.1 Antigravity（Orchestrator）
 - **拆解与派发**：严格按 `docs/Plan.md` 的 5 个 Phase 及子任务拆解原子指令，使用第 5 节的「派发模板」交给 Codex。
+- **前端 UI 设计与视觉优化**：前端页面布局、视觉样式、文案精简与 UI/UX 优化均由 **Antigravity（Gemini）** 直接设计与执行，严格遵循 `.unslop-anything/chart.md`、`.agents/skills/unslop-anything/` 及现有已实现界面。
 - **状态维护**：持续更新 `docs/Plan.md`（子任务状态与 Gate 审批记录）。
 - **前置自检**：提交阶段验收前，**必须**亲自执行对应 Phase 的编译、静态检查与测试命令（如 `go vet ./...`、`go test -race ./...`、`tsc --noEmit`、`vite build`）；任何报错必须先打回 Codex 修复。
 - **Hard Gate（严禁跨阶段抢跑）**：每个 Phase 结束必须停止，输出结构化「阶段验收报告」，**收到 Reviewer 明确签收指令后**再进入下一个 Phase。
 
 ### 1.2 Codex（Coding Worker）
 - **严格守约**：100% 遵循 `docs/SPEC.md` 的技术栈（Go 后端 + PostgreSQL 16 + Python 离线脚本 + React PWA）、Schema 与 API 契约。
-- **Go 代码规范（`codebase-design` 深模块原则）**：
-  - 采用高内聚深模块分层：`cmd/server/`、`internal/config/`、`internal/db/`（含 `internal/db/migrations/`）、`internal/auth/`、`internal/srs/`、`internal/study/`、`internal/lookup/`、`internal/httpapi/`。
-  - **禁止创建无业务逻辑的浅层 `handler -> service -> repo` 透传层**；除 `internal/lookup` 的 `TTSProvider` 外部适配器外，不引入多余抽象 Seam。
-  - 所有用户业务数据读写必须严格校验来自 JWT context 的 `user_id`，**严禁出现跨用户越权读写**。
+- **严禁前端 UI 设计**：禁止向 Codex 派发前端 UI 设计、视觉改版或界面优化任务（此类任务仅限 Gemini 执行）。
+- **Go 代码规范（四层 DDD + `sqlc` + `pgx/v5`）**：
+  - 采用按业务能力分域的四层模块化单体架构：`cmd/server/`、`internal/db/`（含 `migrations/`、`testdata/`、`queries/`、`sqlc/`）、`internal/domain/{account,srs,dictionary,study}`、`internal/application/{account,dictionary,study}`、`internal/infra/{config,database,security,tts,persistence}`、`internal/interfaces/http/{middleware,respond,health,account,dictionary,study,router}`；采用层级前缀加模块包名（如 `domainstudy`、`applicationstudy`、`infrastudy`、`interfaceshttpstudy`），避免 `IRepository`/`ServiceImpl` 命名与无规则空抽象。
+  - 领域层仅依赖标准库与纯领域类型，严禁引入 `pgx`、`sqlc`、`net/http` 或 HTTP JSON 标签；应用层通过构造注入接口编排用例并显式接收 `OccurredAt` 与 `OperationKey`；数据库短事务、锁序及 `sqlc` `Queries.WithTx` 全部收敛在 `internal/infra/persistence/*`。
+  - 所有用户业务数据读写必须严格校验源自 JWT 中间件解析的 `user_id`，**严禁出现跨用户越权读写**。
   - 禁止引入 CGO 依赖（确保 `CGO_ENABLED=0 go build` 可直接编译出 Linux 静态二进制）。
-- **测试自带**：后端每个深模块必须附带单元测试或集成测试（含多用户数据隔离测试、跨词书共享进度测试与 FSRS 状态流转测试）。
+- **测试自带（保留 Go 就近 `*_test.go` 习惯）**：`domain/*/*_test.go` 覆盖纯内存业务规则；`application/*`、`infra/persistence/*` 与 `interfaces/http/*` 附带完整单元测试与真实数据库 `-race` 集成测试（覆盖多用户隔离、跨词书共享进度、幂等重放与 FSRS 状态流转）。
 
 ### 1.3 Reviewer（产品与代码审阅者）
 - 审阅后端架构与阶段产出、抽查荷兰语词条与音频质量、在目标移动端 Safari PWA（`402×874 CSS px, DPR 3`）与桌面浏览器验收界面与交互。
@@ -44,7 +46,7 @@ thoth/
 │   ├── pgdata/             # 本地 Docker Postgres 数据卷
 │   └── audio/              # words/、examples/、lookup/ 音频文件
 ├── scripts/                # Python 离线 ETL（Anki 解析、Kaikki 导入、LLM 补全、TTS）
-├── backend/                # Go 后端（go.mod, cmd/, internal/{config,db,auth,srs,study,lookup,httpapi}）
+├── backend/                # Go 后端（go.mod, sqlc.yaml, cmd/server, internal/{db,domain,application,infra,interfaces}）
 ├── frontend/               # React + Vite + Tailwind + PWA 前端
 └── deploy/                 # Dockerfile, docker-compose(.dev).yml, Caddyfile, DEPLOY.md
 ```
@@ -57,6 +59,7 @@ thoth/
 3. **LLM 成本控制红线**：`scripts/enrich_words.py` 默认必须带 `--limit 20` 保护（按合并后的唯一 `lemma` 固定分层样本集执行，支持断点续传与失败清单输出）；未经 Phase 5 全量预算审批前，严禁对整本词库发起全量 LLM 调用。
 4. **iOS 兼容性红线**：前端禁止使用 `100vh`（必须 `100dvh`）；禁止切词时反复 `new Audio()`（必须全局单例并在首次用户手势内解锁复用）。
 5. **文档与代码注释规范**：仓库内所有代码注释、配置文件注释与技术文档（`docs/SPEC.md`、`docs/Architecture.md`、`docs/Plan.md`、`AGENTS.md`、`README.md`、`DEPLOY.md`、`.env.example` 等）必须简洁、客观、严谨、纯技术化，仅描述项目约束、契约、实现与验收标准；严禁写入对话上下文、个人设备/环境描述或教学引导式口吻（`AGENTS.md` 与 `docs/Plan.md` 仅允许结构化的任务、阶段状态与验收记录）。
+6. **前端 UI 与文案规范红线**：全站前端界面、导航、按钮、设置项与标题必须使用简洁英文（荷兰语仅用于词汇、`de/het` 冠词、语法与例句）；严禁出现 `xxx · xxx` 拼接式元信息或解释性说明（仅合法荷兰语音节拆分如 `voor·be·rei·ding` 除外）；严禁堆砌次级解释文字或泄漏内部技术标识（如 `Europe/Amsterdam`、`Stage 0`、`FSRS`、包版本或字节体积）；首页保留纯净上空与 `Check in` / `Learn` / `Review`（不放 `B1–B2` 等角标），学习页保留词头旁 Delft 蓝 `de` 徽标且不加人工阶段切换栏，偏好设置保持单行极简且不设语言等级或释义模式选择器。前端 UI 设计与优化仅限 Gemini 执行，详见 [.unslop-anything/chart.md](./.unslop-anything/chart.md) 与 [.unslop-anything/references/](./.unslop-anything/references/)。
 
 ---
 
@@ -69,8 +72,8 @@ thoth/
 
 ### Phase 2：Go 后端 + `go-fsrs/v4` 核心引擎
 - **绑定 Skill**：`codebase-design`、`supabase-postgres-best-practices`、`code-review`。
-- **前置自检**：运行 `CGO_ENABLED=0 go build ./...`、`go vet ./...`、`go test -race -v ./...` 100% 通过（覆盖跨天毕业、跨词书进度、并发幂等与多用户越权隔离），并通过 `code-review` 双轴核查。
-- **Gate 2 验收**：提交测试报告、深模块目录与核心 Go 接口清单，审阅通过后进入 Phase 3。
+- **前置自检**：运行 `sqlc generate`、`CGO_ENABLED=0 go build ./...`、`go vet ./...`、`go test -race -v ./...` 100% 通过（覆盖纯领域规则、跨天毕业、跨词书进度、并发幂等与多用户越权隔离），并通过 `code-review` 双轴核查。
+- **Gate 2 验收**：提交测试报告、四层 DDD 目录与核心 Go 接口清单，审阅通过后进入 Phase 3。
 
 ### Phase 3：React PWA 前端与局域网真机联调
 - **绑定 Skill**：`unslop-anything`（`.unslop-anything/chart.md` + `detect.js` 零非豁免告警）、`webapp-testing`（Playwright 视口实测）、`code-review`。
