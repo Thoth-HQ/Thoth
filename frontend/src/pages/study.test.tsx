@@ -6,6 +6,7 @@ import { audioPlayer } from '../audio/player'
 import { WordDetail } from '../components/WordDetail'
 import { invalidateStudyCache, peekLearnSession, peekReviewSession, prefetchLearnSession, setCacheUser } from '../session/cache'
 import { loadLearnCheckpoint } from '../session/learnCheckpoint'
+import { setPreferencesUser, updatePreferences } from '../session/preferences'
 import type { Word } from '../types/api'
 import { LearnPage } from './LearnPage'
 import { ReviewPage } from './ReviewPage'
@@ -28,7 +29,7 @@ const word: Word = {
 }
 const choices = ['vehicle', 'door', 'house', 'boat'].map((en, i) => ({ word_id: i + 1, en, pos: 'noun' }))
 const learn = { deck: { id: 7 }, hide_article_before_answer: true, items: [{ word, choices }] }
-const intervals = { good: { label: '8 天' }, hard: { label: '3 天' }, again: { label: '1 天' } }
+const intervals = { good: { label: '8d' }, hard: { label: '3d' }, again: { label: '1d' } }
 const request = vi.fn<typeof fetch>()
 const audio = vi.fn<typeof fetch>()
 function reply(body: unknown, status = 200) {
@@ -62,11 +63,14 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   })
+  setPreferencesUser(null)
+  setPreferencesUser(1)
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => {})
   vi.spyOn(audioPlayer, 'play').mockResolvedValue()
 })
 afterEach(() => {
   cleanup()
+  setPreferencesUser(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -76,26 +80,47 @@ it('renders a prefetched Learn word synchronously with a single session request'
   prefetchLearnSession()
   await waitFor(() => expect(peekLearnSession()).toBeDefined())
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  expect(screen.getByText('wagen')).toBeVisible()
-  expect(screen.queryByText('正在加载')).toBeNull()
+  expect(screen.getByText('wa·gen')).toBeVisible()
+  expect(screen.queryByText('Loading')).toBeNull()
   expect(request).toHaveBeenCalledOnce()
   expect(request.mock.calls[0][0]).toBe('/api/learn/session')
   await waitFor(() => expect(audio.mock.calls).toEqual([['/wagen.mp3'], ['/call.mp3']]))
 })
 
+it('honors syllable breaks, article color, and auto-play user preferences', async () => {
+  updatePreferences({ autoPlay: 'off', articleColors: false, syllableBreaks: false })
+  reply({ ...learn, hide_article_before_answer: false })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('wagen')
+  expect(screen.queryByText('wa·gen')).toBeNull()
+  expect(screen.getByText('de')).toHaveClass('text-[var(--ink-muted)]')
+  expect(audioPlayer.play).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('Play wagen'))
+  expect(audioPlayer.play).toHaveBeenCalledWith('/wagen.mp3')
+})
+
+it('shows inline Delft-blue de pill beside headword when article hiding is off', async () => {
+  reply({ ...learn, hide_article_before_answer: false })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  const headword = await screen.findByRole('heading', { name: 'wa·gen' })
+  const pill = screen.getByText('de')
+  expect(pill).toHaveClass('text-[var(--accent-noun)]')
+  expect(headword.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it.each(['learn', 'review'])('warms the current and next two %s words and examples as the queue moves', async mode => {
   const items = ['wagen', 'eten', 'huis', 'boot'].map((lemma, i) => ({
-    word: { ...word, id: i + 1, lemma, audio_word_url: '/' + lemma + '.mp3' }, choices, intervals,
+    word: { ...word, id: i + 1, lemma, syllables: i === 0 ? 'wa·gen' : null, audio_word_url: '/' + lemma + '.mp3' }, choices, intervals,
   }))
   reply({ deck: learn.deck, items })
   if (mode === 'review') reply({})
   render(<MemoryRouter>{mode === 'learn' ? <LearnPage userId={1} /> : <ReviewPage />}</MemoryRouter>)
-  await screen.findByText('wagen')
+  await screen.findByText('wa·gen')
   await waitFor(() => expect(audio.mock.calls.map(([url]) => url)).toEqual([
     '/wagen.mp3', '/call.mp3', '/eten.mp3', '/huis.mp3',
   ]))
-  click('看答案')
-  click(mode === 'learn' ? '下一词' : '认识')
+  click('Show answer')
+  click(mode === 'learn' ? 'Next' : 'Good')
   await screen.findByText('eten')
   expect(audio).toHaveBeenLastCalledWith('/boot.mp3')
 })
@@ -109,7 +134,7 @@ it('keeps noun and verb grammar together above all four detail tabs', () => {
   expect(screen.getByText('durven')).toBeVisible()
   const panel = screen.getByRole('tabpanel')
   expect(panel.compareDocumentPosition(screen.getByRole('tablist')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  for (const [tab, text] of [['词组搭配', 'een poging wagen'], ['派生', 'waagstuk'], ['词根', 'verb stem'], ['近义', 'more specific']]) {
+  for (const [tab, text] of [['Collocations', 'een poging wagen'], ['Derivatives', 'waagstuk'], ['Roots', 'verb stem'], ['Synonyms', 'more specific']]) {
     click(tab)
     expect(panel).toHaveTextContent(text)
     expect(screen.getByRole('tab', { selected: true })).toHaveTextContent(tab)
@@ -121,40 +146,40 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   reply({}, 503)
   reply({})
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
+  await screen.findByText('wa·gen')
   expect(screen.queryByText('de')).toBeNull()
   expect(screen.queryByText('een voertuig')).toBeNull()
   for (const { en } of choices) expect(screen.getByText(en).closest('button')?.textContent).toBe('noun' + en)
   key('1')
-  click('下一词')
-  expect(screen.getByLabelText('掌握进度 1 / 3')).toBeVisible()
+  click('Next')
+  expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
   expect(screen.queryByText('vehicle')).toBeNull()
-  click('提示一下')
+  click('Hint')
   expect(screen.getByText('vehicle')).toBeVisible()
   expect(audioPlayer.play).toHaveBeenLastCalledWith('/wagen.mp3')
-  click('认识')
+  click('Know')
   if (mistake) {
-    click('记错了')
-    expect(screen.getByLabelText('掌握进度 1 / 3')).toBeVisible()
+    click('Forgot')
+    expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
     expect(screen.getByText('poging')).toBeVisible()
-    click('认识')
+    click('Know')
   }
-  click('下一词')
-  click('认识')
-  expect(screen.getByLabelText('掌握进度 3 / 3')).toBeVisible()
-  expect(screen.getByLabelText('撤销')).toBeEnabled()
-  click('下一词')
-  click('下一词')
+  click('Next')
+  click('Know')
+  expect(screen.getByLabelText('Mastery 3 of 3')).toBeVisible()
+  expect(screen.getByLabelText('Undo')).toBeEnabled()
+  click('Next')
+  click('Next')
   await screen.findByRole('alert')
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][0]).toBe('/api/learn/graduate')
   expect(body(1)).toEqual({ word_id: 1, had_errors: mistake })
-  click('下一词')
-  await screen.findByText('今日新词已全部完成')
+  click('Next')
+  await screen.findByText('All new words done for today')
   expect(peekLearnSession()).toBeUndefined()
   expect(body(2)).toEqual(body(1))
   expect(operationKey(2)).toBe(operationKey(1))
-  expect(screen.queryByLabelText('撤销')).toBeNull()
+  expect(screen.queryByLabelText('Undo')).toBeNull()
 })
 
 it('resumes one and two dots after reload and clears the checkpoint on graduation', async () => {
@@ -163,48 +188,48 @@ it('resumes one and two dots after reload and clears the checkpoint on graduatio
     return render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   }
   let page = open()
-  await screen.findByText('wagen')
+  await screen.findByText('wa·gen')
   for (const stage of [1, 2]) {
-    click(stage === 1 ? 'vehicle' : '认识')
-    click('下一词')
+    click(stage === 1 ? 'vehicle' : 'Know')
+    click('Next')
     page.unmount()
     invalidateStudyCache()
     page = open()
-    expect(await screen.findByLabelText(`掌握进度 ${stage} / 3`)).toBeVisible()
-    expect(screen.getByLabelText('撤销')).toBeDisabled()
+    expect(await screen.findByLabelText(`Mastery ${stage} of 3`)).toBeVisible()
+    expect(screen.getByLabelText('Undo')).toBeDisabled()
     expect(screen.getByText(stage === 1 ? 'garage' : 'poging')).toBeVisible()
   }
   reply({})
-  click('认识')
-  click('下一词')
-  await screen.findByText('今日新词已全部完成')
+  click('Know')
+  click('Next')
+  await screen.findByText('All new words done for today')
   expect(localStorage.getItem('thoth.learn.checkpoint.v1')).toBeNull()
 })
 
-it.each(['graduate', '标为熟词', '收藏'])('preserves the other word’s progress on a %s conflict', async action => {
-  const other = { word: { ...word, id: 2, lemma: 'deur' }, choices }
+it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s progress on a %s conflict', async action => {
+  const other = { word: { ...word, id: 2, lemma: 'deur', syllables: null }, choices }
   reply({ ...learn, items: [...learn.items, other] })
   reply({}, 409)
   reply({ ...learn, items: [other] })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
-  for (const answer of ['vehicle', 'door', '认识', '不认识']) {
+  await screen.findByText('wa·gen')
+  for (const answer of ['vehicle', 'door', 'Know', "Don't know"]) {
     click(answer)
-    click('下一词')
+    click('Next')
   }
   if (action === 'graduate') {
-    click('认识')
-    click('下一词')
+    click('Know')
+    click('Next')
     expect(body(1)).toEqual({ word_id: 1, had_errors: false })
   } else {
     fireEvent.click(screen.getByLabelText(action))
     expect(request.mock.calls[1][0]).toBe('/api/words/1/flags')
   }
-  await screen.findByText('学习队列已同步')
+  await screen.findByText('Queue synced')
   expect(request.mock.calls[2][0]).toBe('/api/learn/session')
   expect(screen.getByText('deur')).toBeVisible()
-  expect(screen.getByLabelText('掌握进度 1 / 3')).toBeVisible()
-  expect(screen.getByLabelText('撤销')).toBeDisabled()
+  expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
+  expect(screen.getByLabelText('Undo')).toBeDisabled()
   expect(loadLearnCheckpoint(1, learn.deck.id)?.queue).toEqual([
     { wordId: 2, stage: 1, sessionErrors: 1, lastExampleIndex: 0 },
   ])
@@ -215,31 +240,31 @@ it('does not transfer green dots to an overlapping word in a different deck', as
   reply({}, 409)
   reply({ ...learn, deck: { id: 8 } })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
+  await screen.findByText('wa·gen')
   click('vehicle')
-  click('下一词')
-  fireEvent.click(screen.getByLabelText('标为熟词'))
-  await screen.findByText('学习队列已同步')
-  expect(screen.getByLabelText('掌握进度 0 / 3')).toBeVisible()
+  click('Next')
+  fireEvent.click(screen.getByLabelText('Mark as known'))
+  await screen.findByText('Queue synced')
+  expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
   expect(loadLearnCheckpoint(1, learn.deck.id)).toBeNull()
   expect(loadLearnCheckpoint(1, 8)?.queue[0].stage).toBe(0)
 })
 
 it('clears local undo after graduation with another word still in the queue', async () => {
-  reply({ ...learn, items: [...learn.items, { word: { ...word, id: 2, lemma: 'deur' }, choices }] })
+  reply({ ...learn, items: [...learn.items, { word: { ...word, id: 2, lemma: 'deur', syllables: null }, choices }] })
   reply({})
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
+  await screen.findByText('wa·gen')
   for (let stage = 0; stage < 3; stage++) {
-    click(stage ? '认识' : 'vehicle')
-    click('下一词')
+    click(stage ? 'Know' : 'vehicle')
+    click('Next')
     if (stage < 2) {
-      click('看答案')
-      click('下一词')
+      click('Show answer')
+      click('Next')
     }
   }
   await screen.findByText('1/2')
-  expect(screen.getByLabelText('撤销')).toBeDisabled()
+  expect(screen.getByLabelText('Undo')).toBeDisabled()
   expect(screen.getByText('deur')).toBeVisible()
 })
 
@@ -257,11 +282,11 @@ it('looks up split words, displays multiple parts of speech and handles missing 
   expect(request.mock.calls[1][0]).toBe('/api/lookup?word=bel')
   for (const text of ['telefoneren', 'to ring', 'bells']) expect(dialog.getByText(text)).toBeVisible()
   key(' ')
-  expect(screen.getByText('看答案')).toBeVisible()
-  fireEvent.click(dialog.getByLabelText('播放 bellen'))
+  expect(screen.getByText('Show answer')).toBeVisible()
+  fireEvent.click(dialog.getByLabelText('Play bellen'))
   expect(audioPlayer.unlock).toHaveBeenCalledOnce()
   expect(vi.mocked(audioPlayer.unlock).mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[2])
-  await dialog.findByText('暂无在线发音')
+  await dialog.findByText('No audio available')
   key('Escape')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -269,32 +294,32 @@ it('looks up split words, displays multiple parts of speech and handles missing 
 it('uses the deck filter, retries failed ratings and repeats forgotten words before completing', async () => {
   reply({ items: [{ word, intervals }] })
   request.mockRejectedValueOnce(new TypeError())
-  reply({ intervals: { ...intervals, good: { label: '5 天' } } })
+  reply({ intervals: { ...intervals, good: { label: '5d' } } })
   reply({ already_reviewed: false })
   reply({})
   render(<MemoryRouter initialEntries={['/review?deck_id=7']}><ReviewPage /></MemoryRouter>)
-  await screen.findByText('看答案')
+  await screen.findByText('Show answer')
   expect(request.mock.calls[0][0]).toBe('/api/review/session?deck_id=7')
   key(' ')
   for (const { label } of Object.values(intervals)) expect(screen.getByText(label)).toBeVisible()
-  click('忘记')
+  click('Again')
   await screen.findByRole('alert')
   key('3')
-  await screen.findByText('稍后将再次复习该词')
+  await screen.findByText('Will repeat shortly')
   expect(peekReviewSession(7)).toBeUndefined()
   expect(screen.getByText('0/1')).toBeVisible()
   expect(body(2)).toEqual({ word_id: 1, rating: 'again' })
   expect(operationKey(2)).toBe(operationKey(1))
-  click('看答案')
-  expect(screen.getByText('5 天')).toBeVisible()
-  expect(screen.queryByText('8 天')).toBeNull()
-  click('忘记')
-  await screen.findByText('看答案')
+  click('Show answer')
+  expect(screen.getByText('5d')).toBeVisible()
+  expect(screen.queryByText('8d')).toBeNull()
+  click('Again')
+  await screen.findByText('Show answer')
   expect(operationKey(3)).not.toBe(operationKey(2))
-  click('看答案')
-  expect(screen.getByText('5 天')).toBeVisible()
-  click('认识')
-  await screen.findByText('今日到期复习已全部完成')
+  click('Show answer')
+  expect(screen.getByText('5d')).toBeVisible()
+  click('Good')
+  await screen.findByText('All due reviews done for today')
   expect(body(4)).toEqual({ word_id: 1, rating: 'good' })
 })
 
@@ -303,16 +328,16 @@ it('persists favorites across local undo and commits mastered words', async () =
   reply({ is_favorite: true })
   reply({})
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('看答案')
-  click('看答案')
-  click('下一词')
-  fireEvent.click(screen.getByLabelText('收藏'))
-  await waitFor(() => expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true'))
+  await screen.findByText('Show answer')
+  click('Show answer')
+  click('Next')
+  fireEvent.click(screen.getByLabelText('Favorite'))
+  await waitFor(() => expect(screen.getByLabelText('Favorite')).toHaveAttribute('aria-pressed', 'true'))
   expect(peekLearnSession()).toBeUndefined()
-  fireEvent.click(screen.getByLabelText('撤销'))
-  expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(screen.getByLabelText('标为熟词'))
-  await screen.findByText('今日新词已全部完成')
+  fireEvent.click(screen.getByLabelText('Undo'))
+  expect(screen.getByLabelText('Favorite')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByLabelText('Mark as known'))
+  await screen.findByText('All new words done for today')
   expect(body(1)).toEqual({ is_favorite: true })
   expect(body(2)).toEqual({ mastered: true })
 })
@@ -326,11 +351,11 @@ it('retries lookup, follows alternatives and distinguishes missing forms', async
   const trigger = await screen.findByText('bel')
   trigger.focus()
   fireEvent.click(trigger)
-  fireEvent.click(await screen.findByText('重试'))
-  fireEvent.click(await screen.findByLabelText('播放 bel'))
+  fireEvent.click(await screen.findByText('Retry'))
+  fireEvent.click(await screen.findByLabelText('Play bel'))
   expect(audioPlayer.play).toHaveBeenLastCalledWith('/bel.mp3')
   click('bellen')
-  await screen.findByText('词典未收录该词形')
+  await screen.findByText('Word not found')
   expect(request.mock.calls[3][0]).toBe('/api/lookup?word=bellen')
   fireEvent.click(screen.getByRole('dialog'))
   expect(trigger).toHaveFocus()
@@ -339,15 +364,15 @@ it('retries lookup, follows alternatives and distinguishes missing forms', async
 
 it('places a forgotten word after three other cards in a short queue', async () => {
   const items = ['wagen', 'eten', 'huis', 'boot'].map((lemma, i) => ({
-    word: { ...word, id: i + 1, lemma }, intervals,
+    word: { ...word, id: i + 1, lemma, syllables: null }, intervals,
   }))
   reply({ items })
   for (const item of items) reply({ word_id: item.word.id })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
   for (const [i, item] of items.entries()) {
     await screen.findByRole('heading', { name: item.word.lemma })
-    click('看答案')
-    click(i ? '模糊' : '忘记')
+    click('Show answer')
+    click(i ? 'Hard' : 'Again')
   }
   await screen.findByRole('heading', { name: 'wagen' })
   expect(screen.getByText('3/4')).toBeVisible()
@@ -360,57 +385,57 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   let resolve!: (response: Response) => void
   request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done }))
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
-  for (const answer of ['vehicle', '认识', '认识']) {
+  await screen.findByText('wa·gen')
+  for (const answer of ['vehicle', 'Know', 'Know']) {
     click(answer)
-    click('下一词')
+    click('Next')
   }
-  await screen.findByText('学习队列已更新，正在重新同步')
-  expect(screen.getByText('下一词')).toBeDisabled()
-  expect(screen.queryByText('正在加载')).toBeNull()
+  await screen.findByText('Queue updated, syncing')
+  expect(screen.getByText('Next')).toBeDisabled()
+  expect(screen.queryByText('Loading')).toBeNull()
   expect(request.mock.calls[2][0]).toBe('/api/learn/session')
-  const items = empty ? [] : [{ word: { ...word, id: 2, lemma: 'deur' }, choices }]
+  const items = empty ? [] : [{ word: { ...word, id: 2, lemma: 'deur', syllables: null }, choices }]
   resolve(Response.json({ ...learn, items }))
-  await screen.findByText(empty ? '今日新词已全部完成' : 'deur')
-  expect(screen.getByRole('status')).toHaveTextContent('学习队列已同步')
+  await screen.findByText(empty ? 'All new words done for today' : 'deur')
+  expect(screen.getByRole('status')).toHaveTextContent('Queue synced')
   expect(screen.queryByRole('alert')).toBeNull()
   expect(request).toHaveBeenCalledTimes(3)
 })
 
 it('skips both conflicting and already reviewed forgotten words and retains the notice at completion', async () => {
-  reply({ items: [{ word, intervals }, { word: { ...word, id: 2, lemma: 'deur', examples: [] }, intervals }] })
+  reply({ items: [{ word, intervals }, { word: { ...word, id: 2, lemma: 'deur', syllables: null, examples: [] }, intervals }] })
   reply({ error: 'Conflict' }, 409)
   reply({ already_reviewed: true })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
-  for (const next of ['deur', '今日到期复习已全部完成']) {
-    fireEvent.click(await screen.findByText('看答案'))
-    click('忘记')
+  for (const next of ['deur', 'All due reviews done for today']) {
+    fireEvent.click(await screen.findByText('Show answer'))
+    click('Again')
     await screen.findByText(next)
-    expect(screen.getByRole('status')).toHaveTextContent('该词状态已在其他设备更新')
+    expect(screen.getByRole('status')).toHaveTextContent('Updated on another device')
     expect(screen.queryByRole('alert')).toBeNull()
   }
 })
 
-it('links to decks when the requested review deck does not exist', async () => {
+it('links to My Study when the requested review deck does not exist', async () => {
   reply({}, 404)
   render(<MemoryRouter initialEntries={['/review?deck_id=999']}><ReviewPage /></MemoryRouter>)
-  await screen.findByText('未找到该词书')
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/decks')
-  expect(screen.queryByText('重试')).toBeNull()
+  await screen.findByText('Deck not found')
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/stats')
+  expect(screen.queryByText('Retry')).toBeNull()
 })
 
 it.each(['blocked', 'error'] as const)('scopes %s playback messages to the matching example', status => {
   vi.spyOn(audioPlayer, 'getState').mockReturnValue({ status, currentUrl: '/call.mp3' })
   render(<WordDetail word={word} onLookup={vi.fn()} />)
   const message = screen.getByRole('status')
-  expect(message).toHaveTextContent(status === 'blocked' ? '请手动播放发音' : '发音加载失败')
-  expect(screen.getByLabelText('播放例句').parentElement).toContainElement(message)
+  expect(message).toHaveTextContent(status === 'blocked' ? 'Tap to play audio' : 'Audio unavailable')
+  expect(screen.getByLabelText('Play example').parentElement).toContainElement(message)
 })
 
 it('keeps expansion tabs usable when enrichment fields are null', () => {
   render(<WordDetail word={{ ...word, collocations: null, derivatives: null, morphology: null, synonyms: null }} onLookup={vi.fn()} />)
   for (const tab of screen.getAllByRole('tab')) {
     fireEvent.click(tab)
-    expect(screen.getByRole('tabpanel')).toHaveTextContent('暂无记录')
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('No entries')
   }
 })
