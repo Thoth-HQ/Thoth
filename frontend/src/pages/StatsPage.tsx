@@ -89,8 +89,8 @@ function MyStudy({ stats, user, saving, deckError, onSaveDeck, onEdit, onLogout 
           <div className="paper-card rounded-md p-4">
             <div className="flex items-center gap-4">
               <div aria-hidden="true"
-                className="flex h-16 w-14 shrink-0 items-end rounded-sm bg-[var(--accent-noun)] p-2 text-xs font-semibold leading-tight text-white">
-                <span className="line-clamp-2">{active.name}</span>
+                className="flex h-16 w-16 shrink-0 items-end overflow-hidden rounded-sm bg-[var(--accent-noun)] px-1.5 py-2 text-xs font-semibold leading-tight text-white">
+                <span className="line-clamp-2 break-words">{active.name}</span>
               </div>
               <h3 className="min-w-0 text-lg font-semibold wrap-anywhere">{active.name}</h3>
             </div>

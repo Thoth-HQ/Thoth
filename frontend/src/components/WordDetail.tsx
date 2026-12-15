@@ -34,7 +34,7 @@ export function WordHead({ word, lit, detail, showArticle }: HeadProps) {
   return (
     <div className="px-2 py-3">
       <div className="flex items-center gap-3">
-        <h1 lang="nl" className="min-w-0 text-4xl font-bold md:text-5xl">{headword}</h1>
+        <h1 lang="nl" className="min-w-0 text-3xl font-bold sm:text-4xl md:text-5xl">{headword}</h1>
         {showArticle && word.article && <ArticlePill article={word.article} />}
         {lit !== undefined && <span className="ml-auto shrink-0"><MasteryDots lit={lit} /></span>}
       </div>
