@@ -1,0 +1,239 @@
+package applicationstudy
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"thoth/backend/internal/domain/srs"
+	"thoth/backend/internal/domain/study"
+)
+
+type Service struct {
+	catalog  domainstudy.CatalogRepository
+	progress domainstudy.ProgressRepository
+	engine   *domainsrs.Engine
+	loc      *time.Location
+	now      func() time.Time
+}
+
+func New(catalog domainstudy.CatalogRepository, progress domainstudy.ProgressRepository, engine *domainsrs.Engine, loc *time.Location) *Service {
+	return NewWithClock(catalog, progress, engine, loc, time.Now)
+}
+
+func NewWithClock(catalog domainstudy.CatalogRepository, progress domainstudy.ProgressRepository, engine *domainsrs.Engine, loc *time.Location, now func() time.Time) *Service {
+	return &Service{catalog: catalog, progress: progress, engine: engine, loc: loc, now: now}
+}
+
+func (s *Service) Home(ctx context.Context, userID int64) (domainstudy.HomeSummary, error) {
+	var h domainstudy.HomeSummary
+	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
+	if err != nil {
+		return h, err
+	}
+	h.ActiveDeck = deck
+	now := s.now()
+	day := domainstudy.LocalDay(now, s.loc)
+	today, err := s.progress.Today(ctx, userID, day.Date)
+	if err != nil {
+		return h, err
+	}
+	h.TodayLearned, h.TodayReviewed = today.LearnedCount, today.ReviewedCount
+	h.CheckedInToday = h.TodayLearned+h.TodayReviewed > 0
+	h.StreakDays, err = s.progress.StreakDays(ctx, userID, day.Date)
+	if err != nil {
+		return h, err
+	}
+	learnCap := max(0, deck.DailyNewLimit-h.TodayLearned)
+	reviewCap := max(0, deck.DailyReviewLimit-h.TodayReviewed)
+	if learnCap == 0 && reviewCap == 0 {
+		return h, nil
+	}
+	h.LearnRemaining, h.ReviewDue, err = s.progress.CountHomeBounded(ctx, userID, deck.ID, now, learnCap, reviewCap)
+	return h, err
+}
+
+func (s *Service) ListDecks(ctx context.Context, userID int64) ([]domainstudy.DeckSummary, error) {
+	if _, err := s.progress.EnsureActiveDeck(ctx, userID); err != nil {
+		if errors.Is(err, domainstudy.ErrNotFound) {
+			return []domainstudy.DeckSummary{}, nil
+		}
+		return nil, err
+	}
+	decks, err := s.catalog.ListDecks(ctx, userID)
+	if decks == nil && err == nil {
+		decks = []domainstudy.DeckSummary{}
+	}
+	return decks, err
+}
+
+func (s *Service) UpdateDeckSettings(ctx context.Context, userID, deckID int64, patch domainstudy.DeckSettingsPatch) (domainstudy.DeckSummary, error) {
+	if err := domainstudy.ValidateDeckSettingsPatch(patch); err != nil {
+		return domainstudy.DeckSummary{}, err
+	}
+	return s.progress.UpdateDeckSettings(ctx, userID, deckID, patch)
+}
+
+func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionResult, error) {
+	result := LearnSessionResult{Items: []LearnItem{}}
+	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	result.Deck = deck
+	result.HideArticleBeforeAnswer = deck.HideArticleBeforeAnswer
+	result.DailyNewLimit = deck.DailyNewLimit
+	day := domainstudy.LocalDay(s.now(), s.loc)
+	today, err := s.progress.Today(ctx, userID, day.Date)
+	if err != nil {
+		return result, err
+	}
+	result.TodayLearned = today.LearnedCount
+	remaining := deck.DailyNewLimit - result.TodayLearned
+	if remaining <= 0 {
+		return result, nil
+	}
+	questions, err := s.catalog.NewDeckWords(ctx, userID, deck.ID, remaining)
+	if err != nil || len(questions) == 0 {
+		return result, err
+	}
+	pool, err := s.catalog.Distractors(ctx, deck.ID)
+	if err != nil {
+		return result, err
+	}
+	for _, q := range questions {
+		answer := domainstudy.Choice{WordID: q.ID, POS: q.POS, EN: q.EN}
+		result.Items = append(result.Items, LearnItem{Word: q.Word, Choices: domainstudy.SelectChoices(answer, q.Excluded, pool)})
+	}
+	return result, nil
+}
+
+func (s *Service) operation(userID, wordID int64, at time.Time, rawKey string) (domainstudy.Operation, error) {
+	key, err := domainstudy.ValidateIdempotencyKey(rawKey)
+	if err != nil {
+		return domainstudy.Operation{}, err
+	}
+	if at.IsZero() {
+		at = s.now()
+	}
+	at = at.UTC().Truncate(time.Microsecond)
+	return domainstudy.Operation{UserID: userID, WordID: wordID, OccurredAt: at, Day: domainstudy.LocalDay(at, s.loc), OperationKey: key}, nil
+}
+
+func (s *Service) GraduateLearn(ctx context.Context, in GraduateInput) (domainstudy.GraduateResult, error) {
+	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey)
+	if err != nil {
+		return domainstudy.GraduateResult{}, err
+	}
+	return s.progress.GraduateLearn(ctx, op, in.HadErrors, s.engine)
+}
+
+func (s *Service) validateDeck(ctx context.Context, deckID *int64) error {
+	if deckID == nil {
+		return nil
+	}
+	exists, err := s.catalog.DeckExists(ctx, *deckID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return domainstudy.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
+	result := ReviewSessionResult{Items: []ReviewItem{}}
+	if err := s.validateDeck(ctx, deckID); err != nil {
+		return result, err
+	}
+	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	result.DailyReviewLimit = deck.DailyReviewLimit
+	now := s.now()
+	day := domainstudy.LocalDay(now, s.loc)
+	today, err := s.progress.Today(ctx, userID, day.Date)
+	if err != nil {
+		return result, err
+	}
+	result.TodayReviewed = today.ReviewedCount
+	// Same-day retests remain eligible after the unique review quota is exhausted.
+	queue, err := s.progress.ReviewQueue(ctx, domainstudy.ReviewQueueQuery{
+		UserID: userID, DeckID: deckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
+		Remaining: max(0, deck.DailyReviewLimit-result.TodayReviewed),
+	})
+	if err != nil {
+		return result, err
+	}
+	for _, candidate := range queue {
+		intervals, err := s.engine.PreviewIntervals(candidate.CardJSON, now)
+		if err != nil {
+			return result, err
+		}
+		result.Items = append(result.Items, ReviewItem{Word: candidate.Word, Intervals: intervals})
+	}
+	return result, nil
+}
+
+func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy.ReviewResult, error) {
+	if _, err := domainsrs.ParseRating(string(in.Rating)); err != nil {
+		return domainstudy.ReviewResult{}, domainstudy.ErrInvalidInput
+	}
+	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey)
+	if err != nil {
+		return domainstudy.ReviewResult{}, err
+	}
+	return s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
+}
+
+func (s *Service) ListWords(ctx context.Context, userID int64, filter string, deckID *int64, page, limit int) (WordListResult, error) {
+	page, limit, err := domainstudy.ValidateWordListQuery(filter, page, limit)
+	result := WordListResult{Items: []domainstudy.Word{}, Page: page, Limit: limit}
+	if err != nil {
+		return result, err
+	}
+	if err := s.validateDeck(ctx, deckID); err != nil {
+		return result, err
+	}
+	items, total, err := s.progress.ListWords(ctx, userID, filter, deckID, page, limit)
+	if items != nil {
+		result.Items = items
+	}
+	result.Total = total
+	return result, err
+}
+
+func (s *Service) UpdateWordFlags(ctx context.Context, userID, wordID int64, patch domainstudy.WordFlagsPatch) (domainstudy.WordFlagsResult, error) {
+	if err := domainstudy.ValidateWordFlagsPatch(patch); err != nil {
+		return domainstudy.WordFlagsResult{}, err
+	}
+	return s.progress.UpdateWordFlags(ctx, userID, wordID, patch, s.now().UTC().Truncate(time.Microsecond))
+}
+
+func (s *Service) Stats(ctx context.Context, userID int64, days int) (domainstudy.StatsSummary, error) {
+	result := domainstudy.StatsSummary{Checkins: []domainstudy.Checkin{}, Decks: []domainstudy.DeckSummary{}}
+	days, err := domainstudy.ValidateStatsDays(days)
+	if err != nil {
+		return result, err
+	}
+	day := domainstudy.LocalDay(s.now(), s.loc)
+	checkins, err := s.progress.Checkins(ctx, userID, day.Date, days)
+	if err != nil {
+		return result, err
+	}
+	if checkins != nil {
+		result.Checkins = checkins
+	}
+	result.StreakDays, err = s.progress.StreakDays(ctx, userID, day.Date)
+	if err != nil {
+		return result, err
+	}
+	result.Totals, err = s.progress.Totals(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	result.Decks, err = s.ListDecks(ctx, userID)
+	return result, err
+}
