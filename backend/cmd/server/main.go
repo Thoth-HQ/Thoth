@@ -12,13 +12,19 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
-	"thoth/backend/internal/auth"
-	"thoth/backend/internal/config"
-	"thoth/backend/internal/db"
-	"thoth/backend/internal/httpapi"
-	"thoth/backend/internal/lookup"
-	"thoth/backend/internal/srs"
-	"thoth/backend/internal/study"
+
+	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/study"
+	"thoth/backend/internal/domain/srs"
+	"thoth/backend/internal/infra/config"
+	"thoth/backend/internal/infra/database"
+	"thoth/backend/internal/infra/persistence/account"
+	"thoth/backend/internal/infra/persistence/dictionary"
+	"thoth/backend/internal/infra/persistence/study"
+	"thoth/backend/internal/infra/security"
+	"thoth/backend/internal/infra/tts"
+	"thoth/backend/internal/interfaces/http/router"
 )
 
 func main() {
@@ -32,30 +38,30 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	cfg, err := config.Load()
+	cfg, err := infraconfig.Load()
 	if err != nil {
 		return err
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := infradatabase.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
+	if err := infradatabase.Migrate(ctx, pool); err != nil {
 		return err
 	}
-	authSvc := auth.New(pool, cfg.JWTSecret, cfg.AllowRegistration)
-	if err := authSvc.EnsureSeedAdmin(ctx, cfg.SeedAdminEmail, cfg.SeedAdminPassword); err != nil {
+	tokens := infrasecurity.NewJWTManager(cfg.JWTSecret, 7*24*time.Hour)
+	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, cfg.AllowRegistration)
+	if err := accounts.EnsureSeedAdmin(ctx, cfg.SeedAdminEmail, cfg.SeedAdminPassword); err != nil {
 		return errors.New("seed admin initialization failed")
 	}
-	engine := srs.New()
-	var tts lookup.TTSProvider = lookup.NoopTTSProvider{}
+	var tts applicationdictionary.TTSProvider = infratts.NoopProvider{}
 	if strings.TrimSpace(cfg.AzureSpeechKey) != "" {
-		tts = lookup.NewAzureTTSProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice)
+		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice)
 	}
-	lookupSvc := lookup.New(pool, cfg.AudioDir, tts)
-	studySvc := study.New(pool, engine, cfg.Location)
-	router := httpapi.NewRouter(pool, authSvc, studySvc, lookupSvc)
+	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
+	study := applicationstudy.New(infrastudy.NewCatalog(pool), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
 	server := &http.Server{
 		Addr: ":" + cfg.Port, Handler: router,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,

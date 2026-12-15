@@ -1,0 +1,77 @@
+package domainstudy
+
+import "time"
+
+type ActiveDeck struct {
+	ID                      int64
+	Slug                    string
+	Name                    string
+	DailyNewLimit           int
+	DailyReviewLimit        int
+	HideArticleBeforeAnswer bool
+}
+
+type DeckSummary struct {
+	ActiveDeck
+	Description   string
+	TotalWords    int
+	LearnedWords  int
+	MasteredWords int
+	IsActive      bool
+}
+
+type DeckSettingsPatch struct {
+	DailyNewLimit           *int
+	DailyReviewLimit        *int
+	HideArticleBeforeAnswer *bool
+	IsActive                *bool
+}
+
+type Word struct {
+	ID           int64
+	Lemma        string
+	Syllables    *string
+	Variants     []string
+	IsReflexive  bool
+	IPA          *string
+	POS          string
+	Poses        []string
+	Article      *string
+	Plural       *string
+	Conjugations []byte
+	Senses       []byte
+	Examples     []byte
+	Collocations []byte
+	Derivatives  []byte
+	Morphology   []byte
+	Synonyms     []byte
+	AudioWordURL *string
+	Status       string
+	IsFavorite   bool
+	DueAt        *time.Time
+	Reps         int
+	Lapses       int
+}
+
+type Choice struct {
+	WordID int64
+	POS    string
+	EN     string
+}
+
+type Candidate struct {
+	Choice
+	Lemma    string
+	SameDeck bool
+}
+
+type LearnQuestion struct {
+	Word
+	EN       string
+	Excluded []string
+}
+
+type ReviewCandidate struct {
+	Word
+	CardJSON []byte
+}

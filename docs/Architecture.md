@@ -21,9 +21,9 @@
                          │
                          ▼
 ┌──────────────────────────────────────────────────────────┐
-│ thoth-backend (Go 1.23+, CGO_ENABLED=0)                  │
-│  ├─ 内嵌 SQL Migrations + 幂等种子管理员初始化           │
-│  ├─ 5 个深模块 (auth / srs / study / lookup / httpapi)   │
+│ thoth-backend (Go 1.26+, CGO_ENABLED=0)                  │
+│  ├─ 内嵌 SQL Migrations + sqlc (pgx/v5) 强类型数据访问   │
+│  ├─ 四层 DDD (domain / application / infra / interfaces) │
 │  └─ 可选 Azure Speech TTS ──▶ 写 /data/audio/lookup/     │
 └──────────────────────────────────────────────────────────┘
          │ pgxpool                         ▲
@@ -36,18 +36,17 @@
 
 ---
 
-## 2. 后端深模块架构（`backend/`）
+## 2. 后端四层 DDD 架构（`backend/`）
 
-依据 `codebase-design` 深模块原则，后端按职责聚合为 **5 个深模块 + 2 个基础包**，**禁止建立无逻辑的 `Handler -> Service -> Repository` 浅层透传**：
+后端采用四层模块化单体 DDD（`domain` → `application` → `infra` → `interfaces`），按业务能力分域（包名采用层级前缀加模块名：`domainstudy`、`applicationstudy`、`infrastudy`、`interfaceshttpstudy`），并保留 Go 包内就近 `*_test.go` 测试组织：
 
-| 包路径 | 类型 | 核心职责与内部隐藏的复杂性 | Seam 与测试策略 |
+| 包路径 | 分层与职责 | 依赖规则与边界 | 测试策略 |
 |---|---|---|---|
-| `internal/srs` | 深模块 | 封装 `go-fsrs/v4`（`EnableShortTerm = false`）、Learn 跨天毕业初始化、Review `Repeat()` 间隔预览及 `fsrs_card` JSONB 序列化校验 | 纯内存无 I/O；直接针对接口单测，不设 Adapter |
-| `internal/auth` | 深模块 | `bcrypt` 密码校验、JWT 签发与验签、`ALLOW_REGISTRATION` 门控、幂等种子账号初始化及 Context `user_id` 提取 | 认证边界统一出口，直连 PG 测越权与开关 |
-| `internal/study` | 深模块 | Learn 队列（`JOIN deck_words` + 4 级干扰项降级）、跨词书 Review 到期拉取、单词毕业/复习单事务写入、自动打卡累计、生词本分页与统计聚合 | 直接持有 `pgxpool`（事务、锁序、SQL 与调度强内聚）；测试直连 PG，**不加假 Repository Seam** |
-| `internal/lookup` | 深模块 | 例句分词还原（先查 `words` 精编双语，回退 `dict_forms -> dict_entries` 多词性聚合）、`/audio/lookup/` 本地缓存命中、并发请求 singleflight 去重与原子写入 | **唯一外部 Seam `TTSProvider`**：提供 `AzureSpeechAdapter`、`NoopAdapter`（无 Key 降级）与测试 `MockAdapter` |
-| `internal/httpapi` | 薄路由 | `chi` 路由注册、JWT 中间件挂载、请求参数校验、统一 JSON 响应与 HTTP 状态码映射（400/401/403/404/409），零业务逻辑 | `httptest` 覆盖鉴权、幂等与隔离契约 |
-| `internal/config` / `internal/db` | 基础包 | 环境变量加载（生产禁止默认占位密钥）、`pgxpool` 连接池管理与启动嵌入式 SQL Migration | 启动校验与集成基座 |
+| `internal/db/{migrations,queries,sqlc}` | 嵌入式版本化 SQL 迁移、权威 `.sql` 查询与 `sqlc` 生成的 `pgx/v5` 代码（`sqlcdb`） | 仅由 `internal/infra/database` 与 `internal/infra/persistence/*` 引用；局部索引敏感查询按分支拆分静态 SQL | `sqlc generate` 一致性校验与迁移测试 |
+| `internal/domain/{account,srs,dictionary,study}` | 纯实体、值对象、业务规则（邮箱凭据、FSRS 调度、分词归一、4 级干扰项、`LocalDay`、毕业/复习状态转移、幂等键校验）、领域错误与仓储契约 | 仅依赖标准库与纯领域包；**零 `pgx`、`sqlc`、`net/http` 或 HTTP JSON 标签**；`study` 内清晰区分只读 `CatalogRepository` 与读写 `ProgressRepository` | 纯内存 `*_test.go` 单测（零数据库依赖） |
+| `internal/application/{account,dictionary,study}` | 用例编排 `Service`、入参/出参模型及最小外部端口接口（`PasswordHasher`、`TokenSigner`、`TTSProvider`、`AudioStore`）；写用例显式接收 `OccurredAt` 与 `OperationKey` | 依赖 `domain/*` 接口与自身声明的最小接口；不持有 `pgx.Tx` 或 SQL | 脱离数据库的用例单测 |
+| `internal/infra/{config,database,security,tts,persistence}` | 环境变量校验、`pgxpool` 与嵌入式迁移、HS256 JWT + bcrypt（含防计时 `dummyHash`）、Azure/Noop TTS 与原子落盘、`sqlc` + `Queries.WithTx` 仓储实现 | 实现 `domain` 与 `application` 接口；短事务与固定锁序（`study_operations` → `user_deck_settings` → `user_progress` → `review_logs` → `daily_checkins`）全部收敛在 `persistence/*`；外部 HTTP 调用严格在事务外 | 直连隔离 PG 16 执行 `-race` 集成、并发、幂等与越权测试 |
+| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,router}` | Bearer JWT 中间件（写入 `user_id` context）、严格 JSON 编解码与领域错误映射（400/401/403/404/409/500/503）、各域 `dto.go` + `handler.go` 及 `chi` 集中路由 | 仅调用 `application/*`（与 `/api/health` 最小健康探针）；HTTP 契约字段隔离在 `dto.go` | `httptest` + 真实 PG 覆盖全路由契约与多用户并发隔离 |
 
 ---
 

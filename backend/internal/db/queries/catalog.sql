@@ -1,0 +1,61 @@
+-- name: FindActiveDeck :one
+SELECT d.id, d.slug, d.name, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
+FROM user_deck_settings u
+JOIN decks d ON d.id = u.deck_id
+WHERE u.user_id = $1 AND u.is_active AND d.is_public = TRUE;
+
+-- name: DeckExists :one
+SELECT EXISTS (SELECT 1 FROM decks WHERE is_public = TRUE AND id = sqlc.arg(deck_id));
+
+-- name: ListDecks :many
+SELECT d.id, d.slug, d.name,
+       COALESCE(u.daily_new_limit, 20) AS daily_new_limit,
+       COALESCE(u.daily_review_limit, 100) AS daily_review_limit,
+       COALESCE(u.hide_article_before_answer, FALSE) AS hide_article_before_answer,
+       d.description, count(dw.word_id) AS total_words,
+       count(*) FILTER (WHERE p.status = 'learned') AS learned_words,
+       count(*) FILTER (WHERE p.status = 'mastered') AS mastered_words,
+       COALESCE(u.is_active, FALSE) AS is_active
+FROM decks d
+LEFT JOIN user_deck_settings u ON u.deck_id = d.id AND u.user_id = sqlc.arg(user_id)
+LEFT JOIN deck_words dw ON dw.deck_id = d.id
+LEFT JOIN user_progress p ON p.word_id = dw.word_id AND p.user_id = sqlc.arg(user_id)
+WHERE d.is_public = TRUE AND (sqlc.narg(deck_id)::bigint IS NULL OR d.id = sqlc.narg(deck_id))
+GROUP BY d.id, u.user_id, u.deck_id
+ORDER BY d.id;
+
+-- name: ListDeckDistractors :many
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+       w.lemma, TRUE AS same_deck
+FROM deck_words dw JOIN words w ON w.id = dw.word_id
+WHERE dw.deck_id = $1
+ORDER BY dw.sort_order, w.id
+LIMIT 250;
+
+-- name: ListGlobalDistractors :many
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+       w.lemma, FALSE AS same_deck
+FROM words w
+ORDER BY w.id
+LIMIT 150;
+
+-- name: WordExists :one
+SELECT EXISTS (SELECT 1 FROM words WHERE id = sqlc.arg(word_id));
+
+-- name: ListNewDeckWords :many
+SELECT w.id, w.lemma, w.syllables,
+       COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
+       w.is_reflexive, w.ipa, COALESCE(w.pos, '') AS pos,
+       COALESCE(NULLIF(w.poses, 'null'::jsonb), '[]'::jsonb)::jsonb AS poses,
+       w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations,
+       w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
+       COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
+       p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses,
+       (w.senses->0->>'en')::text AS en,
+       ARRAY(SELECT elem->>'word' FROM jsonb_array_elements(COALESCE(w.synonyms, '[]'::jsonb)) elem)::text[] AS excluded
+FROM words w
+JOIN deck_words dw ON dw.word_id = w.id
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
+WHERE dw.deck_id = sqlc.arg(deck_id) AND (p.word_id IS NULL OR p.status = 'new')
+ORDER BY dw.sort_order, w.id
+LIMIT sqlc.arg(remaining);

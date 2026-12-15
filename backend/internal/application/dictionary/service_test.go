@@ -1,0 +1,170 @@
+package applicationdictionary
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"thoth/backend/internal/domain/dictionary"
+)
+
+type repository struct {
+	entry domaindictionary.Entry
+	audio string
+	err   error
+}
+
+func (r repository) LookupToken(_ context.Context, primary, fallback string) (domaindictionary.Entry, error) {
+	if primary != fallback+"." || (fallback != "liepen" && fallback != "eten") {
+		return domaindictionary.Entry{}, errors.New("incorrect lookup tokens")
+	}
+	return r.entry, r.err
+}
+
+func (r repository) FindWordAudio(_ context.Context, lemma string) (string, error) {
+	if r.err != nil {
+		return "", r.err
+	}
+	if lemma == "eten" {
+		return r.audio, nil
+	}
+	return "", domaindictionary.ErrNotFound
+}
+
+type audioStore struct {
+	files sync.Map
+	err   error
+}
+
+func (s *audioStore) Cached(name string) bool {
+	_, ok := s.files.Load(name)
+	return ok
+}
+
+func (s *audioStore) Write(name string, data []byte) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.files.Store(name, string(data))
+	return nil
+}
+
+type speechFunc func(context.Context, string) ([]byte, error)
+
+func (f speechFunc) Synthesize(ctx context.Context, text string) ([]byte, error) { return f(ctx, text) }
+
+func TestLookup(t *testing.T) {
+	store := &audioStore{}
+	const url = "/audio/words/eten.mp3"
+	if err := store.Write("eten.mp3", []byte("cached")); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository{audio: url, entry: domaindictionary.Entry{
+		InWords:  true,
+		Lemma:    "eten",
+		Poses:    []string{"verb"},
+		Entries:  []domaindictionary.DictPOSEntry{{Pos: "noun"}},
+		AudioURL: url,
+	}}
+	s := New(repo, store, nil)
+	got, err := s.Lookup(t.Context(), " «eten.» ")
+	if err != nil || got.Query != "eten." || got.AudioURL != url || !slices.Equal(got.Poses, []string{"verb"}) {
+		t.Fatal(got, err)
+	}
+	audio, err := s.LookupAudio(t.Context(), " eten! ")
+	if err != nil || audio != (AudioResult{Lemma: "eten", Available: true, Cached: true, AudioURL: url}) {
+		t.Fatal(audio, err)
+	}
+}
+
+func TestLookupAudioSingleflight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		speech := speechFunc(func(_ context.Context, text string) ([]byte, error) {
+			calls.Add(1)
+			if text != "lopen" {
+				return nil, errors.New("wrong lemma")
+			}
+			time.Sleep(time.Second)
+			return []byte("audio"), nil
+		})
+		store := &audioStore{}
+		repo := repository{entry: domaindictionary.Entry{Lemma: "lopen", Entries: []domaindictionary.DictPOSEntry{{Pos: "verb"}, {Pos: "noun"}}}}
+		s := New(repo, store, speech)
+		ctx := t.Context()
+		before, err := s.Lookup(ctx, "liepen.")
+		if err != nil || before.AudioURL != "" || !slices.Equal(before.Poses, []string{"verb", "noun"}) {
+			t.Fatal(before, err)
+		}
+		want := AudioResult{Lemma: "lopen", AudioURL: "/audio/lookup/lopen.mp3", Available: true}
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(func() {
+				got, err := s.LookupAudio(ctx, "lopen")
+				if err != nil || got != want {
+					t.Errorf("synthesis got %+v, %v", got, err)
+				}
+			})
+		}
+		wg.Wait()
+		want.Cached = true
+		if got, err := s.LookupAudio(ctx, "lopen"); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+		if data, ok := store.files.Load("lopen.mp3"); !ok || data != "audio" || calls.Load() != 1 {
+			t.Fatal("unexpected synthesis or cache contents")
+		}
+		if after, err := s.Lookup(ctx, "liepen."); err != nil || after.AudioURL != want.AudioURL {
+			t.Fatal(after, err)
+		}
+	})
+}
+
+func TestLookupFailures(t *testing.T) {
+	ctx := t.Context()
+	s := New(nil, nil, nil)
+	if _, err := s.Lookup(ctx, "?!"); err != domaindictionary.ErrInvalidInput {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupAudio(ctx, "../huis"); err != domaindictionary.ErrInvalidInput {
+		t.Fatal(err)
+	}
+	failure := errors.New("failed")
+	s = New(repository{err: failure}, nil, nil)
+	if _, err := s.Lookup(ctx, "liepen."); err != failure {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupAudio(ctx, "lopen"); err != failure {
+		t.Fatal(err)
+	}
+	for _, tts := range []TTSProvider{nil, speechFunc(func(context.Context, string) ([]byte, error) {
+		return nil, fmt.Errorf("offline: %w", domaindictionary.ErrTTSUnavailable)
+	})} {
+		got, err := New(repository{}, &audioStore{}, tts).LookupAudio(ctx, "lopen")
+		if err != nil || got != (AudioResult{Lemma: "lopen"}) {
+			t.Fatal(got, err)
+		}
+	}
+	for _, tc := range []struct {
+		data                string
+		speechErr, writeErr error
+	}{
+		{"", nil, nil}, {"", failure, nil}, {"audio", nil, failure},
+	} {
+		store := &audioStore{err: tc.writeErr}
+		s := New(repository{}, store, speechFunc(func(context.Context, string) ([]byte, error) { return []byte(tc.data), tc.speechErr }))
+		got, err := s.LookupAudio(ctx, "lopen")
+		if err == nil || got != (AudioResult{}) || store.Cached("lopen.mp3") {
+			t.Error("failed synthesis returned or cached audio")
+		}
+		if (tc.speechErr != nil || tc.writeErr != nil) && !errors.Is(err, failure) {
+			t.Error("lost provider or write error", err)
+		}
+	}
+}

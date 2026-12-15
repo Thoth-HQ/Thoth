@@ -1,0 +1,96 @@
+package infraaccount
+
+import (
+	"context"
+	"crypto/rand"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/domain/account"
+	"thoth/backend/internal/infra/database"
+	"thoth/backend/internal/infra/security"
+)
+
+func testRepository(t *testing.T) *Repository {
+	t.Helper()
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Skip("DATABASE_URL is unset")
+	}
+	pool, err := infradatabase.Open(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return New(tx)
+}
+
+func TestSeedAdminAndRegistration(t *testing.T) {
+	for _, role := range []string{domainaccount.RoleAdmin, domainaccount.RoleUser} {
+		t.Run(role, func(t *testing.T) {
+			ctx := t.Context()
+			repo := testRepository(t)
+			tokens := infrasecurity.NewJWTManager(rand.Text(), 7*24*time.Hour)
+			s := applicationaccount.New(repo, infrasecurity.BcryptHasher{}, tokens, role == domainaccount.RoleUser)
+			email := strings.ToLower(rand.Text()) + "@example.com"
+			input := " " + strings.ToUpper(email) + " "
+			password := rand.Text()
+			if _, err := repo.FindByEmail(ctx, email); err != domainaccount.ErrNotFound {
+				t.Fatal("missing user", err)
+			}
+			name := "Admin"
+			if role == domainaccount.RoleAdmin {
+				if err := s.EnsureSeedAdmin(ctx, input, password); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				name = "Learner"
+				result, err := s.Register(ctx, input, password, " Learner ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				claims, err := tokens.ParseToken(result.Token)
+				if err != nil || claims.UserID != result.User.ID || claims.Role != role {
+					t.Fatal("wrong registration token")
+				}
+			}
+			before, err := repo.FindByEmail(ctx, email)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u := before.User
+			if u.ID <= 0 || u.Email != email || u.CreatedAt.IsZero() || u.DisplayName != name || u.Role != role {
+				t.Fatal("incorrect user profile")
+			}
+			if err := s.EnsureSeedAdmin(ctx, email, rand.Text()); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := repo.FindByEmail(ctx, email); err != nil || after != before {
+				t.Fatal("seed overwrote existing credentials", err)
+			}
+			login, err := s.Login(ctx, input, password)
+			if err != nil || login.User != u {
+				t.Fatal("failed login", err)
+			}
+			claims, err := tokens.ParseToken(login.Token)
+			if err != nil || claims.UserID != u.ID || claims.Role != role {
+				t.Fatal("incorrect login token")
+			}
+			if _, err := repo.Create(ctx, email, before.PasswordHash, name); err != domainaccount.ErrEmailTaken {
+				t.Fatal("expected duplicate email", err)
+			}
+		})
+	}
+}

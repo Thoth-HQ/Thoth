@@ -1,0 +1,93 @@
+package infrasecurity
+
+import (
+	"crypto/rand"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
+
+	"thoth/backend/internal/domain/account"
+)
+
+func TestBcryptHasher(t *testing.T) {
+	h := BcryptHasher{}
+	password := strings.Repeat(rand.Text(), 3)[:72]
+	hash, err := h.Hash(password)
+	if err != nil || h.Compare(hash, password) != nil {
+		t.Fatal("bcrypt round trip failed")
+	}
+	if _, err := h.Hash(password + "x"); err != bcrypt.ErrPasswordTooLong {
+		t.Fatal("accepted overlong password")
+	}
+	for _, encoded := range []string{hash, dummyHash} {
+		if cost, err := bcrypt.Cost([]byte(encoded)); err != nil || cost != bcrypt.DefaultCost {
+			t.Fatal("incorrect bcrypt cost")
+		}
+		if h.Compare(encoded, rand.Text()) != bcrypt.ErrMismatchedHashAndPassword {
+			t.Fatal("invalid bcrypt hash")
+		}
+	}
+	h.CompareDummy(password)
+}
+
+func TestJWTManager(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	const ttl = 7 * 24 * time.Hour
+	secret := rand.Text()
+	manager := NewJWTManager(secret, ttl).WithClock(func() time.Time { return now })
+	raw, err := manager.Issue(domainaccount.User{ID: 42, Role: domainaccount.RoleUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := manager.ParseToken(raw)
+	if err != nil || claims != (TokenClaims{UserID: 42, Role: "user"}) {
+		t.Fatal("incorrect claims", err)
+	}
+	var issued jwt.MapClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(raw, &issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued["iat"] != float64(now.Unix()) || issued["exp"] != float64(now.Add(ttl).Unix()) {
+		t.Fatal("incorrect JWT lifetime")
+	}
+	if issued["user_id"] != float64(42) || issued["role"] != "user" {
+		t.Fatal("incorrect JWT identity")
+	}
+	expired := manager.WithClock(func() time.Time { return now.Add(ttl) })
+	if _, err := expired.ParseToken(raw); err != domainaccount.ErrUnauthorized {
+		t.Fatal("expired token accepted")
+	}
+	if _, err := manager.ParseToken(raw); err != nil {
+		t.Fatal("clock override mutated original manager")
+	}
+	signed := func(method jwt.SigningMethod, key any, id int64, role string, expiry *jwt.NumericDate) string {
+		t.Helper()
+		token, err := jwt.NewWithClaims(method, signedClaims{TokenClaims: TokenClaims{UserID: id, Role: role}, RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: expiry}}).SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	key, exp := []byte(secret), jwt.NewNumericDate(now.Add(ttl))
+	for name, invalid := range map[string]string{
+		"empty": "", "malformed": "invalid", "scheme": "Basic " + raw, "extra": raw + " extra",
+		"wrong secret":   signed(jwt.SigningMethodHS256, []byte(rand.Text()), 42, "user", exp),
+		"HS384":          signed(jwt.SigningMethodHS384, key, 42, "user", exp),
+		"none":           signed(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, 42, "user", exp),
+		"expired":        signed(jwt.SigningMethodHS256, key, 42, "user", jwt.NewNumericDate(now)),
+		"missing expiry": signed(jwt.SigningMethodHS256, key, 42, "user", nil),
+		"zero ID":        signed(jwt.SigningMethodHS256, key, 0, "user", exp),
+		"negative ID":    signed(jwt.SigningMethodHS256, key, -1, "user", exp),
+		"missing role":   signed(jwt.SigningMethodHS256, key, 42, "", exp),
+		"blank role":     signed(jwt.SigningMethodHS256, key, 42, " \t", exp),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := manager.ParseToken(invalid); err != domainaccount.ErrUnauthorized || got != (TokenClaims{}) {
+				t.Fatal("expected unauthorized")
+			}
+		})
+	}
+}

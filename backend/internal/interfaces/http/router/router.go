@@ -1,0 +1,55 @@
+package interfaceshttprouter
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/study"
+	"thoth/backend/internal/interfaces/http/account"
+	"thoth/backend/internal/interfaces/http/dictionary"
+	"thoth/backend/internal/interfaces/http/health"
+	"thoth/backend/internal/interfaces/http/middleware"
+	"thoth/backend/internal/interfaces/http/respond"
+	"thoth/backend/internal/interfaces/http/study"
+)
+
+func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware.TokenVerifier,
+	accounts *applicationaccount.Service, study *applicationstudy.Service, dictionary *applicationdictionary.Service,
+) http.Handler {
+	auth := interfaceshttpaccount.New(accounts)
+	learning := interfaceshttpstudy.New(study)
+	lookup := interfaceshttpdictionary.New(dictionary)
+
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(30*time.Second))
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		interfaceshttprespond.Failure(w, http.StatusNotFound)
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		interfaceshttprespond.Failure(w, http.StatusMethodNotAllowed)
+	})
+	r.Get("/api/health", interfaceshttphealth.New(db, accounts.AllowRegistration()))
+	r.Post("/api/auth/login", auth.Login)
+	r.Post("/api/auth/register", auth.Register)
+	r.Group(func(r chi.Router) {
+		r.Use(interfaceshttpmiddleware.Auth(verifier))
+		r.Get("/api/home", interfaceshttprespond.Protected(learning.Home))
+		r.Get("/api/decks", interfaceshttprespond.Protected(learning.ListDecks))
+		r.Patch("/api/decks/{id}/settings", interfaceshttprespond.Protected(learning.UpdateDeckSettings))
+		r.Get("/api/learn/session", interfaceshttprespond.Protected(learning.LearnSession))
+		r.Post("/api/learn/graduate", interfaceshttprespond.Protected(learning.GraduateLearn))
+		r.Get("/api/review/session", interfaceshttprespond.Protected(learning.ReviewSession))
+		r.Post("/api/review/submit", interfaceshttprespond.Protected(learning.SubmitReview))
+		r.Get("/api/words", interfaceshttprespond.Protected(learning.ListWords))
+		r.Patch("/api/words/{id}/flags", interfaceshttprespond.Protected(learning.UpdateWordFlags))
+		r.Get("/api/stats", interfaceshttprespond.Protected(learning.Stats))
+		r.Get("/api/lookup", interfaceshttprespond.Protected(lookup.Lookup))
+		r.Get("/api/tts/lookup", interfaceshttprespond.Protected(lookup.LookupAudio))
+	})
+	return r
+}
