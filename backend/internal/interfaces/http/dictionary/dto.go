@@ -1,0 +1,59 @@
+package interfaceshttpdictionary
+
+import (
+	"thoth/backend/internal/domain/dictionary"
+)
+
+type WordSense struct {
+	Pos         string  `json:"pos"`
+	NL          string  `json:"nl"`
+	EN          string  `json:"en"`
+	Article     *string `json:"article,omitempty"`
+	IsReflexive *bool   `json:"is_reflexive,omitempty"`
+}
+
+type DictPOSEntry struct {
+	Pos     string   `json:"pos"`
+	Article *string  `json:"article"`
+	IPA     *string  `json:"ipa"`
+	Senses  []string `json:"senses"`
+}
+
+type Result struct {
+	Query        string         `json:"query"`
+	Lemma        string         `json:"lemma"`
+	InWords      bool           `json:"in_words"`
+	WordID       *int64         `json:"word_id,omitempty"`
+	Article      *string        `json:"article,omitempty"`
+	Plural       *string        `json:"plural,omitempty"`
+	IPA          *string        `json:"ipa,omitempty"`
+	Pos          *string        `json:"pos,omitempty"`
+	Poses        []string       `json:"poses,omitempty"`
+	Senses       []WordSense    `json:"senses,omitempty"`
+	Entries      []DictPOSEntry `json:"entries,omitempty"`
+	AudioURL     string         `json:"audio_url,omitempty"`
+	Alternatives []string       `json:"alternatives,omitempty"`
+}
+
+type AudioResult struct {
+	Lemma     string `json:"lemma"`
+	AudioURL  string `json:"audio_url"`
+	Available bool   `json:"available"`
+	Cached    bool   `json:"cached"`
+}
+
+func lookupResult(entry *domaindictionary.Entry) Result {
+	result := Result{
+		Query: entry.Query, Lemma: entry.Lemma, InWords: entry.InWords, WordID: entry.WordID,
+		Article: entry.Article, Plural: entry.Plural, IPA: entry.IPA, Pos: entry.Pos, Poses: entry.Poses,
+		AudioURL: entry.AudioURL, Alternatives: entry.Alternatives,
+		Senses: make([]WordSense, len(entry.Senses)), Entries: make([]DictPOSEntry, len(entry.Entries)),
+	}
+	for i, sense := range entry.Senses {
+		result.Senses[i] = WordSense(sense)
+	}
+	for i, pos := range entry.Entries {
+		result.Entries[i] = DictPOSEntry(pos)
+	}
+	return result
+}
