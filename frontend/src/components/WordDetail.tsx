@@ -7,7 +7,6 @@ import { AudioStatus } from './AudioStatus'
 import { Icon } from './Icons'
 import { MasteryDots, type Mastery } from './MasteryDots'
 
-export const articleBadge = 'rounded-sm bg-[var(--accent-noun)] px-2 py-0.5 text-sm font-semibold text-white'
 export const scrollArea = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto wrap-anywhere pb-2 [&>*]:shrink-0'
 
 export function ArticlePill({ article }: { article: string }) {
