@@ -97,7 +97,7 @@ func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionR
 	if err != nil || len(questions) == 0 {
 		return result, err
 	}
-	pool, err := s.catalog.Distractors(ctx, deck.ID)
+	pool, err := s.catalog.Distractors(ctx, userID, deck.ID)
 	if err != nil {
 		return result, err
 	}
@@ -128,11 +128,11 @@ func (s *Service) GraduateLearn(ctx context.Context, in GraduateInput) (domainst
 	return s.progress.GraduateLearn(ctx, op, in.HadErrors, s.engine)
 }
 
-func (s *Service) validateDeck(ctx context.Context, deckID *int64) error {
+func (s *Service) validateDeck(ctx context.Context, userID int64, deckID *int64) error {
 	if deckID == nil {
 		return nil
 	}
-	exists, err := s.catalog.DeckExists(ctx, *deckID)
+	exists, err := s.catalog.DeckAccessible(ctx, userID, *deckID)
 	if err != nil {
 		return err
 	}
@@ -143,8 +143,16 @@ func (s *Service) validateDeck(ctx context.Context, deckID *int64) error {
 }
 
 func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
+	return s.review(ctx, userID, deckID, false)
+}
+
+func (s *Service) ReviewQueue(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
+	return s.review(ctx, userID, deckID, true)
+}
+
+func (s *Service) review(ctx context.Context, userID int64, deckID *int64, compact bool) (ReviewSessionResult, error) {
 	result := ReviewSessionResult{Items: []ReviewItem{}}
-	if err := s.validateDeck(ctx, deckID); err != nil {
+	if err := s.validateDeck(ctx, userID, deckID); err != nil {
 		return result, err
 	}
 	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
@@ -161,7 +169,7 @@ func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64
 	result.TodayReviewed = today.ReviewedCount
 	// Same-day retests remain eligible after the unique review quota is exhausted.
 	queue, err := s.progress.ReviewQueue(ctx, domainstudy.ReviewQueueQuery{
-		UserID: userID, DeckID: deckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
+		Compact: compact, UserID: userID, DeckID: deckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
 		Remaining: max(0, deck.DailyReviewLimit-result.TodayReviewed),
 	})
 	if err != nil {
@@ -194,7 +202,7 @@ func (s *Service) ListWords(ctx context.Context, userID int64, filter string, de
 	if err != nil {
 		return result, err
 	}
-	if err := s.validateDeck(ctx, deckID); err != nil {
+	if err := s.validateDeck(ctx, userID, deckID); err != nil {
 		return result, err
 	}
 	items, total, err := s.progress.ListWords(ctx, userID, filter, deckID, page, limit)

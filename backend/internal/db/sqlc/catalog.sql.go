@@ -11,28 +11,40 @@ import (
 	"time"
 )
 
-const deckExists = `-- name: DeckExists :one
-SELECT EXISTS (SELECT 1 FROM decks WHERE is_public = TRUE AND id = $1)
+const deckAccessible = `-- name: DeckAccessible :one
+SELECT EXISTS (
+    SELECT 1 FROM decks d
+    WHERE (d.is_public OR d.owner_user_id = $1::bigint) AND d.id = $2
+)
 `
 
-func (q *Queries) DeckExists(ctx context.Context, deckID int64) (bool, error) {
-	row := q.db.QueryRow(ctx, deckExists, deckID)
+type DeckAccessibleParams struct {
+	UserID int64
+	DeckID int64
+}
+
+func (q *Queries) DeckAccessible(ctx context.Context, arg DeckAccessibleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, deckAccessible, arg.UserID, arg.DeckID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
 }
 
 const findActiveDeck = `-- name: FindActiveDeck :one
-SELECT d.id, d.slug, d.name, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
 FROM user_deck_settings u
 JOIN decks d ON d.id = u.deck_id
-WHERE u.user_id = $1 AND u.is_active AND d.is_public = TRUE
+WHERE u.user_id = $1 AND u.is_active AND (d.is_public OR d.owner_user_id = $1)
 `
 
 type FindActiveDeckRow struct {
 	ID                      int64
 	Slug                    string
 	Name                    string
+	Series                  string
+	Level                   string
+	IsPublic                bool
+	ContentVersion          int32
 	DailyNewLimit           int32
 	DailyReviewLimit        int32
 	HideArticleBeforeAnswer bool
@@ -45,6 +57,10 @@ func (q *Queries) FindActiveDeck(ctx context.Context, userID int64) (FindActiveD
 		&i.ID,
 		&i.Slug,
 		&i.Name,
+		&i.Series,
+		&i.Level,
+		&i.IsPublic,
+		&i.ContentVersion,
 		&i.DailyNewLimit,
 		&i.DailyReviewLimit,
 		&i.HideArticleBeforeAnswer,
@@ -52,14 +68,43 @@ func (q *Queries) FindActiveDeck(ctx context.Context, userID int64) (FindActiveD
 	return i, err
 }
 
+const findPack = `-- name: FindPack :one
+SELECT d.slug, d.content_version
+FROM decks d
+WHERE d.id = $1 AND (d.is_public OR d.owner_user_id = $2::bigint)
+`
+
+type FindPackParams struct {
+	DeckID int64
+	UserID int64
+}
+
+type FindPackRow struct {
+	Slug           string
+	ContentVersion int32
+}
+
+func (q *Queries) FindPack(ctx context.Context, arg FindPackParams) (FindPackRow, error) {
+	row := q.db.QueryRow(ctx, findPack, arg.DeckID, arg.UserID)
+	var i FindPackRow
+	err := row.Scan(&i.Slug, &i.ContentVersion)
+	return i, err
+}
+
 const listDeckDistractors = `-- name: ListDeckDistractors :many
 SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
        w.lemma, TRUE AS same_deck
 FROM deck_words dw JOIN words w ON w.id = dw.word_id
-WHERE dw.deck_id = $1
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = $1 AND (d.is_public OR d.owner_user_id = $2::bigint)
 ORDER BY dw.sort_order, w.id
 LIMIT 250
 `
+
+type ListDeckDistractorsParams struct {
+	DeckID int64
+	UserID int64
+}
 
 type ListDeckDistractorsRow struct {
 	WordID   int64
@@ -69,8 +114,8 @@ type ListDeckDistractorsRow struct {
 	SameDeck bool
 }
 
-func (q *Queries) ListDeckDistractors(ctx context.Context, deckID int64) ([]ListDeckDistractorsRow, error) {
-	rows, err := q.db.Query(ctx, listDeckDistractors, deckID)
+func (q *Queries) ListDeckDistractors(ctx context.Context, arg ListDeckDistractorsParams) ([]ListDeckDistractorsRow, error) {
+	rows, err := q.db.Query(ctx, listDeckDistractors, arg.DeckID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -96,11 +141,13 @@ func (q *Queries) ListDeckDistractors(ctx context.Context, deckID int64) ([]List
 }
 
 const listDecks = `-- name: ListDecks :many
-SELECT d.id, d.slug, d.name,
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version,
        COALESCE(u.daily_new_limit, 20) AS daily_new_limit,
        COALESCE(u.daily_review_limit, 100) AS daily_review_limit,
        COALESCE(u.hide_article_before_answer, FALSE) AS hide_article_before_answer,
-       d.description, count(dw.word_id) AS total_words,
+       d.description, d.source_type,
+       (u.deck_id IS NOT NULL OR COALESCE(d.owner_user_id = $1::bigint, FALSE))::boolean AS in_shelf,
+       count(dw.word_id) AS total_words,
        count(*) FILTER (WHERE p.status = 'learned') AS learned_words,
        count(*) FILTER (WHERE p.status = 'mastered') AS mastered_words,
        COALESCE(u.is_active, FALSE) AS is_active
@@ -108,7 +155,7 @@ FROM decks d
 LEFT JOIN user_deck_settings u ON u.deck_id = d.id AND u.user_id = $1
 LEFT JOIN deck_words dw ON dw.deck_id = d.id
 LEFT JOIN user_progress p ON p.word_id = dw.word_id AND p.user_id = $1
-WHERE d.is_public = TRUE AND ($2::bigint IS NULL OR d.id = $2)
+WHERE (d.is_public OR d.owner_user_id = $1) AND ($2::bigint IS NULL OR d.id = $2)
 GROUP BY d.id, u.user_id, u.deck_id
 ORDER BY d.id
 `
@@ -122,10 +169,16 @@ type ListDecksRow struct {
 	ID                      int64
 	Slug                    string
 	Name                    string
+	Series                  string
+	Level                   string
+	IsPublic                bool
+	ContentVersion          int32
 	DailyNewLimit           int32
 	DailyReviewLimit        int32
 	HideArticleBeforeAnswer bool
 	Description             string
+	SourceType              string
+	InShelf                 bool
 	TotalWords              int64
 	LearnedWords            int64
 	MasteredWords           int64
@@ -145,10 +198,16 @@ func (q *Queries) ListDecks(ctx context.Context, arg ListDecksParams) ([]ListDec
 			&i.ID,
 			&i.Slug,
 			&i.Name,
+			&i.Series,
+			&i.Level,
+			&i.IsPublic,
+			&i.ContentVersion,
 			&i.DailyNewLimit,
 			&i.DailyReviewLimit,
 			&i.HideArticleBeforeAnswer,
 			&i.Description,
+			&i.SourceType,
+			&i.InShelf,
 			&i.TotalWords,
 			&i.LearnedWords,
 			&i.MasteredWords,
@@ -220,7 +279,8 @@ SELECT w.id, w.lemma, w.syllables,
 FROM words w
 JOIN deck_words dw ON dw.word_id = w.id
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
-WHERE dw.deck_id = $2 AND (p.word_id IS NULL OR p.status = 'new')
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = $2 AND (d.is_public OR d.owner_user_id = $1) AND (p.word_id IS NULL OR p.status = 'new')
 ORDER BY dw.sort_order, w.id
 LIMIT $3
 `
@@ -294,6 +354,155 @@ func (q *Queries) ListNewDeckWords(ctx context.Context, arg ListNewDeckWordsPara
 			&i.Lapses,
 			&i.EN,
 			&i.Excluded,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPackWords = `-- name: ListPackWords :many
+SELECT w.id, w.lemma, w.syllables, w.variants, w.is_reflexive, w.ipa, w.pos, w.poses, w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations, w.derivatives, w.morphology, w.synonyms, w.audio_word_url, dw.section
+FROM deck_words dw JOIN words w ON w.id = dw.word_id
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = $1 AND (d.is_public OR d.owner_user_id = $2::bigint)
+ORDER BY dw.sort_order, w.id
+`
+
+type ListPackWordsParams struct {
+	DeckID int64
+	UserID int64
+}
+
+type ListPackWordsRow struct {
+	Word    Word
+	Section string
+}
+
+func (q *Queries) ListPackWords(ctx context.Context, arg ListPackWordsParams) ([]ListPackWordsRow, error) {
+	rows, err := q.db.Query(ctx, listPackWords, arg.DeckID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPackWordsRow{}
+	for rows.Next() {
+		var i ListPackWordsRow
+		if err := rows.Scan(
+			&i.Word.ID,
+			&i.Word.Lemma,
+			&i.Word.Syllables,
+			&i.Word.Variants,
+			&i.Word.IsReflexive,
+			&i.Word.IPA,
+			&i.Word.POS,
+			&i.Word.Poses,
+			&i.Word.Article,
+			&i.Word.Plural,
+			&i.Word.Conjugations,
+			&i.Word.Senses,
+			&i.Word.Examples,
+			&i.Word.Collocations,
+			&i.Word.Derivatives,
+			&i.Word.Morphology,
+			&i.Word.Synonyms,
+			&i.Word.AudioWordURL,
+			&i.Section,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPacks = `-- name: ListPacks :many
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, count(dw.word_id) AS word_count
+FROM decks d LEFT JOIN deck_words dw ON dw.deck_id = d.id
+WHERE d.is_public OR d.owner_user_id = $1::bigint
+GROUP BY d.id
+ORDER BY d.is_public DESC, d.id
+`
+
+type ListPacksRow struct {
+	ID             int64
+	Slug           string
+	Name           string
+	Series         string
+	Level          string
+	IsPublic       bool
+	ContentVersion int32
+	WordCount      int64
+}
+
+func (q *Queries) ListPacks(ctx context.Context, userID int64) ([]ListPacksRow, error) {
+	rows, err := q.db.Query(ctx, listPacks, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPacksRow{}
+	for rows.Next() {
+		var i ListPacksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Slug,
+			&i.Name,
+			&i.Series,
+			&i.Level,
+			&i.IsPublic,
+			&i.ContentVersion,
+			&i.WordCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewWords = `-- name: ListReviewWords :many
+SELECT id, lemma, syllables, variants, is_reflexive, ipa, pos, poses, article, plural, conjugations, senses, examples, collocations, derivatives, morphology, synonyms, audio_word_url FROM words WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error) {
+	rows, err := q.db.Query(ctx, listReviewWords, wordIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Word{}
+	for rows.Next() {
+		var i Word
+		if err := rows.Scan(
+			&i.ID,
+			&i.Lemma,
+			&i.Syllables,
+			&i.Variants,
+			&i.IsReflexive,
+			&i.IPA,
+			&i.POS,
+			&i.Poses,
+			&i.Article,
+			&i.Plural,
+			&i.Conjugations,
+			&i.Senses,
+			&i.Examples,
+			&i.Collocations,
+			&i.Derivatives,
+			&i.Morphology,
+			&i.Synonyms,
+			&i.AudioWordURL,
 		); err != nil {
 			return nil, err
 		}

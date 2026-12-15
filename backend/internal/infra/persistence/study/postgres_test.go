@@ -46,7 +46,7 @@ func testService(t *testing.T) *fixture {
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	check(t, err)
 	s := &fixture{pool: pool, loc: loc}
-	s.Service = applicationstudy.NewWithClock(NewCatalog(pool), NewProgress(pool), domainsrs.New(), loc, func() time.Time { return s.now() })
+	s.Service = applicationstudy.NewWithClock(NewCatalog(pool, ""), NewProgress(pool), domainsrs.New(), loc, func() time.Time { return s.now() })
 	s.now = func() time.Time { return time.Date(2026, 3, 28, 23, 59, 59, 0, loc) }
 	return s
 }
@@ -227,7 +227,7 @@ func TestEmptyArrays(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(t, err)
 	t.Cleanup(pool.Close)
-	empty := applicationstudy.New(NewCatalog(pool), NewProgress(pool), domainsrs.New(), s.loc)
+	empty := applicationstudy.New(NewCatalog(pool, ""), NewProgress(pool), domainsrs.New(), s.loc)
 	decks, err := empty.ListDecks(ctx, u)
 	check(t, err)
 	if decks == nil || len(decks) != 0 {
@@ -831,10 +831,10 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 			}
 		}
 	}
-	assertKeys(read("same"), "word_id", "status", "due_at", "reps", "lapses", "already_graduated")
-	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "already_reviewed")
+	assertKeys(read("same"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_graduated")
+	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed")
 	again := read("again")
-	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "already_reviewed", "intervals")
+	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed", "intervals")
 	var intervals map[string]json.RawMessage
 	check(t, json.Unmarshal(again["intervals"], &intervals))
 	assertKeys(intervals, "good", "hard", "again")
@@ -842,5 +842,147 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 		var interval map[string]json.RawMessage
 		check(t, json.Unmarshal(raw, &interval))
 		assertKeys(interval, "due_at", "interval_seconds", "label")
+	}
+}
+
+func TestDeckWordConcurrentEdits(t *testing.T) {
+	s := testService(t)
+	ctx, a, b := t.Context(), user(t, s), user(t, s)
+	d, err := s.CreateDeck(ctx, a, domainstudy.CustomDeck{Name: "My deck"})
+	check(t, err)
+	ids := []int64{idFor(t, s, "eten"), idFor(t, s, "fiets")}
+	concurrent(t, func(i int) error {
+		_, err := s.SetDeckWord(ctx, a, d.ID, ids[i%2], new("Section"))
+		return err
+	})
+	pack, err := s.DeckPack(ctx, a, d.ID, nil)
+	check(t, err)
+	if pack.ContentVersion != 3 || len(pack.Words) != 2 {
+		t.Fatal(pack)
+	}
+	var distinct int
+	check(t, s.pool.QueryRow(ctx, `SELECT count(DISTINCT sort_order) FROM deck_words WHERE deck_id=$1`, d.ID).Scan(&distinct))
+	if distinct != 2 {
+		t.Fatal(distinct)
+	}
+	if _, err := s.SetDeckWord(ctx, b, d.ID, ids[0], nil); err != domainstudy.ErrNotFound {
+		t.Fatal(err)
+	}
+	if _, err := s.DeckPack(ctx, b, d.ID, func(int) bool { t.Fatal("private version exposed"); return true }); err != domainstudy.ErrNotFound {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDeckSettings(ctx, a, d.ID, domainstudy.DeckSettingsPatch{IsActive: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.LearnSession(ctx, a)
+	check(t, err)
+	if len(session.Items) != 2 || session.Deck.ID != d.ID || session.Deck.IsPublic || session.Deck.ContentVersion != 3 {
+		t.Fatal(session.Deck)
+	}
+	concurrent(t, func(i int) error {
+		_, err := s.SetDeckWord(ctx, a, d.ID, ids[i%2], nil)
+		return err
+	})
+	pack, err = s.DeckPack(ctx, a, d.ID, nil)
+	check(t, err)
+	if pack.ContentVersion != 5 || len(pack.Words) != 0 {
+		t.Fatal(pack)
+	}
+	check(t, s.DeleteDeck(ctx, a, d.ID))
+	var slug string
+	check(t, s.pool.QueryRow(ctx, `SELECT d.slug FROM user_deck_settings u JOIN decks d ON d.id=u.deck_id WHERE u.user_id=$1 AND u.is_active`, a).Scan(&slug))
+	if slug != "dutch-general" {
+		t.Fatal(slug)
+	}
+}
+
+func TestProgressSyncAndCompactQueue(t *testing.T) {
+	s := testService(t)
+	ctx, a, b := t.Context(), user(t, s), user(t, s)
+	word := idFor(t, s, "eten")
+	deck, err := s.CreateDeck(ctx, a, domainstudy.CustomDeck{Name: "Review"})
+	check(t, err)
+	_, err = s.SetDeckWord(ctx, a, deck.ID, word, new(""))
+	check(t, err)
+	flags, err := s.UpdateWordFlags(ctx, a, word, domainstudy.WordFlagsPatch{IsFavorite: new(true)})
+	check(t, err)
+	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET consecutive_lapses=4 WHERE user_id=$1 AND word_id=$2`, a, word)
+	check(t, err)
+	input := applicationstudy.GraduateInput{UserID: a, WordID: word, OperationKey: "learn"}
+	g, err := s.GraduateLearn(ctx, input)
+	check(t, err)
+	if flags.SyncSeq <= 0 || g.SyncSeq <= flags.SyncSeq {
+		t.Fatal(flags, g)
+	}
+	assertProgress := func(seq int64, lapses int) {
+		t.Helper()
+		page, err := s.PullProgress(ctx, a, 0, 500)
+		check(t, err)
+		if page.NextSeq != seq || len(page.Items) != 1 || page.Items[0].ConsecutiveLapses != lapses || !page.Items[0].IsFavorite {
+			t.Fatal(page)
+		}
+		other, err := s.PullProgress(ctx, b, 0, 500)
+		check(t, err)
+		assertEmptyArray(t, other.Items)
+	}
+	assertProgress(g.SyncSeq, 0)
+	s.now = func() time.Time { return g.DueAt }
+	last := g.SyncSeq
+	for i, rating := range []domainsrs.Rating{domainsrs.RatingAgain, domainsrs.RatingAgain, domainsrs.RatingHard} {
+		session, err := s.ReviewSession(ctx, a, &deck.ID)
+		check(t, err)
+		compact, err := s.ReviewQueue(ctx, a, &deck.ID)
+		check(t, err)
+		if len(compact.Items) != 1 || len(session.Items) != 1 || compact.Items[0].Word.ID != word || compact.Items[0].Word.Lemma != "" ||
+			session.Items[0].Word.Lemma != "eten" || compact.Items[0].Intervals != session.Items[0].Intervals {
+			t.Fatal(session, compact)
+		}
+		review := applicationstudy.ReviewInput{UserID: a, WordID: word, Rating: rating, OperationKey: fmt.Sprint(i)}
+		result, err := s.SubmitReview(ctx, review)
+		check(t, err)
+		replay, err := s.SubmitReview(ctx, review)
+		check(t, err)
+		if result.SyncSeq <= last || replay.SyncSeq != result.SyncSeq {
+			t.Fatal(result, replay)
+		}
+		last = result.SyncSeq
+		assertProgress(last, []int{1, 2, 0}[i])
+	}
+	replay, err := s.GraduateLearn(ctx, input)
+	check(t, err)
+	input.OperationKey = ""
+	duplicate, err := s.GraduateLearn(ctx, input)
+	check(t, err)
+	if replay.SyncSeq != g.SyncSeq || duplicate.SyncSeq != last || !duplicate.AlreadyGraduated {
+		t.Fatal(replay, duplicate)
+	}
+}
+
+func TestOwnedFallbackWithoutPublicDecks(t *testing.T) {
+	s := testService(t)
+	ctx, uid := t.Context(), user(t, s)
+	first, err := s.CreateDeck(ctx, uid, domainstudy.CustomDeck{Name: "One"})
+	check(t, err)
+	second, err := s.CreateDeck(ctx, uid, domainstudy.CustomDeck{Name: "Two"})
+	check(t, err)
+	cfg := s.pool.Config()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `CREATE TEMP VIEW decks AS SELECT * FROM public.decks WHERE NOT is_public`)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	check(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewProgress(pool)
+	active, err := repo.EnsureActiveDeck(ctx, uid)
+	check(t, err)
+	if active.ID != first.ID {
+		t.Fatal(active)
+	}
+	check(t, repo.DeleteDeck(ctx, uid, first.ID))
+	var id int64
+	check(t, pool.QueryRow(ctx, `SELECT deck_id FROM user_deck_settings WHERE user_id=$1 AND is_active`, uid).Scan(&id))
+	if id != second.ID {
+		t.Fatal(id)
 	}
 }

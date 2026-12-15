@@ -119,6 +119,7 @@ func PlanGraduation(state ProgressSnapshot, learnedToday, dailyNewLimit int, now
 			return GraduateResult{}, nil, domainsrs.ErrInvalidCard
 		}
 		result.DueAt, result.Reps, result.Lapses = state.DueAt.UTC(), state.Reps, state.Lapses
+		result.SyncSeq = state.SyncSeq
 		result.AlreadyGraduated = true
 		return result, nil, nil
 	}
@@ -147,6 +148,7 @@ func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, n
 				return ReviewResult{}, nil, domainsrs.ErrInvalidCard
 			}
 			result.DueAt, result.Reps, result.Lapses = state.DueAt.UTC(), state.Reps, state.Lapses
+			result.SyncSeq = state.SyncSeq
 			result.AlreadyReviewed = true
 			return result, nil, nil
 		}

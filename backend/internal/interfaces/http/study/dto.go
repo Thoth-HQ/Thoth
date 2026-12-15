@@ -2,6 +2,8 @@ package interfaceshttpstudy
 
 import (
 	"encoding/json"
+	"errors"
+	"strconv"
 	"time"
 
 	"thoth/backend/internal/application/study"
@@ -27,6 +29,10 @@ type ActiveDeck struct {
 	ID                      int64  `json:"id"`
 	Slug                    string `json:"slug"`
 	Name                    string `json:"name"`
+	Series                  string `json:"series"`
+	Level                   string `json:"level"`
+	IsPublic                bool   `json:"is_public"`
+	ContentVersion          int    `json:"content_version"`
 	DailyNewLimit           int    `json:"daily_new_limit"`
 	DailyReviewLimit        int    `json:"daily_review_limit"`
 	HideArticleBeforeAnswer bool   `json:"hide_article_before_answer"`
@@ -34,6 +40,8 @@ type ActiveDeck struct {
 
 type DeckSummary struct {
 	ActiveDeck
+	InShelf       bool   `json:"in_shelf"`
+	SourceType    string `json:"source_type"`
 	Description   string `json:"description"`
 	TotalWords    int    `json:"total_words"`
 	LearnedWords  int    `json:"learned_words"`
@@ -89,7 +97,7 @@ type Preview struct {
 	Again IntervalPreview `json:"again"`
 }
 
-type Word struct {
+type LexicalWord struct {
 	ID           int64           `json:"id"`
 	Lemma        string          `json:"lemma"`
 	Syllables    *string         `json:"syllables"`
@@ -108,11 +116,15 @@ type Word struct {
 	Morphology   json.RawMessage `json:"morphology"`
 	Synonyms     json.RawMessage `json:"synonyms"`
 	AudioWordURL *string         `json:"audio_word_url"`
-	Status       string          `json:"status"`
-	IsFavorite   bool            `json:"is_favorite"`
-	DueAt        *time.Time      `json:"due_at"`
-	Reps         int             `json:"reps"`
-	Lapses       int             `json:"lapses"`
+}
+
+type Word struct {
+	LexicalWord
+	Status     string     `json:"status"`
+	IsFavorite bool       `json:"is_favorite"`
+	DueAt      *time.Time `json:"due_at"`
+	Reps       int        `json:"reps"`
+	Lapses     int        `json:"lapses"`
 }
 
 type Choice struct {
@@ -153,6 +165,7 @@ type WordListResult struct {
 }
 
 type GraduateResult struct {
+	SyncSeq          int64     `json:"sync_seq"`
 	WordID           int64     `json:"word_id"`
 	Status           string    `json:"status"`
 	DueAt            time.Time `json:"due_at"`
@@ -162,6 +175,7 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
+	SyncSeq         int64     `json:"sync_seq"`
 	Intervals       *Preview  `json:"intervals,omitempty"`
 	AlreadyReviewed bool      `json:"already_reviewed"`
 	WordID          int64     `json:"word_id"`
@@ -177,6 +191,7 @@ type WordFlagsPatch struct {
 }
 
 type WordFlagsResult struct {
+	SyncSeq    int64  `json:"sync_seq"`
 	WordID     int64  `json:"word_id"`
 	Status     string `json:"status"`
 	IsFavorite bool   `json:"is_favorite"`
@@ -193,7 +208,7 @@ func mapSlice[T, U any](src []T, convert func(T) U) []U {
 
 func deckSummary(d domainstudy.DeckSummary) DeckSummary {
 	return DeckSummary{
-		ActiveDeck: ActiveDeck(d.ActiveDeck), Description: d.Description, TotalWords: d.TotalWords,
+		ActiveDeck: ActiveDeck(d.ActiveDeck), Description: d.Description, InShelf: d.InShelf, SourceType: d.SourceType, TotalWords: d.TotalWords,
 		LearnedWords: d.LearnedWords, MasteredWords: d.MasteredWords, IsActive: d.IsActive,
 	}
 }
@@ -206,14 +221,17 @@ func homeSummary(h domainstudy.HomeSummary) HomeSummary {
 	}
 }
 
-func word(w domainstudy.Word) Word {
-	return Word{
+func lexicalWord(w domainstudy.Word) LexicalWord {
+	return LexicalWord{
 		ID: w.ID, Lemma: w.Lemma, Syllables: w.Syllables, Variants: w.Variants, IsReflexive: w.IsReflexive,
 		IPA: w.IPA, POS: w.POS, Poses: w.Poses, Article: w.Article, Plural: w.Plural,
 		Conjugations: w.Conjugations, Senses: w.Senses, Examples: w.Examples, Collocations: w.Collocations,
 		Derivatives: w.Derivatives, Morphology: w.Morphology, Synonyms: w.Synonyms, AudioWordURL: w.AudioWordURL,
-		Status: w.Status, IsFavorite: w.IsFavorite, DueAt: w.DueAt, Reps: w.Reps, Lapses: w.Lapses,
 	}
+}
+
+func word(w domainstudy.Word) Word {
+	return Word{LexicalWord: lexicalWord(w), Status: w.Status, IsFavorite: w.IsFavorite, DueAt: w.DueAt, Reps: w.Reps, Lapses: w.Lapses}
 }
 
 func learnSession(s applicationstudy.LearnSessionResult) LearnSessionResult {
@@ -244,7 +262,7 @@ func reviewSession(s applicationstudy.ReviewSessionResult) ReviewSessionResult {
 
 func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 	result := ReviewResult{
-		AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
+		SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
 		DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses,
 	}
 	if r.Intervals != nil {
@@ -258,4 +276,102 @@ func statsResult(s domainstudy.StatsSummary) StatsResult {
 		Checkins:   mapSlice(s.Checkins, func(c domainstudy.Checkin) Checkin { return Checkin(c) }),
 		StreakDays: s.StreakDays, Totals: Totals(s.Totals), Decks: mapSlice(s.Decks, deckSummary),
 	}
+}
+
+// Optional strings may be omitted, but explicit JSON null is not a string.
+type requestText string
+
+func (v *requestText) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" {
+		return errors.New("expected string")
+	}
+	return json.Unmarshal(raw, (*string)(v))
+}
+
+type createDeckRequest struct {
+	Name        string      `json:"name"`
+	Description requestText `json:"description"`
+	Level       requestText `json:"level"`
+}
+
+type deckWordRequest struct {
+	WordID  int64       `json:"word_id"`
+	Section requestText `json:"section"`
+}
+
+type DeckWordResult struct {
+	DeckID         int64 `json:"deck_id"`
+	WordID         int64 `json:"word_id"`
+	ContentVersion int   `json:"content_version"`
+}
+
+type PackInfo struct {
+	DeckID         int64  `json:"deck_id"`
+	Slug           string `json:"slug"`
+	Name           string `json:"name"`
+	Series         string `json:"series"`
+	Level          string `json:"level"`
+	IsPublic       bool   `json:"is_public"`
+	ContentVersion int    `json:"content_version"`
+	WordCount      int    `json:"word_count"`
+	PackURL        string `json:"pack_url"`
+	SHA256         string `json:"sha256,omitempty"`
+	Bytes          *int64 `json:"bytes,omitempty"`
+}
+
+type PacksManifest struct {
+	Packs []PackInfo `json:"packs"`
+}
+
+type DeckPack struct {
+	SchemaVersion  int               `json:"schema_version"`
+	DeckID         int64             `json:"deck_id"`
+	Slug           string            `json:"slug"`
+	ContentVersion int               `json:"content_version"`
+	WordIDs        []int64           `json:"word_ids"`
+	Sections       map[string]string `json:"sections"`
+	Words          []LexicalWord     `json:"words"`
+}
+
+func deckPack(p domainstudy.DeckPack) DeckPack {
+	result := DeckPack{SchemaVersion: 1, DeckID: p.DeckID, Slug: p.Slug, ContentVersion: p.ContentVersion,
+		WordIDs: make([]int64, len(p.Words)), Sections: make(map[string]string), Words: make([]LexicalWord, len(p.Words))}
+	for i, item := range p.Words {
+		result.WordIDs[i] = item.Word.ID
+		result.Words[i] = lexicalWord(item.Word)
+		if item.Section != "" {
+			result.Sections[strconv.FormatInt(item.Word.ID, 10)] = item.Section
+		}
+	}
+	return result
+}
+
+type ProgressItem struct {
+	WordID            int64      `json:"word_id"`
+	Status            string     `json:"status"`
+	IsFavorite        bool       `json:"is_favorite"`
+	DueAt             *time.Time `json:"due_at"`
+	Reps              int        `json:"reps"`
+	Lapses            int        `json:"lapses"`
+	ConsecutiveLapses int        `json:"consecutive_lapses"`
+	SyncSeq           int64      `json:"sync_seq"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+type PullResult struct {
+	Items      []ProgressItem `json:"items"`
+	NextSeq    int64          `json:"next_seq"`
+	HasMore    bool           `json:"has_more"`
+	ServerTime time.Time      `json:"server_time"`
+}
+
+type QueueItem struct {
+	WordID    int64   `json:"word_id"`
+	Intervals Preview `json:"intervals"`
+}
+
+type ReviewQueueResult struct {
+	DailyReviewLimit int         `json:"daily_review_limit"`
+	TodayReviewed    int         `json:"today_reviewed"`
+	Items            []QueueItem `json:"items"`
 }

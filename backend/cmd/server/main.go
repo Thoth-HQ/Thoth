@@ -60,7 +60,7 @@ func run(ctx context.Context) error {
 		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice)
 	}
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
-	study := applicationstudy.New(infrastudy.NewCatalog(pool), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
+	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
 	server := &http.Server{
 		Addr: ":" + cfg.Port, Handler: router,

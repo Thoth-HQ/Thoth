@@ -9,9 +9,11 @@ import (
 
 type CatalogRepository interface {
 	ListDecks(ctx context.Context, userID int64) ([]DeckSummary, error)
-	DeckExists(ctx context.Context, deckID int64) (bool, error)
+	DeckAccessible(ctx context.Context, userID, deckID int64) (bool, error)
+	PacksManifest(ctx context.Context, userID int64) ([]PackInfo, error)
+	DeckPack(ctx context.Context, userID, deckID int64, cached func(int) bool) (DeckPack, error)
 	NewDeckWords(ctx context.Context, userID, deckID int64, remaining int) ([]LearnQuestion, error)
-	Distractors(ctx context.Context, deckID int64) ([]Candidate, error)
+	Distractors(ctx context.Context, userID, deckID int64) ([]Candidate, error)
 }
 
 type Operation struct {
@@ -22,6 +24,7 @@ type Operation struct {
 }
 
 type ReviewQueueQuery struct {
+	Compact                     bool
 	UserID                      int64
 	DeckID                      *int64
 	OccurredAt                  time.Time
@@ -30,6 +33,11 @@ type ReviewQueueQuery struct {
 }
 
 type ProgressRepository interface {
+	CreateDeck(ctx context.Context, userID int64, deck CustomDeck) (DeckSummary, error)
+	DeleteDeck(ctx context.Context, userID, deckID int64) error
+	RemoveFromShelf(ctx context.Context, userID, deckID int64) error
+	SetDeckWord(ctx context.Context, userID, deckID, wordID int64, section *string) (int, error)
+	PullProgress(ctx context.Context, userID, sinceSeq int64, limit int) ([]ProgressItem, error)
 	EnsureActiveDeck(ctx context.Context, userID int64) (ActiveDeck, error)
 	UpdateDeckSettings(ctx context.Context, userID, deckID int64, patch DeckSettingsPatch) (DeckSummary, error)
 	GraduateLearn(ctx context.Context, op Operation, hadErrors bool, engine *domainsrs.Engine) (GraduateResult, error)

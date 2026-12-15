@@ -8,7 +8,7 @@ import (
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("PORT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("PORT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -21,7 +21,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
+	if c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
 		t.Fatal("unexpected configuration defaults")
 	}
 }
@@ -64,6 +64,7 @@ func TestOverrides(t *testing.T) {
 	t.Setenv("SEED_ADMIN_PASSWORD", strings.Repeat("y", 8))
 	t.Setenv("AZURE_SPEECH_KEY", strings.Repeat("z", 10))
 	t.Setenv("APP_TZ", "UTC")
+	t.Setenv("PACKS_DIR", "/packs")
 	t.Setenv("PORT", "65535")
 	for value, want := range map[string]bool{"true": true, "false": false, "1": true, "0": false} {
 		t.Setenv("ALLOW_REGISTRATION", value)
@@ -71,7 +72,7 @@ func TestOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.AllowRegistration != want || c.Location.String() != "UTC" || c.Port != "65535" {
+		if c.AllowRegistration != want || c.Location.String() != "UTC" || c.Port != "65535" || c.PacksDir != "/packs" {
 			t.Fatal("incorrect override")
 		}
 		formatted := fmt.Sprintf("%v %+v %#v", c, c, c)

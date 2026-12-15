@@ -5,9 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,12 +34,13 @@ import (
 )
 
 type client struct {
-	pool   *pgxpool.Pool
-	server *httptest.Server
-	token  string
-	key    string
-	email  string
-	id     int64
+	packsDir string
+	pool     *pgxpool.Pool
+	server   *httptest.Server
+	token    string
+	key      string
+	email    string
+	id       int64
 }
 
 func check(t *testing.T, err error) {
@@ -59,12 +63,13 @@ func start(t *testing.T, allow bool) client {
 	check(t, err)
 	tokens := infrasecurity.NewJWTManager(rand.Text(), 7*24*time.Hour)
 	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, allow)
-	study := applicationstudy.New(infrastudy.NewCatalog(pool), infrastudy.NewProgress(pool), domainsrs.New(), loc)
+	packsDir := t.TempDir()
+	study := applicationstudy.New(infrastudy.NewCatalog(pool, packsDir), infrastudy.NewProgress(pool), domainsrs.New(), loc)
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	return client{server: server, pool: pool}
+	return client{server: server, pool: pool, packsDir: packsDir}
 }
 
 func (c client) request(t *testing.T, method, path, body string, want int, out any) {
@@ -159,7 +164,8 @@ func TestHealthAndAuth(t *testing.T) {
 
 func TestProtectedRoutes(t *testing.T) {
 	c := start(t, true)
-	for _, route := range []string{"GET home", "GET decks", "PATCH decks/1/settings", "GET learn/session", "POST learn/graduate", "GET review/session", "POST review/submit", "GET words", "PATCH words/1/flags", "GET stats", "GET lookup", "GET tts/lookup"} {
+	for _, route := range []string{"GET home", "GET decks", "POST decks", "DELETE decks/1", "DELETE decks/1/shelf", "POST decks/1/words", "DELETE decks/1/words/2",
+		"GET decks/1/pack", "GET packs/manifest", "GET sync/pull", "GET review/queue", "PATCH decks/1/settings", "GET learn/session", "POST learn/graduate", "GET review/session", "POST review/submit", "GET words", "PATCH words/1/flags", "GET stats", "GET lookup", "GET tts/lookup"} {
 		method, path, _ := strings.Cut(route, " ")
 		for _, token := range []string{"", "invalid"} {
 			c.token = token
@@ -180,7 +186,9 @@ func TestValidation(t *testing.T) {
 		"review/session?deck_id=", "review/session?deck_id=0", "review/session?deck_id=x", "review/session?deck_id=1&deck_id=2",
 		"words?filter=all", "words?filter=learned&page=0", "words?filter=learned&limit=x", "words?filter=learned&deck_id=-1",
 		"words?filter=learned&filter=mastered", "stats?days=x", "stats?days=0", "stats?days=366", "stats?days=1&days=2",
-		"lookup", "tts/lookup",
+		"lookup", "tts/lookup", "review/queue?deck_id=0", "review/queue?deck_id=a", "review/queue?deck_id=1&deck_id=2",
+		"sync/pull?since_seq=-1", "sync/pull?since_seq=x", "sync/pull?since_seq=", "sync/pull?since_seq=1&since_seq=2",
+		"sync/pull?limit=0", "sync/pull?limit=1001", "sync/pull?limit=abc", "sync/pull?limit=1&limit=2", "decks/0/pack",
 	} {
 		c.request(t, "GET", path, "", 400, nil)
 	}
@@ -191,6 +199,16 @@ func TestValidation(t *testing.T) {
 		method, path, body string
 		code               int
 	}{
+		{"POST", "decks", `{"name":" "}`, 400},
+		{"POST", "decks", `{"name":"A","description":null}`, 400},
+		{"POST", "decks", `{"name":"A","level":null}`, 400},
+		{"POST", "decks/1/words", `{"word_id":1,"section":null}`, 400},
+		{"POST", "decks", `{"name":"deck","owner_user_id":1}`, 400},
+		{"POST", "decks", `{"name":"deck","level":"A3"}`, 400},
+		{"POST", "decks/1/words", `{"word_id":0}`, 400},
+		{"POST", "decks/1/words", `{"word_id":1,"sort_order":1}`, 400},
+		{"DELETE", "decks/0/words/2", "", 400},
+		{"DELETE", "decks/1/words/0", "", 400},
 		{"PATCH", "decks/x/settings", `{"is_active":true}`, 400},
 		{"PATCH", "words/0/flags", `{"mastered":true}`, 400},
 		{"PATCH", "words/1/flags", `{"mastered":true,"user_id":999}`, 400},
@@ -491,4 +509,236 @@ func TestConcurrentIsolation(t *testing.T) {
 			t.Fatal(stats)
 		}
 	})
+}
+
+func (c client) pack(t *testing.T, path, ifNoneMatch, wantTag string, status int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), "GET", c.server.URL+"/api/"+path+"/pack", nil)
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("If-None-Match", ifNoneMatch)
+	res, err := c.server.Client().Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	check(t, err)
+	if res.StatusCode != status || res.Header.Get("ETag") != wantTag || res.Header.Get("Cache-Control") != "private, no-cache" || (status == 304 && len(data) > 0) {
+		t.Fatal(res.StatusCode, res.Header, len(data))
+	}
+	return data
+}
+
+func TestCustomDeckLifecycleAndIsolation(t *testing.T) {
+	server := start(t, true)
+	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
+	home := get[interfaceshttpstudy.HomeSummary](t, a, "home")
+	public := fmt.Sprintf("decks/%d", home.ActiveDeck.ID)
+	if !home.ActiveDeck.IsPublic || home.ActiveDeck.Series != "frequency-dutch" || home.ActiveDeck.Level != "b1-b2" || home.ActiveDeck.ContentVersion != 1 {
+		t.Fatal(home)
+	}
+	a.request(t, "DELETE", public+"/shelf", "", 400, nil)
+	a.request(t, "DELETE", public, "", 404, nil)
+	a.request(t, "POST", public+"/words", `{"word_id":1}`, 404, nil)
+	a.request(t, "DELETE", public+"/words/1", "", 404, nil)
+	var deck interfaceshttpstudy.DeckSummary
+	a.request(t, "POST", "decks", `{"name":"  My deck ","description":" Notes "}`, 201, &deck)
+	if !deck.InShelf || deck.IsActive || deck.IsPublic || deck.ContentVersion != 1 || deck.Name != "My deck" || deck.Description != "Notes" || deck.SourceType != "user" || deck.Series != "user-custom" || deck.Level != "mixed" || !strings.HasPrefix(deck.Slug, fmt.Sprintf("user-%d-", a.id)) {
+		t.Fatal(deck)
+	}
+	base := fmt.Sprintf("decks/%d", deck.ID)
+	filter := fmt.Sprintf("deck_id=%d", deck.ID)
+	tag := func(v int) string { return fmt.Sprintf(`"deck-%d-v%d"`, deck.ID, v) }
+	a.request(t, "DELETE", base+"/shelf", "", 400, nil)
+	a.request(t, "POST", base+"/words", `{"word_id":9223372036854775807}`, 404, nil)
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", base + "/pack", ""}, {"GET", "review/queue?" + filter, ""}, {"GET", "review/session?" + filter, ""}, {"GET", "words?filter=learned&" + filter, ""},
+		{"PATCH", base + "/settings", `{"is_active":true}`}, {"POST", base + "/words", `{"word_id":1}`}, {"DELETE", base + "/words/1", ""}, {"DELETE", base + "/shelf", ""}, {"DELETE", base, ""},
+	} {
+		b.request(t, tc.method, tc.path, tc.body, 404, nil)
+	}
+	if len(get[interfaceshttpstudy.DeckList](t, b, "decks").Decks) != 6 || len(get[interfaceshttpstudy.PacksManifest](t, b, "packs/manifest").Packs) != 6 {
+		t.Fatal("private deck exposed")
+	}
+	var empty interfaceshttpstudy.DeckPack
+	check(t, json.Unmarshal(a.pack(t, base, "", tag(1), 200), &empty))
+	if empty.WordIDs == nil || empty.Words == nil || empty.Sections == nil || len(empty.Words) != 0 {
+		t.Fatal(empty)
+	}
+	for _, header := range []string{tag(1), `"other", W/` + tag(1), "*"} {
+		a.pack(t, base, header, tag(1), 304)
+	}
+	items := get[interfaceshttpstudy.LearnSessionResult](t, a, "learn/session").Items
+	first, second := items[1].Word.ID, items[0].Word.ID
+	edit := func(method string, id int64, section string, want int) {
+		t.Helper()
+		path, body := base+"/words", fmt.Sprintf(`{"word_id":%d,"section":%q}`, id, section)
+		if method == "DELETE" {
+			path += fmt.Sprintf("/%d", id)
+			body = ""
+		}
+		var result interfaceshttpstudy.DeckWordResult
+		a.request(t, method, path, body, 200, &result)
+		if result.DeckID != deck.ID || result.WordID != id || result.ContentVersion != want {
+			t.Fatal(result)
+		}
+	}
+	edit("POST", first, "A", 2)
+	edit("POST", second, "", 3)
+	edit("POST", first, " Chapter 1 ", 4)
+	edit("POST", first, "Chapter 1", 4)
+	raw := a.pack(t, base, tag(1), tag(4), 200)
+	var pack interfaceshttpstudy.DeckPack
+	check(t, json.Unmarshal(raw, &pack))
+	if pack.SchemaVersion != 1 || pack.Slug != deck.Slug || pack.ContentVersion != 4 || pack.DeckID != deck.ID || !slices.Equal(pack.WordIDs, []int64{first, second}) || len(pack.Sections) != 1 || pack.Sections[fmt.Sprint(first)] != "Chapter 1" || len(pack.Words) != 2 || pack.Words[0].ID != first {
+		t.Fatal(pack)
+	}
+	var fields struct{ Words []map[string]json.RawMessage }
+	check(t, json.Unmarshal(raw, &fields))
+	for _, w := range fields.Words {
+		if len(w) != 18 {
+			t.Fatal(w)
+		}
+		for _, key := range strings.Fields("id lemma syllables variants is_reflexive ipa pos poses article plural conjugations senses examples collocations derivatives morphology synonyms audio_word_url") {
+			if w[key] == nil {
+				t.Fatal(key)
+			}
+		}
+	}
+	edit("DELETE", first, "", 5)
+	edit("DELETE", first, "", 5)
+	a.pack(t, base, tag(4), tag(5), 200)
+	var active interfaceshttpstudy.DeckSummary
+	a.request(t, "PATCH", base+"/settings", `{"is_active":true}`, 200, &active)
+	if !active.IsActive || active.TotalWords != 1 || active.ContentVersion != 5 {
+		t.Fatal(active)
+	}
+	for range 2 {
+		var removed map[string]bool
+		a.request(t, "DELETE", public+"/shelf", "", 200, &removed)
+		if !removed["removed"] {
+			t.Fatal(removed)
+		}
+	}
+	for _, d := range get[interfaceshttpstudy.DeckList](t, a, "decks").Decks {
+		if d.ID == home.ActiveDeck.ID && (d.InShelf || d.SourceType != "anki") {
+			t.Fatal(d)
+		}
+	}
+	var deleted map[string]bool
+	a.request(t, "DELETE", base, "", 200, &deleted)
+	if !deleted["deleted"] || get[interfaceshttpstudy.HomeSummary](t, a, "home").ActiveDeck.ID != home.ActiveDeck.ID {
+		t.Fatal(deleted)
+	}
+	a.request(t, "GET", base+"/pack", "", 404, nil)
+}
+
+func TestManifestFiles(t *testing.T) {
+	a := start(t, true).register(t, rand.Text())
+	var custom interfaceshttpstudy.DeckSummary
+	a.request(t, "POST", "decks", `{"name":"Private","level":"a2"}`, 201, &custom)
+	write := func(name, body string) {
+		t.Helper()
+		check(t, os.WriteFile(filepath.Join(a.packsDir, name), []byte(body), 0600))
+	}
+	write("dutch-general.v1.json", "{}")
+	write("dutch-core.v1.json", "{}")
+	write(custom.Slug+".v1.json", "{}")
+	digest := strings.Repeat("a", 64)
+	write("manifest.json", fmt.Sprintf(`{"packs":[{"slug":"dutch-general","content_version":1,"sha256":%q,"bytes":2},{"slug":"dutch-core","content_version":2,"sha256":"stale","bytes":3}]}`, digest))
+	outside := filepath.Join(t.TempDir(), "outside")
+	check(t, os.WriteFile(outside, []byte("{}"), 0600))
+	check(t, os.Symlink(outside, filepath.Join(a.packsDir, "dutch-web.v1.json")))
+	check(t, os.Mkdir(filepath.Join(a.packsDir, "dutch-fiction.v1.json"), 0700))
+	packs := get[interfaceshttpstudy.PacksManifest](t, a, "packs/manifest").Packs
+	if len(packs) != 7 || packs[6].DeckID != custom.ID || packs[6].IsPublic {
+		t.Fatal(packs)
+	}
+	for i, p := range packs {
+		if i > 0 && p.IsPublic && packs[i-1].DeckID >= p.DeckID {
+			t.Fatal(p)
+		}
+		switch p.Slug {
+		case "dutch-general":
+			if p.PackURL != "/packs/dutch-general.v1.json" || p.SHA256 != digest || p.Bytes == nil || *p.Bytes != 2 || p.WordCount < 1 {
+				t.Fatal(p)
+			}
+		case "dutch-core":
+			if p.PackURL != "/packs/dutch-core.v1.json" || p.SHA256 != "" || p.Bytes != nil {
+				t.Fatal(p)
+			}
+		default:
+			if p.PackURL != fmt.Sprintf("/api/decks/%d/pack", p.DeckID) || p.Bytes != nil || p.SHA256 != "" {
+				t.Fatal(p)
+			}
+		}
+	}
+}
+
+func TestSyncPullAndReviewQueue(t *testing.T) {
+	server := start(t, true)
+	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
+	learn := get[interfaceshttpstudy.LearnSessionResult](t, a, "learn/session")
+	id, other := learn.Items[0].Word.ID, learn.Items[1].Word.ID
+	var grad, duplicate interfaceshttpstudy.GraduateResult
+	body := fmt.Sprintf(`{"word_id":%d}`, id)
+	a.request(t, "POST", "learn/graduate", body, 200, &grad)
+	a.request(t, "POST", "learn/graduate", body, 200, &duplicate)
+	if grad.SyncSeq <= 0 || duplicate.SyncSeq != grad.SyncSeq || !duplicate.AlreadyGraduated {
+		t.Fatal(grad, duplicate)
+	}
+	var flags interfaceshttpstudy.WordFlagsResult
+	a.request(t, "PATCH", fmt.Sprintf("words/%d/flags", other), `{"is_favorite":true}`, 200, &flags)
+	if flags.SyncSeq <= grad.SyncSeq {
+		t.Fatal(flags)
+	}
+	first := get[interfaceshttpstudy.PullResult](t, a, "sync/pull?since_seq=0&limit=1")
+	if first.ServerTime.IsZero() || len(first.Items) != 1 || first.Items[0].WordID != id || !first.HasMore || first.NextSeq != grad.SyncSeq || first.Items[0].ConsecutiveLapses != 0 {
+		t.Fatal(first)
+	}
+	second := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d&limit=1", first.NextSeq))
+	if second.HasMore || second.NextSeq != flags.SyncSeq || len(second.Items) != 1 || !second.Items[0].IsFavorite || second.Items[0].DueAt != nil || second.Items[0].WordID != other || second.Items[0].UpdatedAt.IsZero() {
+		t.Fatal(second)
+	}
+	empty := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d", second.NextSeq))
+	if empty.HasMore || empty.NextSeq != second.NextSeq || empty.Items == nil || len(empty.Items) != 0 {
+		t.Fatal(empty)
+	}
+	isolated := get[interfaceshttpstudy.PullResult](t, b, fmt.Sprintf("sync/pull?user_id=%d", a.id))
+	if isolated.Items == nil || len(isolated.Items) != 0 || isolated.NextSeq != 0 {
+		t.Fatal(isolated)
+	}
+	a.due(t, id)
+	since := flags.SyncSeq
+	for i, rating := range []string{"again", "again", "good"} {
+		filter := fmt.Sprintf("?deck_id=%d", learn.Deck.ID)
+		full := get[interfaceshttpstudy.ReviewSessionResult](t, a, "review/session"+filter)
+		raw := get[json.RawMessage](t, a, "review/queue"+filter)
+		var queue interfaceshttpstudy.ReviewQueueResult
+		check(t, json.Unmarshal(raw, &queue))
+		if strings.Contains(string(raw), `"word"`) || strings.Contains(string(raw), `"lemma"`) || len(queue.Items) != 1 || len(full.Items) != 1 ||
+			queue.Items[0].WordID != full.Items[0].Word.ID || queue.TodayReviewed != full.TodayReviewed || queue.DailyReviewLimit != full.DailyReviewLimit {
+			t.Fatal(string(raw))
+		}
+		q, f := queue.Items[0].Intervals, full.Items[0].Intervals
+		for _, pair := range [][2]interfaceshttpstudy.IntervalPreview{{q.Again, f.Again}, {q.Hard, f.Hard}, {q.Good, f.Good}} {
+			if pair[0].IntervalSeconds != pair[1].IntervalSeconds || pair[0].Label != pair[1].Label || pair[0].DueAt.Sub(pair[1].DueAt).Abs() > time.Minute {
+				t.Fatal(pair)
+			}
+		}
+		var result interfaceshttpstudy.ReviewResult
+		a.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":%q}`, id, rating), 200, &result)
+		page := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d", since))
+		if result.SyncSeq <= since || page.NextSeq != result.SyncSeq || len(page.Items) != 1 || page.Items[0].SyncSeq != result.SyncSeq || page.Items[0].ConsecutiveLapses != []int{1, 2, 0}[i] || page.Items[0].Reps != result.Reps || page.Items[0].Lapses != result.Lapses {
+			t.Fatal(page, result)
+		}
+		since = result.SyncSeq
+	}
+	var repeat interfaceshttpstudy.ReviewResult
+	a.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":"good"}`, id), 200, &repeat)
+	if !repeat.AlreadyReviewed || repeat.SyncSeq != since {
+		t.Fatal(repeat)
+	}
+	if items := get[interfaceshttpstudy.ReviewQueueResult](t, a, "review/queue").Items; items == nil || len(items) != 0 {
+		t.Fatal(items)
+	}
 }

@@ -121,7 +121,7 @@ func (c *catalogStub) NewDeckWords(_ context.Context, _, _ int64, remaining int)
 	return []domainstudy.LearnQuestion{{Word: domainstudy.Word{ID: 3, POS: "verb"}, EN: "to work", Excluded: []string{"arbeiden"}}}, nil
 }
 
-func (c *catalogStub) Distractors(context.Context, int64) ([]domainstudy.Candidate, error) {
+func (c *catalogStub) Distractors(context.Context, int64, int64) ([]domainstudy.Candidate, error) {
 	return []domainstudy.Candidate{{Choice: domainstudy.Choice{WordID: 4, POS: "verb", EN: "to labour"}, Lemma: "arbeiden", SameDeck: true}}, nil
 }
 
@@ -132,5 +132,65 @@ func TestLearnSessionChoices(t *testing.T) {
 	if err != nil || catalog.remaining != 1 || len(result.Items) != 1 || len(result.Items[0].Choices) != 1 ||
 		result.Items[0].Choices[0] != (domainstudy.Choice{WordID: 3, POS: "verb", EN: "to work"}) {
 		t.Fatal(result, err)
+	}
+}
+
+type progressPages struct {
+	*progressStub
+	items       []domainstudy.ProgressItem
+	user, since int64
+	limit       int
+}
+
+func (p *progressPages) PullProgress(_ context.Context, user, since int64, limit int) ([]domainstudy.ProgressItem, error) {
+	p.user, p.since, p.limit = user, since, limit
+	return p.items, nil
+}
+
+func TestProgressCursor(t *testing.T) {
+	at := time.Now().UTC()
+	p := &progressPages{items: []domainstudy.ProgressItem{{SyncSeq: 5}, {SyncSeq: 9}}}
+	s := NewWithClock(nil, p, nil, time.UTC, func() time.Time { return at })
+	page, err := s.PullProgress(t.Context(), 42, 3, 1)
+	if err != nil || !page.HasMore || page.NextSeq != 5 || len(page.Items) != 1 || page.ServerTime != at || p.limit != 2 || p.user != 42 || p.since != 3 {
+		t.Fatal(page, err)
+	}
+	p.items = nil
+	page, err = s.PullProgress(t.Context(), 42, 9, 500)
+	if err != nil || page.HasMore || page.NextSeq != 9 || len(page.Items) != 0 || p.limit != 501 {
+		t.Fatal(page, err)
+	}
+}
+
+type restrictedCatalog struct{ domainstudy.CatalogRepository }
+
+func (restrictedCatalog) DeckAccessible(_ context.Context, userID, deckID int64) (bool, error) {
+	return userID == 10 && deckID == 9, nil
+}
+
+func TestDeckScopeAndValidation(t *testing.T) {
+	ctx := t.Context()
+	p := &progressStub{}
+	s := New(restrictedCatalog{}, p, domainsrs.New(), time.UTC)
+	id := int64(9)
+	_, session := s.ReviewSession(ctx, 11, &id)
+	_, queue := s.ReviewQueue(ctx, 11, &id)
+	_, words := s.ListWords(ctx, 11, "learned", &id, 1, 10)
+	for _, err := range []error{session, queue, words} {
+		if err != domainstudy.ErrNotFound {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ReviewQueue(ctx, 10, &id); err != nil || !p.queue.Compact || p.queue.UserID != 10 || *p.queue.DeckID != id {
+		t.Fatal(p.queue, err)
+	}
+	_, deck := s.CreateDeck(ctx, 10, domainstudy.CustomDeck{})
+	_, word := s.SetDeckWord(ctx, 10, 9, 0, new(""))
+	_, pack := s.DeckPack(ctx, 10, 0, nil)
+	_, pull := s.PullProgress(ctx, 10, -1, 500)
+	for _, err := range []error{deck, word, pack, pull, s.DeleteDeck(ctx, 10, -1), s.RemoveFromShelf(ctx, 10, 0)} {
+		if err != domainstudy.ErrInvalidInput {
+			t.Fatal(err)
+		}
 	}
 }

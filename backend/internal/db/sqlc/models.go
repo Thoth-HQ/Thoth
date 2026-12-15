@@ -19,18 +19,24 @@ type DailyCheckin struct {
 }
 
 type Deck struct {
-	ID          int64
-	Slug        string
-	Name        string
-	Description string
-	IsPublic    bool
-	CreatedAt   time.Time
+	ID             int64
+	Slug           string
+	Name           string
+	Description    string
+	IsPublic       bool
+	CreatedAt      time.Time
+	Series         string
+	Level          string
+	SourceType     string
+	OwnerUserID    *int64
+	ContentVersion int32
 }
 
 type DeckWord struct {
 	DeckID    int64
 	WordID    int64
 	SortOrder int32
+	Section   string
 }
 
 type DictEntry struct {
@@ -85,16 +91,18 @@ type UserDeckSetting struct {
 }
 
 type UserProgress struct {
-	UserID       int64
-	WordID       int64
-	Status       string
-	IsFavorite   bool
-	FSRSCard     json.RawMessage
-	DueAt        *time.Time
-	Reps         int32
-	Lapses       int32
-	LastReviewAt *time.Time
-	UpdatedAt    time.Time
+	UserID            int64
+	WordID            int64
+	Status            string
+	IsFavorite        bool
+	FSRSCard          json.RawMessage
+	DueAt             *time.Time
+	Reps              int32
+	Lapses            int32
+	LastReviewAt      *time.Time
+	UpdatedAt         time.Time
+	ConsecutiveLapses int32
+	SyncSeq           int64
 }
 
 type Word struct {

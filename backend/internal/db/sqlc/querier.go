@@ -10,16 +10,23 @@ import (
 
 type Querier interface {
 	ActivateDefaultDeckIfNone(ctx context.Context, userID int64) error
+	ActivateOwnedFallbackIfNone(ctx context.Context, arg ActivateOwnedFallbackIfNoneParams) error
+	BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error)
 	CountFavoriteWords(ctx context.Context, arg CountFavoriteWordsParams) (int64, error)
 	CountHomeBounded(ctx context.Context, arg CountHomeBoundedParams) (CountHomeBoundedRow, error)
 	CountLearnedWords(ctx context.Context, arg CountLearnedWordsParams) (int64, error)
 	CountMasteredWords(ctx context.Context, arg CountMasteredWordsParams) (int64, error)
+	CreateCustomDeck(ctx context.Context, arg CreateCustomDeckParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
 	DeactivateOtherDecks(ctx context.Context, arg DeactivateOtherDecksParams) error
-	DeckExists(ctx context.Context, deckID int64) (bool, error)
+	DeckAccessible(ctx context.Context, arg DeckAccessibleParams) (bool, error)
+	DeleteCustomDeck(ctx context.Context, arg DeleteCustomDeckParams) error
+	DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) (int64, error)
 	EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams) error
 	EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error
 	FindActiveDeck(ctx context.Context, userID int64) (FindActiveDeckRow, error)
+	FindDeckMembership(ctx context.Context, arg FindDeckMembershipParams) (FindDeckMembershipRow, error)
+	FindPack(ctx context.Context, arg FindPackParams) (FindPackRow, error)
 	FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error)
 	FindUserByEmail(ctx context.Context, email string) (User, error)
 	FindWordAudioByLemma(ctx context.Context, lemma string) (string, error)
@@ -32,23 +39,29 @@ type Querier interface {
 	InsertReviewLog(ctx context.Context, arg InsertReviewLogParams) error
 	InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error
 	ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindowParams) ([]ListCheckinsWindowRow, error)
-	ListDeckDistractors(ctx context.Context, deckID int64) ([]ListDeckDistractorsRow, error)
+	ListDeckDistractors(ctx context.Context, arg ListDeckDistractorsParams) ([]ListDeckDistractorsRow, error)
 	ListDecks(ctx context.Context, arg ListDecksParams) ([]ListDecksRow, error)
 	ListFavoriteWords(ctx context.Context, arg ListFavoriteWordsParams) ([]ListFavoriteWordsRow, error)
 	ListGlobalDistractors(ctx context.Context) ([]ListGlobalDistractorsRow, error)
 	ListLearnedWords(ctx context.Context, arg ListLearnedWordsParams) ([]ListLearnedWordsRow, error)
 	ListMasteredWords(ctx context.Context, arg ListMasteredWordsParams) ([]ListMasteredWordsRow, error)
 	ListNewDeckWords(ctx context.Context, arg ListNewDeckWordsParams) ([]ListNewDeckWordsRow, error)
+	ListPackWords(ctx context.Context, arg ListPackWordsParams) ([]ListPackWordsRow, error)
+	ListPacks(ctx context.Context, userID int64) ([]ListPacksRow, error)
 	ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error)
+	ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error)
 	LockIdempotencyKey(ctx context.Context, arg LockIdempotencyKeyParams) error
 	LockUserDeckSettings(ctx context.Context, userID int64) error
 	LockUserProgressForFlags(ctx context.Context, arg LockUserProgressForFlagsParams) (LockUserProgressForFlagsRow, error)
 	LockUserProgressForGraduate(ctx context.Context, arg LockUserProgressForGraduateParams) (LockUserProgressForGraduateRow, error)
 	LockUserProgressForReview(ctx context.Context, arg LockUserProgressForReviewParams) (LockUserProgressForReviewRow, error)
 	LookupToken(ctx context.Context, arg LookupTokenParams) (LookupTokenRow, error)
-	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) error
+	PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error)
+	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error
+	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)
 	UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error
+	UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) (int64, error)
 	UpsertUserDeckSettings(ctx context.Context, arg UpsertUserDeckSettingsParams) error
 	WordExists(ctx context.Context, wordID int64) (bool, error)
 }

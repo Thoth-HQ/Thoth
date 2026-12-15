@@ -2,6 +2,7 @@ package infradatabase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -9,7 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"thoth/backend/internal/db/migrations"
 )
 
 func testPool(t *testing.T) *pgxpool.Pool {
@@ -46,7 +50,8 @@ func TestOpenSession(t *testing.T) {
 	}
 }
 
-func TestFreshSchema(t *testing.T) {
+func isolatedSchema(t *testing.T) (*pgxpool.Pool, string) {
+	t.Helper()
 	ctx := context.Background()
 	admin := testPool(t)
 	schema := fmt.Sprintf("thoth_test_%d", time.Now().UnixNano())
@@ -66,6 +71,12 @@ func TestFreshSchema(t *testing.T) {
 		t.Fatal("cannot open test schema pool")
 	}
 	t.Cleanup(pool.Close)
+	return pool, schema
+}
+
+func TestFreshSchema(t *testing.T) {
+	ctx := t.Context()
+	pool, schema := isolatedSchema(t)
 	var first time.Time
 	for i := 0; i < 2; i++ {
 		if err := Migrate(ctx, pool); err != nil {
@@ -82,7 +93,7 @@ func TestFreshSchema(t *testing.T) {
 	}
 	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations schema_migrations")
 	var count int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
 	if err != nil || count != len(tables) {
 		t.Fatalf("found %d of %d required tables", count, len(tables))
@@ -98,7 +109,12 @@ func TestPhase1Preserved(t *testing.T) {
 		for table, want := range map[string]int{"words": 20, "decks": 6, "dict_entries": 138944} {
 			var count int
 			var sum string
-			err := pool.QueryRow(ctx, `SELECT count(*), sum(hashtextextended(r::text,0))::text FROM `+pgx.Identifier{table}.Sanitize()+` AS r`).Scan(&count, &sum)
+			query := `SELECT count(*), sum(hashtextextended(r::text,0))::text FROM ` + pgx.Identifier{table}.Sanitize() + ` AS r`
+			// Private decks may be created concurrently by integration tests.
+			if table == "decks" {
+				query += " WHERE is_public"
+			}
+			err := pool.QueryRow(ctx, query).Scan(&count, &sum)
 			if err != nil {
 				t.Fatalf("cannot read Phase 1 table %s", table)
 			}
@@ -116,6 +132,75 @@ func TestPhase1Preserved(t *testing.T) {
 	for table, sum := range snapshot() {
 		if sum != before[table] {
 			t.Errorf("%s contents changed", table)
+		}
+	}
+}
+
+func TestMultiDeckMigration(t *testing.T) {
+	ctx := t.Context()
+	pool, _ := isolatedSchema(t)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(name string) {
+		t.Helper()
+		ddl, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(ddl))
+	}
+	apply("001_init.sql")
+	exec(`INSERT INTO users(email,password_hash) VALUES ('test@example.invalid','!');
+ INSERT INTO decks(slug,name) VALUES ('test','Test');
+ INSERT INTO words(lemma,senses,examples) VALUES ('een','[]','[]'),('twee','[]','[]');
+ INSERT INTO deck_words(deck_id,word_id) VALUES (1,1);
+ INSERT INTO user_progress(user_id,word_id) VALUES(1,1),(1,2)`)
+	apply("003_multi_deck_packs.sql")
+	exec(`INSERT INTO decks(slug,name,is_public,owner_user_id,source_type,level,content_version)
+ VALUES ('custom','Custom',false,1,'user','mixed',7)`)
+	snapshot := func() string {
+		t.Helper()
+		var rows string
+		err := pool.QueryRow(ctx, `SELECT jsonb_build_array(
+    (SELECT jsonb_agg(d ORDER BY id) FROM decks d),
+    (SELECT jsonb_agg(dw) FROM deck_words dw),
+    (SELECT jsonb_agg(p ORDER BY word_id) FROM user_progress p WHERE user_id=1),
+    (SELECT last_value FROM user_progress_sync_seq))::text`).Scan(&rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := snapshot()
+	apply("003_multi_deck_packs.sql")
+	if snapshot() != before {
+		t.Fatal("migration changed existing rows or advanced the sequence")
+	}
+	var valid bool
+	err := pool.QueryRow(ctx, `SELECT
+  (SELECT count(DISTINCT sync_seq)=2 FROM user_progress WHERE user_id=1 AND sync_seq>0 AND consecutive_lapses=0)
+  AND (SELECT series='frequency-dutch' AND level='b1-b2' AND source_type='anki' AND content_version=1 FROM decks WHERE id=1)
+  AND (SELECT section='' FROM deck_words WHERE deck_id=1 AND word_id=1)
+  AND (SELECT count(*)=3 FROM pg_index WHERE indpred IS NOT NULL AND indexrelid IN
+   ('idx_decks_owner'::regclass,'idx_decks_public_series_level'::regclass,'idx_progress_user_sync_seq'::regclass))`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("defaults, indexes or backfill", err)
+	}
+	for name, query := range map[string]string{
+		"decks_level_check":                      "UPDATE decks SET level='z'",
+		"decks_source_type_check":                "UPDATE decks SET source_type='invalid'",
+		"decks_visibility_owner_check":           "UPDATE decks SET is_public=false WHERE id=1",
+		"decks_content_version_check":            "UPDATE decks SET content_version=0",
+		"user_progress_consecutive_lapses_check": "UPDATE user_progress SET consecutive_lapses=-1 WHERE user_id=1",
+	} {
+		_, err := pool.Exec(ctx, query)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != name {
+			t.Fatal(name, err)
 		}
 	}
 }

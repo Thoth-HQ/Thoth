@@ -6,6 +6,10 @@ type ActiveDeck struct {
 	ID                      int64
 	Slug                    string
 	Name                    string
+	Series                  string
+	Level                   string
+	IsPublic                bool
+	ContentVersion          int
 	DailyNewLimit           int
 	DailyReviewLimit        int
 	HideArticleBeforeAnswer bool
@@ -13,6 +17,8 @@ type ActiveDeck struct {
 
 type DeckSummary struct {
 	ActiveDeck
+	InShelf       bool
+	SourceType    string
 	Description   string
 	TotalWords    int
 	LearnedWords  int
