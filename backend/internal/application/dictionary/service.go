@@ -1,0 +1,93 @@
+package applicationdictionary
+
+import (
+	"context"
+	"errors"
+
+	"golang.org/x/sync/singleflight"
+
+	"thoth/backend/internal/domain/dictionary"
+)
+
+type Service struct {
+	repo  domaindictionary.Repository
+	store AudioStore
+	tts   TTSProvider
+	group singleflight.Group
+}
+
+func New(repo domaindictionary.Repository, store AudioStore, tts TTSProvider) *Service {
+	return &Service{repo: repo, store: store, tts: tts}
+}
+
+func (s *Service) Lookup(ctx context.Context, rawToken string) (*domaindictionary.Entry, error) {
+	primary, fallback, err := domaindictionary.NormalizeLookupQuery(rawToken)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := s.repo.LookupToken(ctx, primary, fallback)
+	if err != nil {
+		return nil, err
+	}
+	entry.Query = primary
+	if !entry.InWords {
+		for _, pos := range entry.Entries {
+			entry.Poses = append(entry.Poses, pos.Pos)
+		}
+	}
+	if entry.AudioURL == "" {
+		filename := domaindictionary.AudioFilename(entry.Lemma)
+		if s.store.Cached(filename) {
+			entry.AudioURL = domaindictionary.LookupAudioPrefix + filename
+		}
+	}
+	return &entry, nil
+}
+
+func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult, error) {
+	lemma, err := domaindictionary.NormalizeAudioLemma(rawLemma)
+	if err != nil {
+		return AudioResult{}, err
+	}
+	url, err := s.repo.FindWordAudio(ctx, lemma)
+	if err == nil {
+		return AudioResult{Lemma: lemma, AudioURL: url, Available: true, Cached: true}, nil
+	}
+	if !errors.Is(err, domaindictionary.ErrNotFound) {
+		return AudioResult{}, err
+	}
+
+	filename := domaindictionary.AudioFilename(lemma)
+	result := AudioResult{Lemma: lemma, AudioURL: domaindictionary.LookupAudioPrefix + filename, Available: true, Cached: true}
+	if s.store.Cached(filename) {
+		return result, nil
+	}
+	if s.tts == nil {
+		return AudioResult{Lemma: lemma}, nil
+	}
+
+	value, err, _ := s.group.Do(filename, func() (any, error) {
+		if s.store.Cached(filename) {
+			return result, nil
+		}
+		data, err := s.tts.Synthesize(ctx, lemma)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, errors.New("empty synthesized audio")
+		}
+		if err := s.store.Write(filename, data); err != nil {
+			return nil, err
+		}
+		result.Cached = false
+		return result, nil
+	})
+	if errors.Is(err, domaindictionary.ErrTTSUnavailable) {
+		return AudioResult{Lemma: lemma}, nil
+	}
+	if err != nil {
+		return AudioResult{}, err
+	}
+	return value.(AudioResult), nil
+}

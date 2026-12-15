@@ -1,0 +1,12 @@
+package domainaccount
+
+import "errors"
+
+var (
+	ErrInvalidCredentials   = errors.New("invalid credentials")
+	ErrRegistrationDisabled = errors.New("registration disabled")
+	ErrEmailTaken           = errors.New("email taken")
+	ErrInvalidInput         = errors.New("invalid input")
+	ErrUnauthorized         = errors.New("unauthorized")
+	ErrNotFound             = errors.New("user not found")
+)
