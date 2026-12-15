@@ -1,11 +1,11 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ApiError, getReviewSession, submitReview } from '../api/client'
+import { ApiError, getReviewSession, newIdempotencyKey, submitReview } from '../api/client'
 import { useLoad } from '../components/LoadState'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
-import type { ReviewRating } from '../types/api'
+import type { ReviewIntervals, ReviewRating } from '../types/api'
 
 const ratings = [['good', '认识'], ['hard', '模糊'], ['again', '忘记']] as const
 
@@ -31,25 +31,31 @@ function ReviewSession({ deckId }: { deckId?: number }) {
   const item = data?.queue[0]
   const word = item?.word
   const study = useStudy(word, revealed)
+  const pending = useRef<{ rating: ReviewRating; key: string } | null>(null)
 
-  function advance(again: boolean) {
+  function advance(retest?: ReviewIntervals) {
     if (!data || !item) return
+    pending.current = null
     const queue = data.queue.slice(1)
-    if (again) queue.splice(3 + Math.floor(Math.random() * 3), 0, item)
+    if (retest) queue.splice(3 + Math.floor(Math.random() * 3), 0, { ...item, intervals: retest })
     setData({ ...data, queue })
-    study.setNotice(again ? '稍后将再次复习该词' : '')
+    study.setNotice(retest ? '稍后将再次复习该词' : '')
     setRevealed(false)
   }
 
+  function skipReviewed() {
+    advance()
+    study.setNotice('该词状态已在其他设备更新')
+  }
+
   function rate(rating: ReviewRating) {
-    if (!word || !revealed) return
+    if (!item || !revealed) return
     void study.save(async () => {
-      await submitReview(word.id, rating)
-      advance(rating === 'again')
-    }, () => {
-      advance(false)
-      study.setNotice('该词状态已在其他设备更新')
-    })
+      if (pending.current?.rating !== rating) pending.current = { rating, key: newIdempotencyKey() }
+      const res = await submitReview(item.word.id, rating, pending.current.key)
+      if (res.already_reviewed) return skipReviewed()
+      advance(rating === 'again' ? res.intervals ?? item.intervals : undefined)
+    }, skipReviewed)
   }
 
   function reveal() {
@@ -76,7 +82,7 @@ function ReviewSession({ deckId }: { deckId?: number }) {
           const queue = data.queue.slice()
           queue[0] = { ...item, word: { ...word, is_favorite: value } }
           setData({ ...data, queue })
-        }, () => advance(false))} />
+        }, advance)} />
       {revealed ? <WordDetail word={word} onLookup={study.lookup} /> :
         <div className={scrollArea}>
           <WordHead word={word} />

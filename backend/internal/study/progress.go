@@ -2,12 +2,72 @@ package study
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"thoth/backend/internal/srs"
 )
+
+var ErrConflict = errors.New("idempotency key already used for another operation")
+
+type idempotencyContextKey struct{}
+
+func WithIdempotencyKey(ctx context.Context, key string) context.Context {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, idempotencyContextKey{}, key)
+}
+
+func idempotencyKey(ctx context.Context) (string, error) {
+	key, _ := ctx.Value(idempotencyContextKey{}).(string)
+	if len(key) > 128 || !utf8.ValidString(key) || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+		return "", ErrInvalidInput
+	}
+	return key, nil
+}
+
+func (s *Service) runOperation(ctx context.Context, userID, wordID int64, operation string, result any, apply func(pgx.Tx) error) error {
+	key, err := idempotencyKey(ctx)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return pgx.BeginFunc(ctx, s.pool, apply)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Serialize first use before a row exists, including requests for different words.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($2, $1))`, userID, key); err != nil {
+			return err
+		}
+		var savedOperation string
+		var savedWord int64
+		var response []byte
+		err := tx.QueryRow(ctx, `SELECT operation,word_id,response FROM study_operations
+ WHERE user_id=$1 AND operation_key=$2`, userID, key).Scan(&savedOperation, &savedWord, &response)
+		if err == nil {
+			if operation != savedOperation || wordID != savedWord {
+				return ErrConflict
+			}
+			return json.Unmarshal(response, result)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := apply(tx); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO study_operations(user_id,operation_key,operation,word_id,response)
+ VALUES($1,$2,$3,$4,$5)`, userID, key, operation, wordID, result)
+		return err
+	})
+}
 
 type GraduateResult struct {
 	WordID           int64     `json:"word_id"`
@@ -19,12 +79,13 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
-	AlreadyReviewed bool      `json:"already_reviewed"`
-	WordID          int64     `json:"word_id"`
-	Status          string    `json:"status"`
-	DueAt           time.Time `json:"due_at"`
-	Reps            int       `json:"reps"`
-	Lapses          int       `json:"lapses"`
+	Intervals       *srs.Preview `json:"intervals,omitempty"`
+	AlreadyReviewed bool         `json:"already_reviewed"`
+	WordID          int64        `json:"word_id"`
+	Status          string       `json:"status"`
+	DueAt           time.Time    `json:"due_at"`
+	Reps            int          `json:"reps"`
+	Lapses          int          `json:"lapses"`
 }
 
 func checkWord(ctx context.Context, tx pgx.Tx, wordID int64) error {
@@ -49,7 +110,7 @@ func ensureProgress(ctx context.Context, tx pgx.Tx, userID, wordID int64) error 
 
 func (s *Service) GraduateLearn(ctx context.Context, userID, wordID int64, hadErrors bool) (GraduateResult, error) {
 	result := GraduateResult{WordID: wordID, Status: "learned"}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.runOperation(ctx, userID, wordID, "learn_graduate", &result, func(tx pgx.Tx) error {
 		active, err := lockSettings(ctx, tx, userID)
 		if err != nil {
 			return err
@@ -101,7 +162,7 @@ func (s *Service) SubmitReview(ctx context.Context, userID, wordID int64, rating
 	if _, err := srs.ParseRating(string(rating)); err != nil {
 		return result, ErrInvalidInput
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := s.runOperation(ctx, userID, wordID, "review_submit", &result, func(tx pgx.Tx) error {
 		var status string
 		var card []byte
 		var due *time.Time
@@ -144,6 +205,13 @@ func (s *Service) SubmitReview(ctx context.Context, userID, wordID int64, rating
 		next, err := s.srs.Review(card, now, rating)
 		if err != nil {
 			return err
+		}
+		if rating == srs.RatingAgain {
+			preview, err := s.srs.PreviewIntervals(next.CardJSON, now)
+			if err != nil {
+				return err
+			}
+			result.Intervals = &preview
 		}
 		result.DueAt, result.Reps, result.Lapses = next.DueAt, next.Reps, next.Lapses
 		return s.record(ctx, tx, userID, wordID, now, next, "review", next.Rating)

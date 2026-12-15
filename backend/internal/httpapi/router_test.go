@@ -26,6 +26,7 @@ type client struct {
 	pool   *pgxpool.Pool
 	server *httptest.Server
 	token  string
+	key    string
 	email  string
 	id     int64
 }
@@ -61,6 +62,9 @@ func (c client) request(t *testing.T, method, path, body string, want int, out a
 	req, err := http.NewRequestWithContext(t.Context(), method, c.server.URL+"/api/"+path, strings.NewReader(body))
 	check(t, err)
 	req.Header.Set("Content-Type", "application/json")
+	if c.key != "" {
+		req.Header.Set("Idempotency-Key", c.key)
+	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
@@ -276,6 +280,42 @@ func TestLifecycle(t *testing.T) {
 	}
 	if audio := get[lookup.AudioResult](t, c, "tts/lookup?word=eten"); !audio.Cached || !audio.Available || audio.AudioURL == "" || audio.Lemma != "eten" {
 		t.Fatal(audio)
+	}
+}
+
+func TestIdempotencyKey(t *testing.T) {
+	server := start(t, true)
+	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
+	items := get[study.LearnSessionResult](t, a, "learn/session").Items
+	id, other := items[0].Word.ID, items[1].Word.ID
+	graduate := fmt.Sprintf(`{"word_id":%d,"had_errors":false}`, id)
+	again := fmt.Sprintf(`{"word_id":%d,"rating":"again"}`, id)
+	for _, invalid := range []string{strings.Repeat("x", 129), "embedded\ttab"} {
+		a.key = invalid
+		a.request(t, "POST", "learn/graduate", graduate, 400, nil)
+		a.request(t, "POST", "review/submit", again, 400, nil)
+	}
+	for _, c := range []client{a, b} {
+		c.key = "graduate"
+		var first, replay json.RawMessage
+		c.request(t, "POST", "learn/graduate", graduate, 200, &first)
+		c.request(t, "POST", "learn/graduate", graduate, 200, &replay)
+		if string(first) != string(replay) {
+			t.Fatal("graduation response changed on replay")
+		}
+		c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d}`, other), 409, nil)
+		c.request(t, "POST", "review/submit", again, 409, nil)
+		c.due(t, id)
+		c.key = "review"
+		c.request(t, "POST", "review/submit", again, 200, &first)
+		c.request(t, "POST", "review/submit", again, 200, &replay)
+		if string(first) != string(replay) {
+			t.Fatal("review response changed on replay")
+		}
+		session := get[study.ReviewSessionResult](t, c, "review/session")
+		if len(session.Items) != 1 || session.Items[0].Word.ID != id || session.Items[0].Word.Reps != 2 || session.TodayReviewed != 1 {
+			t.Fatal("missing or duplicated review")
+		}
 	}
 }
 

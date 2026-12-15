@@ -1,4 +1,5 @@
-import { getLearnSession, graduateLearn } from '../api/client'
+import { useRef } from 'react'
+import { getLearnSession, graduateLearn, newIdempotencyKey } from '../api/client'
 import { Icon } from '../components/Icons'
 import { useLoad } from '../components/LoadState'
 import type { Mastery } from '../components/MasteryDots'
@@ -25,9 +26,11 @@ export function LearnPage() {
   const stage0 = state?.phase === 'stage0'
   const correct = attempt?.outcome === 'correct'
   const study = useStudy(word, detail)
+  const graduationKey = useRef<string | null>(null)
 
   function change(next: LearnState) {
     if (!data) return
+    if (next.currentAttempt !== attempt) graduationKey.current = null
     study.clearError()
     setData({ ...data, state: next })
   }
@@ -38,9 +41,11 @@ export function LearnPage() {
     const { graduate } = result
     if (!graduate) return change(result.state)
     void study.save(async () => {
-      await graduateLearn(graduate.wordId, graduate.hadErrors)
+      graduationKey.current ??= newIdempotencyKey()
+      await graduateLearn(graduate.wordId, graduate.hadErrors, graduationKey.current)
       change(commitGraduation(state, graduate.wordId))
     }, async () => {
+      graduationKey.current = null
       study.setNotice('学习队列已更新，正在重新同步')
       try {
         setData(await loadLearn())

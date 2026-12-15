@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -305,6 +306,111 @@ func TestConcurrentGraduate(t *testing.T) {
  learned_count FROM daily_checkins WHERE user_id=$1 AND checkin_date='2026-03-28'`, u, w).Scan(&logs, &learned))
 	if fresh != 1 || logs != 1 || learned != 1 {
 		t.Fatal(fresh, logs, learned)
+	}
+}
+
+func TestConcurrentIdempotencyKeys(t *testing.T) {
+	s := testService(t)
+	ctx, u, w := t.Context(), user(t, s), idFor(t, s, "eten")
+	var graduates [8]GraduateResult
+	concurrent(t, func(i int) error {
+		var err error
+		graduates[i], err = s.GraduateLearn(WithIdempotencyKey(ctx, " graduate "), u, w, false)
+		return err
+	})
+	for _, g := range graduates {
+		if g != graduates[0] || g.AlreadyGraduated || g.Reps != 1 {
+			t.Fatal(g)
+		}
+	}
+	now := time.Date(2026, 10, 25, 23, 59, 59, 0, s.loc)
+	s.now = func() time.Time { return now }
+	reviewCtx := WithIdempotencyKey(ctx, "review")
+	var reviews [8]ReviewResult
+	concurrent(t, func(i int) error {
+		var err error
+		reviews[i], err = s.SubmitReview(reviewCtx, u, w, srs.RatingAgain)
+		return err
+	})
+	for _, r := range reviews {
+		if !reflect.DeepEqual(r, reviews[0]) || r.AlreadyReviewed || r.Intervals == nil || r.Reps != 2 {
+			t.Fatal(r)
+		}
+	}
+	now = now.Add(time.Second)
+	session, err := s.ReviewSession(ctx, u, nil)
+	check(t, err)
+	if len(session.Items) != 0 {
+		t.Fatal("unfinished retest carried past local midnight")
+	}
+	replay, err := s.SubmitReview(reviewCtx, u, w, srs.RatingAgain)
+	check(t, err)
+	if !reflect.DeepEqual(replay, reviews[0]) {
+		t.Fatal("review response changed after midnight", replay)
+	}
+	grad, err := s.GraduateLearn(WithIdempotencyKey(ctx, "graduate"), u, w, false)
+	check(t, err)
+	if grad != graduates[0] {
+		t.Fatal("graduation replay returned later review state", grad)
+	}
+	var reps, logs, learned, reviewed int
+	check(t, s.pool.QueryRow(ctx, `SELECT
+ (SELECT reps FROM user_progress WHERE user_id=$1 AND word_id=$2),
+ (SELECT count(*) FROM review_logs WHERE user_id=$1 AND word_id=$2),
+ sum(learned_count),sum(reviewed_count) FROM daily_checkins WHERE user_id=$1`, u, w).
+		Scan(&reps, &logs, &learned, &reviewed))
+	if reps != 2 || logs != 2 || learned != 1 || reviewed != 1 {
+		t.Fatal(reps, logs, learned, reviewed)
+	}
+}
+
+func TestReviewSessionRetests(t *testing.T) {
+	s := testService(t)
+	ctx, u := t.Context(), user(t, s)
+	general := idFor(t, s, "dutch-general")
+	eten, fiets := idFor(t, s, "eten"), idFor(t, s, "fiets")
+	_, err := s.UpdateDeckSettings(ctx, u, general, DeckSettingsPatch{DailyReviewLimit: new(2)})
+	check(t, err)
+	for _, id := range []int64{eten, fiets, idFor(t, s, "wagen")} {
+		_, err := s.GraduateLearn(ctx, u, id, false)
+		check(t, err)
+	}
+	now := time.Date(2026, 10, 25, 23, 59, 59, 0, s.loc)
+	s.now = func() time.Time { return now }
+	again, err := s.SubmitReview(ctx, u, eten, srs.RatingAgain)
+	check(t, err)
+	session, err := s.ReviewSession(ctx, u, nil)
+	check(t, err)
+	if len(session.Items) != 2 || session.Items[0].Word.ID == eten || session.Items[1].Word.ID != eten ||
+		again.Intervals == nil || *again.Intervals != session.Items[1].Intervals {
+		t.Fatal("expected one due card and updated retest preview", len(session.Items), again)
+	}
+	_, err = s.SubmitReview(ctx, u, fiets, srs.RatingAgain)
+	check(t, err)
+	session, err = s.ReviewSession(ctx, u, &general)
+	check(t, err)
+	if session.TodayReviewed != 2 || len(session.Items) != 1 || session.Items[0].Word.ID != eten {
+		t.Fatal("deck-filtered retest at daily limit", session.TodayReviewed, len(session.Items))
+	}
+	// A card can become due on the same local day when daylight saving time ends.
+	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET due_at=$3 WHERE user_id=$1 AND word_id=$2`, u, eten, now)
+	check(t, err)
+	session, err = s.ReviewSession(ctx, u, nil)
+	check(t, err)
+	if len(session.Items) != 2 || session.Items[0].Word.ID != eten || session.Items[1].Word.ID != fiets {
+		t.Fatal("expected both retests exactly once", len(session.Items))
+	}
+	for id, rating := range map[int64]srs.Rating{eten: srs.RatingGood, fiets: srs.RatingHard} {
+		result, err := s.SubmitReview(ctx, u, id, rating)
+		check(t, err)
+		if result.AlreadyReviewed || result.Intervals != nil {
+			t.Fatal(result)
+		}
+	}
+	session, err = s.ReviewSession(ctx, u, nil)
+	check(t, err)
+	if session.TodayReviewed != 2 || len(session.Items) != 0 {
+		t.Fatal("resolved retest or over-quota card returned", session.TodayReviewed, len(session.Items))
 	}
 }
 

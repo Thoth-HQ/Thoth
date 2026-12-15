@@ -184,9 +184,6 @@ type ReviewSessionResult struct {
 	Items            []ReviewItem `json:"items"`
 }
 
-const dueWords = ` FROM user_progress p JOIN words w ON w.id=p.word_id
- WHERE p.user_id=$1 AND p.status='learned' AND p.due_at<=$2`
-
 func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
 	result := ReviewSessionResult{Items: []ReviewItem{}}
 	if err := s.validateDeck(ctx, deckID); err != nil {
@@ -198,15 +195,29 @@ func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64
 	}
 	result.DailyReviewLimit = deck.DailyReviewLimit
 	now := s.now()
-	date, _, _ := s.day(now)
+	date, start, end := s.day(now)
 	_, result.TodayReviewed, err = s.today(ctx, userID, date)
-	remaining := deck.DailyReviewLimit - result.TodayReviewed
-	if err != nil || remaining <= 0 {
+	if err != nil {
 		return result, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+wordColumns+`,p.fsrs_card`+dueWords+`
- AND ($3::bigint IS NULL OR EXISTS(SELECT 1 FROM deck_words dw WHERE dw.word_id=w.id AND dw.deck_id=$3))
- ORDER BY p.due_at,w.id LIMIT $4`, userID, now, deckID, remaining)
+	// Retests already count toward today's unique reviews, even at the daily limit.
+	remaining := max(0, deck.DailyReviewLimit-result.TodayReviewed)
+	rows, err := s.pool.Query(ctx, `WITH latest AS (
+ SELECT DISTINCT ON (word_id) word_id,rating FROM review_logs
+ WHERE user_id=$1 AND mode='review' AND reviewed_at>=$5 AND reviewed_at<$6
+ ORDER BY word_id,reviewed_at DESC,id DESC
+), eligible AS (
+ SELECT p.word_id,p.due_at,coalesce(l.rating='again',false) AS retest
+ FROM user_progress p LEFT JOIN latest l ON l.word_id=p.word_id
+ WHERE p.user_id=$1 AND p.status='learned' AND (p.due_at<=$2 OR l.rating='again')
+ AND ($3::bigint IS NULL OR EXISTS(SELECT 1 FROM deck_words dw WHERE dw.word_id=p.word_id AND dw.deck_id=$3))
+), queue AS (
+ (SELECT word_id FROM eligible WHERE NOT retest ORDER BY due_at,word_id LIMIT $4)
+ UNION ALL SELECT word_id FROM eligible WHERE retest
+)
+ SELECT `+wordColumns+`,p.fsrs_card FROM queue q JOIN words w ON w.id=q.word_id
+ JOIN user_progress p ON p.user_id=$1 AND p.word_id=q.word_id
+ ORDER BY p.due_at,w.id LIMIT $7`, userID, now, deckID, remaining, start, end, deck.DailyReviewLimit)
 	if err != nil {
 		return result, err
 	}

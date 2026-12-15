@@ -78,7 +78,34 @@ it.each(routes)('%s %s matches the wire contract', async (method, path, call, bo
   if (body) expect(headers.get('Content-Type')).toBe('application/json')
 })
 
-it('keeps an existing session on login failure and clears it on every other 401', async () => {
+it('sends the caller’s key unchanged on retries of both study submissions', async () => {
+  for (const submit of [
+    (key: string) => client.graduateLearn(7, false, key),
+    (key: string) => client.submitReview(7, 'again', key),
+  ]) {
+    const key = client.newIdempotencyKey()
+    fetchMock.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json({}))
+    await expect(submit(key)).rejects.toMatchObject({ isNetwork: true })
+    await submit(key)
+    for (const [, options] of fetchMock.mock.calls.slice(-2)) {
+      expect(new Headers(options?.headers).get('Idempotency-Key')).toBe(key)
+    }
+  }
+})
+
+it.each(['replacement', 'session'])('ignores a stale 401 after setting the token to %s', async token => {
+  const listener = vi.fn()
+  const unsubscribe = client.onUnauthorized(listener)
+  fetchMock.mockResolvedValueOnce(new Response('', { status: 401 }))
+  const pending = client.getHome()
+  client.setToken(token)
+  await expect(pending).rejects.toMatchObject({ status: 401 })
+  expect(client.getToken()).toBe(token)
+  expect(listener).not.toHaveBeenCalled()
+  unsubscribe()
+})
+
+it('keeps an existing session on login failure and clears it on other current 401s', async () => {
   const listener = vi.fn()
   const unsubscribe = client.onUnauthorized(listener)
   fetchMock.mockImplementation(async () => Response.json({ error: 'unauthorized' }, { status: 401 }))

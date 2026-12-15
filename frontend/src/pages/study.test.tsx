@@ -40,6 +40,11 @@ function key(key: string) {
 function body(index: number) {
   return JSON.parse(String(request.mock.calls[index][1]?.body))
 }
+function operationKey(index: number) {
+  const value = new Headers(request.mock.calls[index][1]?.headers).get('Idempotency-Key')
+  expect(value).toBeTruthy()
+  return value
+}
 
 beforeEach(() => {
   request.mockReset()
@@ -106,6 +111,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   click('下一词')
   await screen.findByText('今日新词已全部完成')
   expect(body(2)).toEqual(body(1))
+  expect(operationKey(2)).toBe(operationKey(1))
   expect(screen.queryByLabelText('撤销')).toBeNull()
 })
 
@@ -152,8 +158,9 @@ it('looks up split words, displays multiple parts of speech and handles missing 
 
 it('uses the deck filter, retries failed ratings and repeats forgotten words before completing', async () => {
   reply({ items: [{ word, intervals }] })
-  reply({}, 500)
-  reply({})
+  request.mockRejectedValueOnce(new TypeError())
+  reply({ intervals: { ...intervals, good: { label: '5 天' } } })
+  reply({ already_reviewed: false })
   reply({})
   render(<MemoryRouter initialEntries={['/review?deck_id=7']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('看答案')
@@ -166,10 +173,18 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   await screen.findByText('稍后将再次复习该词')
   expect(screen.getByText('0/1')).toBeVisible()
   expect(body(2)).toEqual({ word_id: 1, rating: 'again' })
+  expect(operationKey(2)).toBe(operationKey(1))
   click('看答案')
+  expect(screen.getByText('5 天')).toBeVisible()
+  expect(screen.queryByText('8 天')).toBeNull()
+  click('忘记')
+  await screen.findByText('看答案')
+  expect(operationKey(3)).not.toBe(operationKey(2))
+  click('看答案')
+  expect(screen.getByText('5 天')).toBeVisible()
   click('认识')
   await screen.findByText('今日到期复习已全部完成')
-  expect(body(3)).toEqual({ word_id: 1, rating: 'good' })
+  expect(body(4)).toEqual({ word_id: 1, rating: 'good' })
 })
 
 it('persists favorites across local undo and commits mastered words', async () => {
@@ -250,10 +265,10 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   expect(request).toHaveBeenCalledTimes(3)
 })
 
-it('skips conflicting reviews even for forgotten words and retains the notice at completion', async () => {
+it('skips both conflicting and already reviewed forgotten words and retains the notice at completion', async () => {
   reply({ items: [{ word, intervals }, { word: { ...word, id: 2, lemma: 'deur', examples: [] }, intervals }] })
   reply({ error: 'Conflict' }, 409)
-  reply({ error: 'Conflict' }, 409)
+  reply({ already_reviewed: true })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
   for (const next of ['deur', '今日到期复习已全部完成']) {
     fireEvent.click(await screen.findByText('看答案'))
