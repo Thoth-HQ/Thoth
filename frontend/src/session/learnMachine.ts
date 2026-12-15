@@ -1,10 +1,8 @@
 import type { LearnItem, WordExample } from '../types/api'
+import type { LearnCheckpointEntry } from './learnCheckpoint'
 
-export interface LearnEntry {
+export interface LearnEntry extends Omit<LearnCheckpointEntry, 'wordId'> {
   item: LearnItem
-  stage: 0 | 1 | 2
-  sessionErrors: number
-  lastExampleIndex: number
 }
 
 export interface LearnAttempt {
@@ -54,9 +52,43 @@ function present(queue: LearnEntry[]): Snapshot {
   }
 }
 
+function initialEntry(item: LearnItem): LearnEntry {
+  return { item, stage: 0, sessionErrors: 0, lastExampleIndex: -1 }
+}
+
+function start(queue: LearnEntry[]): LearnState {
+  return { ...present(queue), completedCount: 0, totalCount: queue.length, undoStack: [] }
+}
+
 export function initLearnSession(items: LearnItem[]): LearnState {
-  const queue = items.map(item => ({ item, stage: 0 as const, sessionErrors: 0, lastExampleIndex: -1 }))
-  return { ...present(queue), completedCount: 0, totalCount: items.length, undoStack: [] }
+  return start(items.map(initialEntry))
+}
+
+export function reconcileLearnSession(items: LearnItem[], savedQueue: readonly LearnCheckpointEntry[] | null): LearnState {
+  if (!savedQueue?.length) return initLearnSession(items)
+  const remaining = new Map(items.map(item => [item.word.id, item]))
+  const queue: LearnEntry[] = []
+  for (const { wordId, stage, sessionErrors, lastExampleIndex } of savedQueue) {
+    const item = remaining.get(wordId)
+    if (!item) continue
+    remaining.delete(wordId)
+    queue.push({
+      item,
+      stage: stage >= 2 ? 2 : stage >= 1 ? 1 : 0,
+      sessionErrors: Number.isSafeInteger(sessionErrors) && sessionErrors > 0 ? sessionErrors : 0,
+      lastExampleIndex: Number.isInteger(lastExampleIndex) && lastExampleIndex >= 0 &&
+        lastExampleIndex < item.word.examples.length ? lastExampleIndex : -1,
+    })
+  }
+  for (const item of remaining.values()) queue.push(initialEntry(item))
+  return start(queue)
+}
+
+export function exportLearnCheckpointQueue(state: LearnState): LearnCheckpointEntry[] {
+  // Detail shows a provisional dot until the answer is confirmed or corrected.
+  return state.queue.map(({ item, stage, sessionErrors, lastExampleIndex }) => ({
+    wordId: item.word.id, stage, sessionErrors, lastExampleIndex,
+  }))
 }
 
 function answer(state: LearnState, outcome: NonNullable<LearnAttempt['outcome']>, selectedWordId: number | null = null): LearnState {

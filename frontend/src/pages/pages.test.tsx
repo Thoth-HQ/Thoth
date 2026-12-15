@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../App'
 import { audioPlayer } from '../audio/player'
+import { getLearnSessionCached, getReviewSessionCached, setCacheUser } from '../session/cache'
 
 const user = { id: 1, email: 'learner@example.org', display_name: 'Eva', role: 'user', created_at: '' }
 const deck = {
@@ -33,6 +34,7 @@ function open(path: string, authenticated = true) {
 }
 
 beforeEach(() => {
+  setCacheUser(null)
   request.mockReset()
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -69,7 +71,7 @@ it('protects private routes and preserves email after invalid credentials', asyn
 it('offers registration only when allowed and persists the resulting session', async () => {
   reply({ allow_registration: true })
   reply({ token: 'session', user })
-  reply(home)
+  reply({ ...home, learn_remaining: 0, review_due: 0 })
   open('/login', false)
   fireEvent.click(await screen.findByText('注册账号'))
   expect(screen.getByLabelText(/昵称/)).not.toBeRequired()
@@ -86,26 +88,58 @@ it('offers registration only when allowed and persists the resulting session', a
   expect(localStorage.getItem('thoth.token')).toBe('session')
 })
 
-it.each([['Learn', '/learn'], ['Review', '/review']])('unlocks audio in the %s gesture before leaving home', async (label, path) => {
+it.each([['Learn', '/learn'], ['Review', '/review']])('prefetches both sessions and unlocks audio on %s entry', async (label, path) => {
   const calls: string[] = []
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => { calls.push(screen.getByTestId('location').textContent!) })
   reply(home)
-  reply(path === '/learn' ? { hide_article_before_answer: false, items: [] } : { items: [] })
+  reply({ hide_article_before_answer: false, items: [] })
+  reply({ items: [] })
   open('/')
   await screen.findByText('签到')
   expect(screen.getByText('4d streak')).toBeVisible()
   expect(screen.queryByText(/Auto/)).toBeNull()
   expect(screen.getByRole('button', { name: 'Learn 12' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Review 7' })).toBeVisible()
-  fireEvent.click(screen.getByText(label))
+  const urls = ['/api/home', '/api/learn/session', '/api/review/session']
+  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toEqual(urls))
+  const button = screen.getByText(label)
+  fireEvent.focus(button)
+  fireEvent.pointerDown(button)
+  fireEvent.click(button)
   expect(calls).toEqual(['/'])
   expect(screen.getByTestId('location').textContent).toBe(path)
-  await screen.findByText(/已全部完成/)
+  expect(screen.getByText(/已全部完成/)).toBeVisible()
+  expect(request.mock.calls.map(([url]) => url)).toEqual(urls)
+})
+
+it('skips empty sessions even on focus and pointer down', async () => {
+  reply({ ...home, learn_remaining: 0, review_due: 0 })
+  open('/')
+  await screen.findByText('签到')
+  for (const label of ['Learn', 'Review']) {
+    fireEvent.focus(screen.getByText(label))
+    fireEvent.pointerDown(screen.getByText(label))
+  }
+  expect(request).toHaveBeenCalledOnce()
+})
+
+it('retries failed prefetches on focus and pointer down, without passing events as deck IDs', async () => {
+  reply(home)
+  reply({}, 503)
+  reply({}, 503)
+  reply({ items: [] })
+  reply({ items: [] })
+  open('/')
+  await screen.findByText('签到')
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+  fireEvent.focus(screen.getByText('Learn'))
+  fireEvent.pointerDown(screen.getByText('Review'))
+  expect(request.mock.calls.slice(3).map(([url]) => url)).toEqual(['/api/learn/session', '/api/review/session'])
 })
 
 it('retries a failed home request without showing fake counts', async () => {
   reply({}, 500)
-  reply({ ...home, checked_in_today: true })
+  reply({ ...home, checked_in_today: true, learn_remaining: 0, review_due: 0 })
   open('/')
   const retry = await screen.findByText('重试')
   const section = screen.getByLabelText('今日学习')
@@ -123,6 +157,28 @@ it('clears expired credentials on protected API errors', async () => {
   open('/')
   await screen.findByText('登录')
   expect(localStorage.length).toBe(0)
+})
+
+it('invalidates prefetched sessions and home when deck settings change', async () => {
+  reply(home)
+  reply({ items: [] })
+  reply({ items: [] })
+  reply({ decks: [deck] })
+  reply({ ...deck, daily_new_limit: 25 })
+  reply({ ...home, learn_remaining: 17 })
+  reply({ items: [] })
+  reply({ items: [] })
+  open('/')
+  await screen.findByText('签到')
+  await Promise.all([getLearnSessionCached(), getReviewSessionCached()])
+  fireEvent.click(screen.getByRole('link', { name: '词书' }))
+  fireEvent.click(await screen.findByLabelText('增加每日新词'))
+  await waitFor(() => expect(screen.getByLabelText('增加每日新词')).toBeEnabled())
+  fireEvent.click(screen.getByRole('link', { name: '学习' }))
+  await screen.findByRole('button', { name: 'Learn 17' })
+  await waitFor(() => expect(request.mock.calls.slice(5).map(([url]) => url)).toEqual([
+    '/api/home', '/api/learn/session', '/api/review/session',
+  ]))
 })
 
 it('saves limits and article preference, rolls back failures and switches decks', async () => {
@@ -203,8 +259,26 @@ it('keeps pagination and keyboard tab navigation in the URL', async () => {
   expect(screen.getByTestId('location')).toHaveTextContent('/decks?tab=mastered')
 })
 
-it('leaves protected content when another tab signs out', async () => {
+it('drops cached home and study data on a cross-tab account switch', async () => {
   reply(home)
+  reply({ items: [] })
+  reply({ items: [] })
+  reply({ ...home, learn_remaining: 3, review_due: 0 })
+  reply({ items: [] })
+  open('/')
+  await screen.findByText('签到')
+  await Promise.all([getLearnSessionCached(), getReviewSessionCached()])
+  localStorage.setItem('thoth.user', JSON.stringify({ ...user, id: 2 }))
+  localStorage.setItem('thoth.token', 'second')
+  fireEvent(window, new StorageEvent('storage', { key: 'thoth.token' }))
+  await screen.findByRole('button', { name: 'Learn 3' })
+  await waitFor(() => expect(request.mock.calls.slice(3).map(([url]) => url)).toEqual([
+    '/api/home', '/api/learn/session',
+  ]))
+})
+
+it('leaves protected content when another tab signs out', async () => {
+  reply({ ...home, learn_remaining: 0, review_due: 0 })
   reply({ allow_registration: false })
   open('/')
   await screen.findByText('签到')

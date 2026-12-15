@@ -50,10 +50,23 @@ func (s *Service) Home(ctx context.Context, userID int64) (HomeSummary, error) {
 	if err != nil {
 		return h, err
 	}
-	err = s.pool.QueryRow(ctx, `SELECT (SELECT count(*)`+newWords+`),
- (SELECT count(*) FROM user_progress WHERE user_id=$1 AND status='learned' AND due_at<=$3)`, userID, deck.ID, now).Scan(&h.LearnRemaining, &h.ReviewDue)
-	h.LearnRemaining = max(0, min(h.LearnRemaining, deck.DailyNewLimit-h.TodayLearned))
-	h.ReviewDue = max(0, min(h.ReviewDue, deck.DailyReviewLimit-h.TodayReviewed))
+	learnCap := max(0, deck.DailyNewLimit-h.TodayLearned)
+	reviewCap := max(0, deck.DailyReviewLimit-h.TodayReviewed)
+	if learnCap == 0 && reviewCap == 0 {
+		return h, nil
+	}
+	err = s.pool.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM (
+  SELECT 1 FROM deck_words dw
+  LEFT JOIN user_progress up ON up.word_id=dw.word_id AND up.user_id=$1
+  WHERE dw.deck_id=$2 AND COALESCE(up.status,'new')='new'
+  LIMIT $4
+ ) n),
+ (SELECT count(*) FROM (
+  SELECT 1 FROM user_progress
+  WHERE user_id=$1 AND status='learned' AND due_at<=$3
+  LIMIT $5
+ ) r)`, userID, deck.ID, now, learnCap, reviewCap).Scan(&h.LearnRemaining, &h.ReviewDue)
 	return h, err
 }
 

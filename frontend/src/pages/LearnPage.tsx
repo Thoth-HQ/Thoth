@@ -1,23 +1,28 @@
-import { getLearnSession, graduateLearn } from '../api/client'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { graduateLearn, newIdempotencyKey, updateWordFlags } from '../api/client'
 import { Icon } from '../components/Icons'
 import { useLoad } from '../components/LoadState'
 import type { Mastery } from '../components/MasteryDots'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
+import { collectItemAudioUrls, getLearnSessionCached, invalidateStudyCache, peekLearnSession, warmAudio } from '../session/cache'
+import { learnDate, loadLearnCheckpoint, saveLearnCheckpoint } from '../session/learnCheckpoint'
 import {
-  advanceDetail, canUndo, chooseOption, commitGraduation, commitMastered, initLearnSession,
-  markKnown, markMisremembered, markUnknown, revealStage0, showHint, undo, updateFavorite, type LearnState,
+  advanceDetail, canUndo, chooseOption, commitGraduation, commitMastered, exportLearnCheckpointQueue,
+  markKnown, markMisremembered, markUnknown, reconcileLearnSession, revealStage0, showHint, undo, updateFavorite, type LearnState,
 } from '../session/learnMachine'
 
-async function loadLearn() {
-  const session = await getLearnSession()
-  return { state: initLearnSession(session.items), hideArticle: session.hide_article_before_answer }
-}
-
-export function LearnPage() {
-  const { data, setData, failed, retry } = useLoad(loadLearn)
-  const state = data?.state
+export function LearnPage({ userId }: { userId: number }) {
+  const { data: session = peekLearnSession(), setData, failed, retry } = useLoad(getLearnSessionCached)
+  const [progress, setProgress] = useState<LearnState>()
+  const date = useMemo(() => learnDate(), [session])
+  const deckId = session?.deck?.id
+  const state = useMemo(() => {
+    if (progress || !session) return progress
+    const saved = deckId == null ? null : loadLearnCheckpoint(userId, deckId, date)
+    return reconcileLearnSession(session.items, saved?.queue ?? null)
+  }, [progress, session, userId, deckId, date])
   const entry = state?.queue[0]
   const attempt = state?.currentAttempt
   const word = entry?.item.word
@@ -25,11 +30,44 @@ export function LearnPage() {
   const stage0 = state?.phase === 'stage0'
   const correct = attempt?.outcome === 'correct'
   const study = useStudy(word, detail)
+  const graduationKey = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!state || deckId == null) return
+    saveLearnCheckpoint({ version: 1, userId, deckId, date, queue: exportLearnCheckpointQueue(state), savedAt: Date.now() })
+  }, [state?.queue, userId, deckId, date])
+
+  useEffect(() => {
+    if (state) warmAudio(collectItemAudioUrls(state.queue.slice(0, 3).map(entry => entry.item.word)))
+  }, [state?.queue])
+
+  function reload() {
+    invalidateStudyCache()
+    setProgress(undefined)
+    retry()
+  }
 
   function change(next: LearnState) {
-    if (!data) return
+    if (next.currentAttempt !== attempt) graduationKey.current = null
     study.clearError()
-    setData({ ...data, state: next })
+    setProgress(next)
+  }
+
+  async function resync() {
+    invalidateStudyCache()
+    graduationKey.current = null
+    study.setNotice('学习队列已更新，正在重新同步')
+    try {
+      const fresh = await getLearnSessionCached()
+      setData(fresh)
+      setProgress(state && fresh.deck?.id === deckId && date === learnDate()
+        ? reconcileLearnSession(fresh.items, exportLearnCheckpointQueue(state))
+        : undefined)
+      study.setNotice('学习队列已同步')
+    } catch {
+      study.setNotice('')
+      reload()
+    }
   }
 
   function advance() {
@@ -38,18 +76,11 @@ export function LearnPage() {
     const { graduate } = result
     if (!graduate) return change(result.state)
     void study.save(async () => {
-      await graduateLearn(graduate.wordId, graduate.hadErrors)
+      graduationKey.current ??= newIdempotencyKey()
+      await graduateLearn(graduate.wordId, graduate.hadErrors, graduationKey.current)
+      invalidateStudyCache()
       change(commitGraduation(state, graduate.wordId))
-    }, async () => {
-      study.setNotice('学习队列已更新，正在重新同步')
-      try {
-        setData(await loadLearn())
-        study.setNotice('学习队列已同步')
-      } catch {
-        study.setNotice('')
-        retry()
-      }
-    })
+    }, resync)
   }
 
   function hint() {
@@ -67,19 +98,28 @@ export function LearnPage() {
     backspace: mistake, e: mistake, r: study.replay,
   })
 
-  if (!state || !word || !entry || !attempt) return <>{study.feedback}<SessionState failed={failed} retry={retry}
+  if (!session || !state || !word || !entry || !attempt) return <>{study.feedback}<SessionState failed={failed} retry={reload}
     complete={state?.phase === 'complete' ? 'learn' : undefined} /></>
 
   return (
     <>
       <StudyTopBar completed={state.completedCount} total={state.totalCount}
         canUndo={canUndo(state)} onUndo={() => change(undo(state))}
-        {...study.flags(word, value => change(updateFavorite(state, word.id, value)),
-          () => change(commitMastered(state, word.id)))} />
+        busy={study.busy} isFavorite={word.is_favorite}
+        onFavorite={() => study.save(async () => {
+          const result = await updateWordFlags(word.id, { is_favorite: !word.is_favorite })
+          invalidateStudyCache()
+          change(updateFavorite(state, word.id, result.is_favorite))
+        }, resync)}
+        onMastered={() => study.save(async () => {
+          await updateWordFlags(word.id, { mastered: true })
+          invalidateStudyCache()
+          change(commitMastered(state, word.id))
+        }, resync)} />
       {detail ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
         lit={(correct ? entry.stage + 1 : entry.stage) as Mastery} /> :
         <div key={word.id} className={scrollArea}>
-          <WordHead word={word} lit={entry.stage} showArticle={stage0 && !data.hideArticle} />
+          <WordHead word={word} lit={entry.stage} showArticle={stage0 && !session.hide_article_before_answer} />
           {stage0 ? choices.map(choice => (
             <button key={choice.word_id} disabled={study.busy} lang="en"
               className="frost flex min-h-20 items-center gap-3 rounded-md p-4 text-left transition-opacity hover:opacity-80 disabled:opacity-50"

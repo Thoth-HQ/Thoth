@@ -7,6 +7,7 @@ import { articleBadge } from '../components/WordDetail'
 import { DeckProgress } from '../components/DeckProgress'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
+import { invalidateStudyCache } from '../session/cache'
 import type { DeckSettingsPatch } from '../types/api'
 
 const tabs = [['plan', '词书计划'], ['favorites', '生词本'], ['mastered', '熟词本']] as const
@@ -65,6 +66,7 @@ function Plan() {
     setData({ decks: updated })
     try {
       const confirmed = await updateDeckSettings(id, patch)
+      invalidateStudyCache()
       setData({ decks: updated.map(deck => deck.id === id ? confirmed : deck) })
     } catch {
       setData({ decks })
@@ -134,6 +136,7 @@ function Words({ filter, page, changePage }: WordsProps) {
     setError(false)
     try {
       await updateWordFlags(id, favorites ? { is_favorite: false } : { mastered: false })
+      invalidateStudyCache()
       if (items.length === 1 && page > 1) changePage(page - 1)
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.id !== id), total: total - 1, page, limit })

@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LearnItem } from '../types/api'
 import {
   advanceDetail, canUndo, chooseOption, commitGraduation, commitMastered,
-  initLearnSession, markKnown, markMisremembered, markUnknown, pickExampleIndex,
-  revealStage0, showHint, undo, updateFavorite,
+  exportLearnCheckpointQueue, initLearnSession, markKnown, markMisremembered, markUnknown, pickExampleIndex,
+  reconcileLearnSession, revealStage0, showHint, undo, updateFavorite,
 } from './learnMachine'
 
 function item(id: number): LearnItem {
@@ -32,6 +32,52 @@ const first = () => advanceDetail(chooseOption(start(), 1)).state
 const second = () => advanceDetail(markKnown(first())).state
 
 describe('Learn', () => {
+  it('restores remaining words in saved order using fresh items and appends new words', () => {
+    const items = [item(1), item(2), item(3), item(4)]
+    const saved = [
+      { wordId: 3, stage: 2, sessionErrors: 3, lastExampleIndex: 0 },
+      { wordId: 5, stage: 1, sessionErrors: 2, lastExampleIndex: -1 },
+      { wordId: 1, stage: 1, sessionErrors: 1, lastExampleIndex: -1 },
+      { wordId: 3, stage: 0, sessionErrors: 0, lastExampleIndex: -1 },
+    ] as const
+    const state = reconcileLearnSession(items, saved)
+    expect(state).toMatchObject({
+      phase: 'stage1_2', completedCount: 0, totalCount: 4, undoStack: [],
+      currentAttempt: { exampleIndex: 1, hintVisible: false, outcome: null, selectedWordId: null },
+    })
+    expect(state.queue[0].item).toBe(items[2])
+    expect(exportLearnCheckpointQueue(state)).toEqual([
+      saved[0], saved[2],
+      { wordId: 2, stage: 0, sessionErrors: 0, lastExampleIndex: -1 },
+      { wordId: 4, stage: 0, sessionErrors: 0, lastExampleIndex: -1 },
+    ])
+    expect(reconcileLearnSession([], saved)).toEqual(start(0))
+    for (const empty of [null, []]) expect(reconcileLearnSession(items, empty)).toEqual(initLearnSession(items))
+  })
+
+  it('clamps progress and resets invalid or obsolete example indices', () => {
+    const saved = [
+      { wordId: 1, stage: 3, sessionErrors: -2, lastExampleIndex: 2 },
+      { wordId: 2, stage: -1, sessionErrors: 1, lastExampleIndex: -2 },
+    ] as unknown as ReturnType<typeof exportLearnCheckpointQueue>
+    const state = reconcileLearnSession([item(1), item(2)], saved)
+    expect(state.currentAttempt?.exampleIndex).toBe(0)
+    expect(exportLearnCheckpointQueue(state)).toEqual([
+      { wordId: 1, stage: 2, sessionErrors: 0, lastExampleIndex: -1 },
+      { wordId: 2, stage: 0, sessionErrors: 1, lastExampleIndex: -1 },
+    ])
+  })
+
+  it('resumes confirmed dots without replaying a pending detail answer', () => {
+    const detail = markKnown(first())
+    const restored = reconcileLearnSession([item(1)], exportLearnCheckpointQueue(detail))
+    expect(restored.queue).toEqual(first().queue)
+    expect(restored.currentAttempt?.outcome).toBeNull()
+    expect(restored.undoStack).toEqual([])
+    expect(advanceDetail(markKnown(restored)).state.queue).toEqual(second().queue)
+    expect(exportLearnCheckpointQueue(markKnown(second()))[0].stage).toBe(2)
+  })
+
   it('initializes an empty session and ignores invalid actions', () => {
     const empty = start(0)
     expect(empty).toMatchObject({ phase: 'complete', totalCount: 0, completedCount: 0, currentAttempt: null, undoStack: [] })

@@ -88,7 +88,8 @@ func NewRouter(pool *pgxpool.Pool, authSvc *auth.Service, studySvc *study.Servic
 			if !decode(w, r, &in) || in.WordID <= 0 {
 				return nil, errBadRequest
 			}
-			return studySvc.GraduateLearn(r.Context(), uid, in.WordID, in.HadErrors)
+			ctx := study.WithIdempotencyKey(r.Context(), r.Header.Get("Idempotency-Key"))
+			return studySvc.GraduateLearn(ctx, uid, in.WordID, in.HadErrors)
 		}))
 		r.Get("/api/review/session", protected(func(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 			deck, err := deckID(r.URL.Query())
@@ -105,7 +106,8 @@ func NewRouter(pool *pgxpool.Pool, authSvc *auth.Service, studySvc *study.Servic
 			if !decode(w, r, &in) || in.WordID <= 0 {
 				return nil, errBadRequest
 			}
-			return studySvc.SubmitReview(r.Context(), uid, in.WordID, in.Rating)
+			ctx := study.WithIdempotencyKey(r.Context(), r.Header.Get("Idempotency-Key"))
+			return studySvc.SubmitReview(ctx, uid, in.WordID, in.Rating)
 		}))
 		r.Get("/api/words", protected(func(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 			q := r.URL.Query()
@@ -200,7 +202,7 @@ func respond(w http.ResponseWriter, code int, result any, err error) {
 	case errors.Is(err, study.ErrNotFound), errors.Is(err, lookup.ErrNotFound):
 		failure(w, 404)
 	case errors.Is(err, auth.ErrEmailTaken), errors.Is(err, study.ErrWordMastered), errors.Is(err, study.ErrNotLearned),
-		errors.Is(err, study.ErrNotDue), errors.Is(err, study.ErrDailyLimitReached):
+		errors.Is(err, study.ErrNotDue), errors.Is(err, study.ErrDailyLimitReached), errors.Is(err, study.ErrConflict):
 		failure(w, 409)
 	default:
 		failure(w, 500)

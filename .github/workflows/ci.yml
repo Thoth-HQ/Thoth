@@ -47,9 +47,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y postgresql-client
           fi
-          psql -h 127.0.0.1 -U thoth -d thoth -v ON_ERROR_STOP=1 \
-            -f internal/db/migrations/001_init.sql \
-            -f internal/db/testdata/ci_seed.sql
+          export LC_ALL=C
+          for file in internal/db/migrations/*.sql internal/db/testdata/ci_seed.sql; do
+            psql -h 127.0.0.1 -U thoth -d thoth -v ON_ERROR_STOP=1 -f "$file"
+          done
       - run: CGO_ENABLED=0 go build ./...
       - run: go vet ./...
       - name: Run race tests and reject skips

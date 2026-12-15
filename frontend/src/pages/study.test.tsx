@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { audioPlayer } from '../audio/player'
 import { WordDetail } from '../components/WordDetail'
+import { invalidateStudyCache, peekLearnSession, peekReviewSession, prefetchLearnSession, setCacheUser } from '../session/cache'
+import { loadLearnCheckpoint } from '../session/learnCheckpoint'
 import type { Word } from '../types/api'
 import { LearnPage } from './LearnPage'
 import { ReviewPage } from './ReviewPage'
@@ -25,9 +27,10 @@ const word: Word = {
   audio_word_url: '/wagen.mp3', status: 'new', is_favorite: false, due_at: null, reps: 0, lapses: 0,
 }
 const choices = ['vehicle', 'door', 'house', 'boat'].map((en, i) => ({ word_id: i + 1, en, pos: 'noun' }))
-const learn = { hide_article_before_answer: true, items: [{ word, choices }] }
+const learn = { deck: { id: 7 }, hide_article_before_answer: true, items: [{ word, choices }] }
 const intervals = { good: { label: '8 天' }, hard: { label: '3 天' }, again: { label: '1 天' } }
 const request = vi.fn<typeof fetch>()
+const audio = vi.fn<typeof fetch>()
 function reply(body: unknown, status = 200) {
   request.mockResolvedValueOnce(Response.json(body, { status }))
 }
@@ -40,11 +43,25 @@ function key(key: string) {
 function body(index: number) {
   return JSON.parse(String(request.mock.calls[index][1]?.body))
 }
+function operationKey(index: number) {
+  const value = new Headers(request.mock.calls[index][1]?.headers).get('Idempotency-Key')
+  expect(value).toBeTruthy()
+  return value
+}
 
 beforeEach(() => {
+  setCacheUser(null)
+  setCacheUser(1)
   request.mockReset()
-  vi.stubGlobal('fetch', request)
-  vi.stubGlobal('localStorage', { getItem: () => null })
+  audio.mockReset().mockImplementation(async () => new Response())
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
+    url.startsWith('/api/') ? request(url, options) : audio(url))
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => {})
   vi.spyOn(audioPlayer, 'play').mockResolvedValue()
 })
@@ -52,6 +69,35 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('renders a prefetched Learn word synchronously with a single session request', async () => {
+  reply(learn)
+  prefetchLearnSession()
+  await waitFor(() => expect(peekLearnSession()).toBeDefined())
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  expect(screen.getByText('wagen')).toBeVisible()
+  expect(screen.queryByText('正在加载')).toBeNull()
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0][0]).toBe('/api/learn/session')
+  await waitFor(() => expect(audio.mock.calls).toEqual([['/wagen.mp3'], ['/call.mp3']]))
+})
+
+it.each(['learn', 'review'])('warms the current and next two %s words and examples as the queue moves', async mode => {
+  const items = ['wagen', 'eten', 'huis', 'boot'].map((lemma, i) => ({
+    word: { ...word, id: i + 1, lemma, audio_word_url: '/' + lemma + '.mp3' }, choices, intervals,
+  }))
+  reply({ deck: learn.deck, items })
+  if (mode === 'review') reply({})
+  render(<MemoryRouter>{mode === 'learn' ? <LearnPage userId={1} /> : <ReviewPage />}</MemoryRouter>)
+  await screen.findByText('wagen')
+  await waitFor(() => expect(audio.mock.calls.map(([url]) => url)).toEqual([
+    '/wagen.mp3', '/call.mp3', '/eten.mp3', '/huis.mp3',
+  ]))
+  click('看答案')
+  click(mode === 'learn' ? '下一词' : '认识')
+  await screen.findByText('eten')
+  expect(audio).toHaveBeenLastCalledWith('/boot.mp3')
 })
 
 it('keeps noun and verb grammar together above all four detail tabs', () => {
@@ -74,7 +120,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   reply(learn)
   reply({}, 503)
   reply({})
-  render(<MemoryRouter><LearnPage /></MemoryRouter>)
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   await screen.findByText('wagen')
   expect(screen.queryByText('de')).toBeNull()
   expect(screen.queryByText('een voertuig')).toBeNull()
@@ -105,14 +151,84 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   expect(body(1)).toEqual({ word_id: 1, had_errors: mistake })
   click('下一词')
   await screen.findByText('今日新词已全部完成')
+  expect(peekLearnSession()).toBeUndefined()
   expect(body(2)).toEqual(body(1))
+  expect(operationKey(2)).toBe(operationKey(1))
   expect(screen.queryByLabelText('撤销')).toBeNull()
+})
+
+it('resumes one and two dots after reload and clears the checkpoint on graduation', async () => {
+  function open() {
+    reply(learn)
+    return render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  }
+  let page = open()
+  await screen.findByText('wagen')
+  for (const stage of [1, 2]) {
+    click(stage === 1 ? 'vehicle' : '认识')
+    click('下一词')
+    page.unmount()
+    invalidateStudyCache()
+    page = open()
+    expect(await screen.findByLabelText(`掌握进度 ${stage} / 3`)).toBeVisible()
+    expect(screen.getByLabelText('撤销')).toBeDisabled()
+    expect(screen.getByText(stage === 1 ? 'garage' : 'poging')).toBeVisible()
+  }
+  reply({})
+  click('认识')
+  click('下一词')
+  await screen.findByText('今日新词已全部完成')
+  expect(localStorage.getItem('thoth.learn.checkpoint.v1')).toBeNull()
+})
+
+it.each(['graduate', '标为熟词', '收藏'])('preserves the other word’s progress on a %s conflict', async action => {
+  const other = { word: { ...word, id: 2, lemma: 'deur' }, choices }
+  reply({ ...learn, items: [...learn.items, other] })
+  reply({}, 409)
+  reply({ ...learn, items: [other] })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('wagen')
+  for (const answer of ['vehicle', 'door', '认识', '不认识']) {
+    click(answer)
+    click('下一词')
+  }
+  if (action === 'graduate') {
+    click('认识')
+    click('下一词')
+    expect(body(1)).toEqual({ word_id: 1, had_errors: false })
+  } else {
+    fireEvent.click(screen.getByLabelText(action))
+    expect(request.mock.calls[1][0]).toBe('/api/words/1/flags')
+  }
+  await screen.findByText('学习队列已同步')
+  expect(request.mock.calls[2][0]).toBe('/api/learn/session')
+  expect(screen.getByText('deur')).toBeVisible()
+  expect(screen.getByLabelText('掌握进度 1 / 3')).toBeVisible()
+  expect(screen.getByLabelText('撤销')).toBeDisabled()
+  expect(loadLearnCheckpoint(1, learn.deck.id)?.queue).toEqual([
+    { wordId: 2, stage: 1, sessionErrors: 1, lastExampleIndex: 0 },
+  ])
+})
+
+it('does not transfer green dots to an overlapping word in a different deck', async () => {
+  reply(learn)
+  reply({}, 409)
+  reply({ ...learn, deck: { id: 8 } })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('wagen')
+  click('vehicle')
+  click('下一词')
+  fireEvent.click(screen.getByLabelText('标为熟词'))
+  await screen.findByText('学习队列已同步')
+  expect(screen.getByLabelText('掌握进度 0 / 3')).toBeVisible()
+  expect(loadLearnCheckpoint(1, learn.deck.id)).toBeNull()
+  expect(loadLearnCheckpoint(1, 8)?.queue[0].stage).toBe(0)
 })
 
 it('clears local undo after graduation with another word still in the queue', async () => {
   reply({ ...learn, items: [...learn.items, { word: { ...word, id: 2, lemma: 'deur' }, choices }] })
   reply({})
-  render(<MemoryRouter><LearnPage /></MemoryRouter>)
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   await screen.findByText('wagen')
   for (let stage = 0; stage < 3; stage++) {
     click(stage ? '认识' : 'vehicle')
@@ -152,8 +268,9 @@ it('looks up split words, displays multiple parts of speech and handles missing 
 
 it('uses the deck filter, retries failed ratings and repeats forgotten words before completing', async () => {
   reply({ items: [{ word, intervals }] })
-  reply({}, 500)
-  reply({})
+  request.mockRejectedValueOnce(new TypeError())
+  reply({ intervals: { ...intervals, good: { label: '5 天' } } })
+  reply({ already_reviewed: false })
   reply({})
   render(<MemoryRouter initialEntries={['/review?deck_id=7']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('看答案')
@@ -164,24 +281,34 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   await screen.findByRole('alert')
   key('3')
   await screen.findByText('稍后将再次复习该词')
+  expect(peekReviewSession(7)).toBeUndefined()
   expect(screen.getByText('0/1')).toBeVisible()
   expect(body(2)).toEqual({ word_id: 1, rating: 'again' })
+  expect(operationKey(2)).toBe(operationKey(1))
   click('看答案')
+  expect(screen.getByText('5 天')).toBeVisible()
+  expect(screen.queryByText('8 天')).toBeNull()
+  click('忘记')
+  await screen.findByText('看答案')
+  expect(operationKey(3)).not.toBe(operationKey(2))
+  click('看答案')
+  expect(screen.getByText('5 天')).toBeVisible()
   click('认识')
   await screen.findByText('今日到期复习已全部完成')
-  expect(body(3)).toEqual({ word_id: 1, rating: 'good' })
+  expect(body(4)).toEqual({ word_id: 1, rating: 'good' })
 })
 
 it('persists favorites across local undo and commits mastered words', async () => {
   reply(learn)
   reply({ is_favorite: true })
   reply({})
-  render(<MemoryRouter><LearnPage /></MemoryRouter>)
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   await screen.findByText('看答案')
   click('看答案')
   click('下一词')
   fireEvent.click(screen.getByLabelText('收藏'))
   await waitFor(() => expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true'))
+  expect(peekLearnSession()).toBeUndefined()
   fireEvent.click(screen.getByLabelText('撤销'))
   expect(screen.getByLabelText('收藏')).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(screen.getByLabelText('标为熟词'))
@@ -232,7 +359,7 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   reply({ error: 'Conflict' }, 409)
   let resolve!: (response: Response) => void
   request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done }))
-  render(<MemoryRouter><LearnPage /></MemoryRouter>)
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   await screen.findByText('wagen')
   for (const answer of ['vehicle', '认识', '认识']) {
     click(answer)
@@ -250,10 +377,10 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   expect(request).toHaveBeenCalledTimes(3)
 })
 
-it('skips conflicting reviews even for forgotten words and retains the notice at completion', async () => {
+it('skips both conflicting and already reviewed forgotten words and retains the notice at completion', async () => {
   reply({ items: [{ word, intervals }, { word: { ...word, id: 2, lemma: 'deur', examples: [] }, intervals }] })
   reply({ error: 'Conflict' }, 409)
-  reply({ error: 'Conflict' }, 409)
+  reply({ already_reviewed: true })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
   for (const next of ['deur', '今日到期复习已全部完成']) {
     fireEvent.click(await screen.findByText('看答案'))

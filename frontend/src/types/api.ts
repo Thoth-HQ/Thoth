@@ -160,6 +160,7 @@ export interface IntervalPreview {
 
 export type ReviewRating = 'good' | 'hard' | 'again'
 export type IntervalsPreview = Record<ReviewRating, IntervalPreview>
+export type ReviewIntervals = IntervalsPreview
 
 export interface ReviewItem {
   word: Word
@@ -174,6 +175,7 @@ export interface ReviewSessionResult {
 
 export interface ReviewResult extends ProgressResult {
   already_reviewed: boolean
+  intervals?: ReviewIntervals
 }
 
 export type WordListFilter = 'favorites' | 'mastered' | 'learned'
