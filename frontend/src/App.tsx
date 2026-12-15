@@ -10,6 +10,7 @@ import { ReviewPage } from './pages/ReviewPage'
 import { LoginPage } from './pages/LoginPage'
 import { StatsPage } from './pages/StatsPage'
 import { setCacheUser } from './session/cache'
+import { clearLearnCheckpoint } from './session/learnCheckpoint'
 import type { AuthResult, User } from './types/api'
 
 const userKey = 'thoth.user'
@@ -44,6 +45,7 @@ export default function App() {
   const [user, setUser] = useState(restoreSession)
 
   function signIn({ token, user }: AuthResult) {
+    clearLearnCheckpoint()
     saveUser(user)
     setToken(token)
     setCacheUser(user.id)
@@ -52,6 +54,7 @@ export default function App() {
 
   function signOut() {
     audioPlayer.stop()
+    clearLearnCheckpoint()
     clearToken()
     saveUser(null)
     setCacheUser(null)
@@ -63,14 +66,16 @@ export default function App() {
     function syncSession(event: StorageEvent) {
       if (event.key && event.key !== userKey && event.key !== 'thoth.token') return
       audioPlayer.stop()
-      setUser(restoreSession())
+      const next = restoreSession()
+      if (!next || next.id !== user?.id) clearLearnCheckpoint()
+      setUser(next)
     }
     window.addEventListener('storage', syncSession)
     return () => {
       unsubscribe()
       window.removeEventListener('storage', syncSession)
     }
-  }, [])
+  }, [user?.id])
 
   return (
     <Routes>
@@ -79,7 +84,7 @@ export default function App() {
         <Route index element={<HomePage />} />
         <Route path="decks" element={<DecksPage />} />
         <Route path="stats" element={user && <StatsPage user={user} onLogout={signOut} />} />
-        <Route path="learn" element={<LearnPage />} />
+        <Route path="learn" element={user && <LearnPage userId={user.id} />} />
         <Route path="review" element={<ReviewPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
