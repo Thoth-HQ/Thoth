@@ -8,7 +8,7 @@ import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
 import { collectItemAudioUrls, getReviewSessionCached, invalidateStudyCache, peekReviewSession, warmAudio } from '../session/cache'
 import type { ReviewIntervals, ReviewItem, ReviewRating } from '../types/api'
 
-const ratings = [['good', '认识'], ['hard', '模糊'], ['again', '忘记']] as const
+const ratings = [['good', 'Good'], ['hard', 'Hard'], ['again', 'Again']] as const
 
 export function ReviewPage() {
   const [params] = useSearchParams()
@@ -51,13 +51,13 @@ function ReviewSession({ deckId }: { deckId?: number }) {
     const next = queue.slice(1)
     if (retest) next.splice(3 + Math.floor(Math.random() * 3), 0, { ...item, intervals: retest })
     setRemaining(next)
-    study.setNotice(retest ? '稍后将再次复习该词' : '')
+    study.setNotice(retest ? 'Will repeat shortly' : '')
     setRevealed(false)
   }
 
   function skipReviewed() {
     advance()
-    study.setNotice('该词状态已在其他设备更新')
+    study.setNotice('Updated on another device')
   }
 
   function rate(rating: ReviewRating) {
@@ -82,8 +82,8 @@ function ReviewSession({ deckId }: { deckId?: number }) {
   })
 
   if (session === null) return <section className="my-auto flex flex-col items-center gap-3">
-    <h1 className="text-xl font-semibold">未找到该词书</h1>
-    <Link to="/decks" className="inline-flex items-center underline">返回词书</Link>
+    <h1 className="text-xl font-semibold">Deck not found</h1>
+    <Link to="/stats" className="inline-flex items-center underline">Back to My Study</Link>
   </section>
   if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && 'review'} /></>
 
@@ -106,7 +106,7 @@ function ReviewSession({ deckId }: { deckId?: number }) {
         {revealed ? <div className="grid grid-cols-3 gap-2">
           {ratings.map(([rating, label]) => <RatingButton key={rating} rating={rating} label={label}
             disabled={study.busy} interval={item.intervals[rating].label} onClick={() => rate(rating)} />)}
-        </div> : <button disabled={study.busy} className={primary + ' w-full'} onClick={reveal}>看答案</button>}
+        </div> : <button disabled={study.busy} className={primary + ' w-full'} onClick={reveal}>Show answer</button>}
       </footer>
     </>
   )
