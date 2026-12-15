@@ -5,7 +5,7 @@ import type { LookupResult } from '../types/api'
 import { AudioStatus } from './AudioStatus'
 import { Icon } from './Icons'
 import { useLoad } from './LoadState'
-import { articleBadge, Senses } from './WordDetail'
+import { ArticlePill, Senses } from './WordDetail'
 
 type Props = { token: string; onClose: () => void }
 
@@ -56,8 +56,8 @@ function Dialog({ token, onClose }: Props) {
       <section className="frost frost-strong absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[72dvh] max-w-2xl flex-col rounded-t-lg p-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <div aria-hidden="true" className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
         <header className="flex items-center justify-between gap-3">
-          <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">查词 {query}</h2>
-          <button type="button" aria-label="关闭" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
+          <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">Lookup {query}</h2>
+          <button type="button" aria-label="Close" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
         </header>
         <Result key={query} query={query} select={setQuery} />
       </section>
@@ -75,15 +75,15 @@ function Result({ query, select }: { query: string; select: (query: string) => v
     }
   }, [query])
   const { data, failed, retry } = useLoad(load)
-  if (failed) return <p role="alert" className="text-[var(--accent-danger)]">查词失败 <button type="button" className="underline" onClick={retry}>重试</button></p>
-  if (data === undefined) return <p role="status">正在查词</p>
-  if (!data) return <p role="status">词典未收录该词形</p>
+  if (failed) return <p role="alert" className="text-[var(--accent-danger)]">Lookup failed <button type="button" className="underline" onClick={retry}>Retry</button></p>
+  if (data === undefined) return <p role="status">Looking up</p>
+  if (!data) return <p role="status">Word not found</p>
   return (
     <div className="space-y-3 overflow-y-auto overscroll-contain wrap-anywhere">
       <div className="flex flex-wrap items-center gap-2">
-        {data.article && <span className={articleBadge}>{data.article}</span>}
         <h3 lang="nl" className="text-2xl font-bold">{data.lemma}</h3>
-        {data.ipa}
+        {data.article && <ArticlePill article={data.article} />}
+        {data.ipa && <span className="text-sm text-[var(--ink-muted)]">{data.ipa}</span>}
         <Pronunciation result={data} />
       </div>
       {data.in_words && data.senses && <Senses senses={data.senses} />}
@@ -92,7 +92,7 @@ function Result({ query, select }: { query: string; select: (query: string) => v
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed">{entry.senses.map((sense, j) => <li key={j}>{sense}</li>)}</ul>
       </div>)}
       {!!data.alternatives?.length && <div className="border-t border-black/10 pt-3">
-        <p className="text-sm text-[var(--ink-muted)]">相关词形</p>
+        <p className="text-sm text-[var(--ink-muted)]">Related</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {data.alternatives.map(lemma => <button type="button" key={lemma} lang="nl"
             className="min-h-[36px] min-w-0 rounded-pill border border-black/10 bg-white/75 px-3 py-1 text-sm font-medium"
@@ -133,9 +133,9 @@ function Pronunciation({ result }: { result: LookupResult }) {
     }
   }
 
-  return status === 'missing' ? <span role="status">暂无在线发音</span> :
+  return status === 'missing' ? <span role="status">No audio available</span> :
     <>
-      <button type="button" aria-label={'播放 ' + result.lemma} disabled={status === 'loading'} className="grid place-items-center disabled:opacity-50"
+      <button type="button" aria-label={'Play ' + result.lemma} disabled={status === 'loading'} className="grid place-items-center disabled:opacity-50"
         onClick={play}><Icon name="sound" /></button>
       <AudioStatus url={url} />
     </>

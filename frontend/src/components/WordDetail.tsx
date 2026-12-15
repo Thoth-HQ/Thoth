@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { audioPlayer } from '../audio/player'
+import { usePreferences } from '../session/preferences'
 import type { Word, WordSense } from '../types/api'
 import { ExampleSentence, type Lookup } from './ExampleSentence'
 import { AudioStatus } from './AudioStatus'
@@ -8,6 +9,22 @@ import { MasteryDots, type Mastery } from './MasteryDots'
 
 export const articleBadge = 'rounded-sm bg-[var(--accent-noun)] px-2 py-0.5 text-sm font-semibold text-white'
 export const scrollArea = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto wrap-anywhere pb-2 [&>*]:shrink-0'
+
+export function ArticlePill({ article }: { article: string }) {
+  const { articleColors } = usePreferences()
+  const tone = !articleColors
+    ? 'bg-[var(--surface-muted)] text-[var(--ink-muted)]'
+    : article === 'de'
+      ? 'bg-[var(--surface-de)] text-[var(--accent-noun)]'
+      : article === 'het'
+        ? 'bg-[var(--surface-het)] text-[var(--accent-amber)]'
+        : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]'
+  return (
+    <span className={'inline-flex shrink-0 items-center rounded-pill px-2.5 py-0.5 text-sm font-semibold leading-5 ' + tone}>
+      {article}
+    </span>
+  )
+}
 
 type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean }
 

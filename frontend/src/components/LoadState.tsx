@@ -25,11 +25,11 @@ export function useLoad<T>(load: () => Promise<T>) {
 }
 
 export function LoadState({ failed, retry }: { failed: boolean; retry: () => void }) {
-  if (!failed) return <p role="status" className="p-4 text-center">正在加载</p>
+  if (!failed) return <p role="status" className="p-4 text-center text-[var(--ink-muted)]">Loading</p>
   return (
-    <div role="alert" className="frost flex items-center justify-between gap-3 rounded-md px-4 py-2 text-[var(--accent-danger)]">
-      无法加载数据
-      <button onClick={retry} className="font-semibold underline">重试</button>
+    <div role="alert" className="frost frost-strong flex items-center justify-between gap-3 rounded-md px-4 py-2 text-[var(--accent-danger)]">
+      Failed to load
+      <button onClick={retry} className="font-semibold underline">Retry</button>
     </div>
   )
 }

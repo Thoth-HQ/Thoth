@@ -1,7 +1,7 @@
 const paths = {
-  book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
-  decks: 'M3 4h4v16H3zM7 5h4v15H7zM13 5l4-1 4 15-4 1z',
-  stats: 'M4 20v-6h4v6zM10 20V4h4v16zM16 20V9h4v11z',
+  book: 'M22 10v6M2 10l10-5 10 5-10 5-10-5ZM6 12v5c3 2.5 9 2.5 12 0v-5',
+  decks: 'M4 8h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM7 4h10M9 13h6',
+  stats: 'M4 18V6m0 12h16M8 14l3-4 4 3 4-5',
   calendar: 'M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3ZM8 3v4m8-4v4M3 10h18m-12 5 2 2 4-4',
   back: 'M15 5 8 12l7 7',
   undo: 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3',

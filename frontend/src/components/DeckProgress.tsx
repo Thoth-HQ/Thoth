@@ -6,8 +6,12 @@ export function DeckProgress({ deck, current }: { deck: DeckSummary; current?: b
   return (
     <>
       <span className="flex items-center gap-2">
-        <span className="min-w-0 wrap-anywhere">{deck.name}</span>
-        {current && <span className="shrink-0 text-sm font-medium text-[var(--accent-teal-ink)]">当前</span>}
+        <span className="min-w-0 font-medium wrap-anywhere">{deck.name}</span>
+        {current && (
+          <span className="shrink-0 rounded-pill bg-[var(--surface-teal-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-teal-ink)]">
+            Active
+          </span>
+        )}
         <span className="ml-auto shrink-0 text-sm text-[var(--ink-muted)] tabular-nums">{done} / {deck.total_words}</span>
       </span>
       <span aria-hidden="true" className="mt-2 block h-1.5 overflow-hidden rounded-pill bg-black/10">

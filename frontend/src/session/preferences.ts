@@ -1,0 +1,91 @@
+import { useSyncExternalStore } from 'react'
+
+export interface UserPreferences {
+  autoPlay: 'all' | 'off'
+  articleColors: boolean
+  syllableBreaks: boolean
+}
+
+const defaults: UserPreferences = Object.freeze({
+  autoPlay: 'all',
+  articleColors: true,
+  syllableBreaks: true,
+})
+
+let currentUserId: number | null = null
+let currentPrefs: UserPreferences = defaults
+const listeners = new Set<() => void>()
+
+function storageKey(userId: number) {
+  return `thoth.prefs.v1.${userId}`
+}
+
+function same(a: UserPreferences, b: UserPreferences) {
+  return a.autoPlay === b.autoPlay &&
+    a.articleColors === b.articleColors &&
+    a.syllableBreaks === b.syllableBreaks
+}
+
+function normalize(raw: unknown): UserPreferences {
+  if (!raw || typeof raw !== 'object') return defaults
+  const record = raw as Record<string, unknown>
+  const autoPlay = record.autoPlay === 'off' ? 'off' : 'all'
+  const articleColors = typeof record.articleColors === 'boolean' ? record.articleColors : defaults.articleColors
+  const syllableBreaks = typeof record.syllableBreaks === 'boolean' ? record.syllableBreaks : defaults.syllableBreaks
+  if (autoPlay === defaults.autoPlay &&
+      articleColors === defaults.articleColors &&
+      syllableBreaks === defaults.syllableBreaks) {
+    return defaults
+  }
+  return Object.freeze({ autoPlay, articleColors, syllableBreaks })
+}
+
+function readUserPreferences(userId: number): UserPreferences {
+  try {
+    const raw = localStorage.getItem(storageKey(userId))
+    return raw ? normalize(JSON.parse(raw)) : defaults
+  } catch {
+    return defaults
+  }
+}
+
+function emit() {
+  listeners.forEach(listener => listener())
+}
+
+export function setPreferencesUser(id: number | null) {
+  currentUserId = id
+  const next = id === null ? defaults : readUserPreferences(id)
+  if (same(currentPrefs, next)) return
+  currentPrefs = next
+  emit()
+}
+
+export function getPreferences(): UserPreferences {
+  return currentPrefs
+}
+
+export function updatePreferences(patch: Partial<UserPreferences>): UserPreferences {
+  const next = normalize({ ...currentPrefs, ...patch })
+  if (currentUserId !== null) {
+    try {
+      localStorage.setItem(storageKey(currentUserId), JSON.stringify(next))
+    } catch {
+      // Storage may be unavailable; keep in-memory state responsive.
+    }
+  }
+  if (!same(currentPrefs, next)) {
+    currentPrefs = next
+    emit()
+  }
+  return next
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function usePreferences(): UserPreferences {
+  return useSyncExternalStore(subscribe, getPreferences)
+}

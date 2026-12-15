@@ -16,7 +16,7 @@ export function ExampleSentence({ example, onLookup }: { example: WordExample; o
             className={'inline min-h-0 min-w-0 max-w-full rounded-sm text-left text-[var(--ink)] transition-colors hover:bg-black/5 hover:underline hover:decoration-black/30 hover:underline-offset-4 focus-visible:bg-black/5 active:bg-black/10' +
               (highlighted ? ' font-bold' : '')}>{text}</button> : text)}
       </p>
-      {url && <button type="button" aria-label="播放例句" className="grid min-h-[44px] min-w-[44px] place-items-center"
+      {url && <button type="button" aria-label="Play example" className="grid min-h-[44px] min-w-[44px] place-items-center"
         onClick={() => void audioPlayer.play(url)}><Icon name="sound" size={20} /></button>}
       <AudioStatus url={url} />
     </div>
