@@ -122,3 +122,31 @@ ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DES
                  WHERE dw.word_id = w.id AND u.user_id = sqlc.arg(user_id) AND u.is_active) DESC,
          random()
 LIMIT sqlc.arg(sample_limit);
+
+-- name: ListVerbPracticeWords :many
+SELECT w.id AS word_id, w.lemma, w.syllables, w.is_reflexive,
+       COALESCE(
+           (SELECT s->>'en' FROM jsonb_array_elements(w.senses) WITH ORDINALITY AS t(s, ord)
+            WHERE s->>'pos' = 'verb' AND COALESCE(s->>'en', '') <> ''
+            ORDER BY ord LIMIT 1),
+           w.senses->0->>'en',
+           ''
+       )::text AS en,
+       w.audio_word_url, w.conjugations
+FROM words w
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
+WHERE w.conjugations IS NOT NULL AND w.conjugations <> 'null'::jsonb
+  AND COALESCE(w.conjugations->>'present_sg', '') <> ''
+  AND COALESCE(w.conjugations->>'past_sg', '') <> ''
+  AND COALESCE(w.conjugations->>'past_pl', '') <> ''
+  AND COALESCE(w.conjugations->>'past_participle', '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id))
+  )
+ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
+         (p.word_id IS NOT NULL) DESC,
+         EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
+                 WHERE dw.word_id = w.id AND u.user_id = sqlc.arg(user_id) AND u.is_active) DESC,
+         random()
+LIMIT sqlc.arg(sample_limit);

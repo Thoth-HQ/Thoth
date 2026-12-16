@@ -139,3 +139,22 @@ func ValidateReviewOptions(mode string, limit int) (string, int, error) {
 	}
 	return mode, limit, nil
 }
+
+type VerbConjugation struct {
+	IsSeparable    bool
+	Auxiliary      string
+	PresentSG      string
+	PastSG         string
+	PastPL         string
+	PastParticiple string
+}
+
+type VerbPracticeWord struct {
+	WordID       int64
+	Lemma        string
+	Syllables    *string
+	IsReflexive  bool
+	EN           string
+	AudioWordURL *string
+	Conjugations VerbConjugation
+}

@@ -636,6 +636,78 @@ func (q *Queries) ListSpellingPracticeWords(ctx context.Context, arg ListSpellin
 	return items, nil
 }
 
+const listVerbPracticeWords = `-- name: ListVerbPracticeWords :many
+SELECT w.id AS word_id, w.lemma, w.syllables, w.is_reflexive,
+       COALESCE(
+           (SELECT s->>'en' FROM jsonb_array_elements(w.senses) WITH ORDINALITY AS t(s, ord)
+            WHERE s->>'pos' = 'verb' AND COALESCE(s->>'en', '') <> ''
+            ORDER BY ord LIMIT 1),
+           w.senses->0->>'en',
+           ''
+       )::text AS en,
+       w.audio_word_url, w.conjugations
+FROM words w
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
+WHERE w.conjugations IS NOT NULL AND w.conjugations <> 'null'::jsonb
+  AND COALESCE(w.conjugations->>'present_sg', '') <> ''
+  AND COALESCE(w.conjugations->>'past_sg', '') <> ''
+  AND COALESCE(w.conjugations->>'past_pl', '') <> ''
+  AND COALESCE(w.conjugations->>'past_participle', '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
+  )
+ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
+         (p.word_id IS NOT NULL) DESC,
+         EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
+                 WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
+         random()
+LIMIT $2
+`
+
+type ListVerbPracticeWordsParams struct {
+	UserID      int64
+	SampleLimit int32
+}
+
+type ListVerbPracticeWordsRow struct {
+	WordID       int64
+	Lemma        string
+	Syllables    *string
+	IsReflexive  bool
+	EN           string
+	AudioWordURL *string
+	Conjugations json.RawMessage
+}
+
+func (q *Queries) ListVerbPracticeWords(ctx context.Context, arg ListVerbPracticeWordsParams) ([]ListVerbPracticeWordsRow, error) {
+	rows, err := q.db.Query(ctx, listVerbPracticeWords, arg.UserID, arg.SampleLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVerbPracticeWordsRow{}
+	for rows.Next() {
+		var i ListVerbPracticeWordsRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Syllables,
+			&i.IsReflexive,
+			&i.EN,
+			&i.AudioWordURL,
+			&i.Conjugations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const wordExists = `-- name: WordExists :one
 SELECT EXISTS (SELECT 1 FROM words WHERE id = $1)
 `

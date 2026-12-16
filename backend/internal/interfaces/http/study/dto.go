@@ -502,3 +502,26 @@ type SprintResult struct {
 	StudySeconds    int  `json:"study_seconds"`
 	AlreadyRecorded bool `json:"already_recorded"`
 }
+
+type VerbConjugation struct {
+	IsSeparable    bool   `json:"is_separable"`
+	Auxiliary      string `json:"auxiliary"`
+	PresentSG      string `json:"present_sg"`
+	PastSG         string `json:"past_sg"`
+	PastPL         string `json:"past_pl"`
+	PastParticiple string `json:"past_participle"`
+}
+
+type VerbPracticeWord struct {
+	WordID       int64           `json:"word_id"`
+	Lemma        string          `json:"lemma"`
+	Syllables    *string         `json:"syllables"`
+	IsReflexive  bool            `json:"is_reflexive"`
+	EN           string          `json:"en"`
+	AudioWordURL *string         `json:"audio_word_url"`
+	Conjugations VerbConjugation `json:"conjugations"`
+}
+
+type VerbPracticeResult struct {
+	Items []VerbPracticeWord `json:"items"`
+}

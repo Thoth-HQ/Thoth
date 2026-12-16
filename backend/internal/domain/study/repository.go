@@ -8,6 +8,7 @@ import (
 )
 
 type CatalogRepository interface {
+	VerbPractice(ctx context.Context, userID int64, limit int) ([]VerbPracticeWord, error)
 	SpellingPractice(ctx context.Context, userID int64, limit int) ([]SpellingPracticeWord, error)
 	ArticlePractice(ctx context.Context, userID int64, limit int) ([]ArticlePracticeWord, error)
 	ListDecks(ctx context.Context, userID int64) ([]DeckSummary, error)

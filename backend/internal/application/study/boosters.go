@@ -62,6 +62,13 @@ func (s *Service) DeleteFavoriteExample(ctx context.Context, uid, id int64) erro
 	return s.progress.DeleteFavoriteExample(ctx, uid, id)
 }
 
+func (s *Service) VerbPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.VerbPracticeWord, error) {
+	if limit < 1 || limit > 50 {
+		return nil, domainstudy.ErrInvalidInput
+	}
+	return s.catalog.VerbPractice(ctx, uid, limit)
+}
+
 func (s *Service) SpellingPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.SpellingPracticeWord, error) {
 	if limit < 1 || limit > 50 {
 		return nil, domainstudy.ErrInvalidInput

@@ -174,7 +174,7 @@ func TestHealthAndAuth(t *testing.T) {
 func TestProtectedRoutes(t *testing.T) {
 	c := start(t, true)
 	for _, route := range []string{"GET home", "GET preferences", "PATCH preferences", "GET words/1/note", "PUT words/1/note",
-		"GET notes", "GET sentences", "POST sentences", "DELETE sentences/1", "GET practice/spelling", "GET practice/articles", "POST practice/sprint/finish",
+		"GET notes", "GET sentences", "POST sentences", "DELETE sentences/1", "GET practice/verbs", "GET practice/spelling", "GET practice/articles", "POST practice/sprint/finish",
 		"GET decks", "POST decks", "DELETE decks/1", "DELETE decks/1/shelf", "POST decks/1/words", "DELETE decks/1/words/2",
 		"GET decks/1/pack", "GET packs/manifest", "GET sync/pull", "GET review/queue", "PATCH decks/1/settings", "GET learn/session", "POST learn/graduate", "GET review/session", "POST review/submit", "GET words", "PATCH words/1/flags", "GET stats", "GET lookup", "GET tts/lookup"} {
 		method, path, _ := strings.Cut(route, " ")

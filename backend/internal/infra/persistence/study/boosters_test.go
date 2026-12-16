@@ -425,3 +425,52 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestVerbPracticeVisibility(t *testing.T) {
+	s := testService(t)
+	ctx, a, b := t.Context(), user(t, s), user(t, s)
+	deck, err := s.CreateDeck(ctx, a, domainstudy.CustomDeck{Name: "Verb"})
+	check(t, err)
+	private := idFor(t, s, "opbellen")
+	_, err = s.SetDeckWord(ctx, a, deck.ID, private, new(""))
+	check(t, err)
+	for _, lemma := range []string{"eten", "leven"} {
+		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
+		check(t, err)
+	}
+	_, err = s.pool.Exec(ctx, "UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2", a, idFor(t, s, "leven"))
+	check(t, err)
+	cfg := s.pool.Config()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TEMP VIEW deck_words AS
+ SELECT * FROM deck_words WHERE word_id <> %d OR deck_id = %d;
+ CREATE TEMP VIEW words AS SELECT id, lemma, syllables,is_reflexive,senses,audio_word_url,
+ CASE lemma WHEN 'uitspraak' THEN '{"present_sg":"a","past_sg":"b","past_pl":"c"}'::jsonb
+ WHEN 'eten' THEN conjugations - 'auxiliary'
+ ELSE conjugations END AS conjugations
+ FROM words WHERE lemma IN ('fiets','eten','leven','wagen','opbellen','uitspraak')`, private, deck.ID))
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	check(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewCatalog(pool, "")
+	for _, uid := range []int64{a, b} {
+		items, err := repo.VerbPractice(ctx, uid, 50)
+		check(t, err)
+		seen := map[string]domainstudy.VerbPracticeWord{}
+		for _, w := range items {
+			seen[w.Lemma] = w
+		}
+		_, privateVisible := seen["opbellen"]
+		if privateVisible != (uid == a) || seen["wagen"].EN != "to risk" || seen["eten"].Conjugations.Auxiliary != "hebben" || seen["leven"].WordID == 0 || seen["fiets"].WordID != 0 || seen["uitspraak"].WordID != 0 {
+			t.Fatal(uid, items)
+		}
+		if uid == a {
+			want := domainstudy.VerbConjugation{IsSeparable: true, Auxiliary: "hebben", PresentSG: "belt op", PastSG: "belde op", PastPL: "belden op", PastParticiple: "opgebeld"}
+			if items[0].Lemma != "leven" || items[1].Lemma != "eten" || seen["opbellen"].Conjugations != want {
+				t.Fatal(items)
+			}
+		}
+	}
+}

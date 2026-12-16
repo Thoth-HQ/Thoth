@@ -144,3 +144,19 @@ func (h Handler) FinishSprint(w http.ResponseWriter, r *http.Request, uid int64)
 	})
 	return SprintResult(result), err
 }
+
+func (h Handler) VerbPractice(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	limit, valid := interfaceshttprespond.QueryInt(q, "limit", 15)
+	q.Del("limit")
+	if err != nil || !valid || len(q) != 0 {
+		return nil, interfaceshttprespond.ErrBadRequest
+	}
+	items, err := h.service.VerbPractice(r.Context(), uid, limit)
+	return VerbPracticeResult{Items: mapSlice(items, func(w domainstudy.VerbPracticeWord) VerbPracticeWord {
+		return VerbPracticeWord{
+			WordID: w.WordID, Lemma: w.Lemma, Syllables: w.Syllables, IsReflexive: w.IsReflexive,
+			EN: w.EN, AudioWordURL: w.AudioWordURL, Conjugations: VerbConjugation(w.Conjugations),
+		}
+	})}, err
+}
