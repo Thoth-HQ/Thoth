@@ -6,6 +6,7 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
+    "sim": "bash ../scripts/dev_sim.sh",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

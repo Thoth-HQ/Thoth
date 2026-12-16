@@ -1,0 +1,7 @@
+{
+  "name": "thoth-workspace",
+  "private": true,
+  "scripts": {
+    "sim": "bash scripts/dev_sim.sh"
+  }
+}
