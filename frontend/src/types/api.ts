@@ -366,6 +366,21 @@ export interface ArticlePracticeResult {
   items: ArticlePracticeItem[]
 }
 
+export interface SpellingPracticeItem {
+  word_id: number
+  lemma: string
+  variants: string[]
+  syllables: string | null
+  article: string | null
+  pos: string
+  en: string
+  audio_word_url: string
+}
+
+export interface SpellingPracticeResult {
+  items: SpellingPracticeItem[]
+}
+
 export interface SprintFinishInput {
   total: number
   correct: number

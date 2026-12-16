@@ -75,6 +75,9 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/practice/articles?limit=20', client.getArticlePractice],
   ['GET', '/practice/articles?limit=30', () => client.getArticlePractice(30)],
   ['POST', '/practice/sprint/finish', () => client.finishArticleSprint(sprint), sprint],
+  ['GET', '/practice/spelling?limit=15', client.getSpellingPractice],
+  ['GET', '/practice/spelling?limit=25', () => client.getSpellingPractice(25)],
+  ['POST', '/practice/sprint/finish', () => client.finishPracticeSession(sprint), sprint],
   ['GET', '/decks', client.getDecks],
   ['POST', '/decks', () => client.createDeck({ name: 'Test', level: 'a2' }), { name: 'Test', level: 'a2' }],
   ['DELETE', '/decks/7', () => client.deleteDeck(7)],
@@ -148,6 +151,7 @@ it('sends the caller’s key unchanged on retries of study submissions', async (
     (key: string) => client.graduateLearn(7, false, key),
     (key: string) => client.submitReview(7, 'again', key),
     (key: string) => client.finishArticleSprint(sprint, key),
+    (key: string) => client.finishPracticeSession(sprint, key),
   ]) {
     const key = client.newIdempotencyKey()
     fetchMock.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json({}))

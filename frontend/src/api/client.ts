@@ -4,7 +4,7 @@ import type {
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
   LookupAudioResult, LookupResult, PacksManifest, PreferencesPatch, PullResult, ReviewMode,
   ReviewQueueResult, ReviewRating, ReviewResult, ReviewSessionResult, SavedSentence, SavedSentenceListResult,
-  ServerPreferences, SprintFinishInput, SprintFinishResult, StatsResult, WordExamplesResult, WordFlagsPatch, WordFlagsResult,
+  ServerPreferences, SpellingPracticeResult, SprintFinishInput, SprintFinishResult, StatsResult, WordExamplesResult, WordFlagsPatch, WordFlagsResult,
   WordListFilter, WordListResult, WordNote, WordNoteListResult,
 } from '../types/api'
 
@@ -206,6 +206,8 @@ export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/se
 export const getArticlePractice = (limit = 20) => request<ArticlePracticeResult>(`/practice/articles?limit=${limit}`)
 export const finishArticleSprint = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
   request<SprintFinishResult>('/practice/sprint/finish', 'POST', { total, correct, duration_ms }, idempotencyKey)
+export const finishPracticeSession = finishArticleSprint
+export const getSpellingPractice = (limit = 15) => request<SpellingPracticeResult>(`/practice/spelling?limit=${limit}`)
 
 export function listWords(filter: WordListFilter, options: { deckId?: number; page?: number; limit?: number } = {}) {
   const params = new URLSearchParams({ filter })
