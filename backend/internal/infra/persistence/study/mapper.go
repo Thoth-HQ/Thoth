@@ -37,14 +37,14 @@ func candidate(row sqlcdb.ListDeckDistractorsRow) domainstudy.Candidate {
 	}
 }
 
-func optionalLimit(n *int) *int32 {
+func optionalInt32(n *int) *int32 {
 	if n == nil {
 		return nil
 	}
 	return new(int32(*n))
 }
 
-// All three word lists have the same projection. Session rows add question or card data.
+// All word lists have the same projection. Session rows add question or card data.
 type wordRow = sqlcdb.ListFavoriteWordsRow
 
 func learnWordRow(r sqlcdb.ListNewDeckWordsRow) wordRow {
@@ -146,7 +146,7 @@ func (r reviewResponse) result() domainstudy.ReviewResult {
 	return result
 }
 
-func mapWords[T sqlcdb.ListFavoriteWordsRow | sqlcdb.ListMasteredWordsRow | sqlcdb.ListLearnedWordsRow](rows []T, total int64, err error) ([]domainstudy.Word, int, error) {
+func mapWords[T sqlcdb.ListFavoriteWordsRow | sqlcdb.ListMasteredWordsRow | sqlcdb.ListLearnedWordsRow | sqlcdb.ListWeakWordsRow](rows []T, total int64, err error) ([]domainstudy.Word, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}

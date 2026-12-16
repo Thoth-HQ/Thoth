@@ -175,7 +175,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   await screen.findByRole('alert')
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][0]).toBe('/api/learn/graduate')
-  expect(body(1)).toEqual({ word_id: 1, had_errors: mistake })
+  expect(body(1)).toMatchObject({ word_id: 1, had_errors: mistake })
   click('Next')
   await screen.findByText('All new words done for today')
   expect(peekLearnSession()).toBeUndefined()
@@ -222,7 +222,7 @@ it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s
   if (action === 'graduate') {
     click('Know')
     click('Next')
-    expect(body(1)).toEqual({ word_id: 1, had_errors: false })
+    expect(body(1)).toMatchObject({ word_id: 1, had_errors: false })
   } else {
     fireEvent.click(screen.getByLabelText(action))
     expect(request.mock.calls[1][0]).toBe('/api/words/1/flags')
@@ -312,7 +312,7 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   await screen.findByText('Will repeat shortly')
   expect(peekReviewSession(7)).toBeUndefined()
   expect(screen.getByText('0/1')).toBeVisible()
-  expect(body(2)).toEqual({ word_id: 1, rating: 'again' })
+  expect(body(2)).toMatchObject({ word_id: 1, rating: 'again' })
   expect(operationKey(2)).toBe(operationKey(1))
   click('Show answer')
   expect(screen.getByText('5d')).toBeVisible()
@@ -324,7 +324,7 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   expect(screen.getByText('5d')).toBeVisible()
   click('Good')
   await screen.findByText('All due reviews done for today')
-  expect(body(4)).toEqual({ word_id: 1, rating: 'good' })
+  expect(body(4)).toMatchObject({ word_id: 1, rating: 'good' })
 })
 
 it('persists favorites across local undo and commits mastered words', async () => {
@@ -380,7 +380,7 @@ it('places a forgotten word after three other cards in a short queue', async () 
   }
   await screen.findByRole('heading', { name: 'wagen' })
   expect(screen.getByText('3/4')).toBeVisible()
-  expect(body(4)).toEqual({ word_id: 4, rating: 'hard' })
+  expect(body(4)).toMatchObject({ word_id: 4, rating: 'hard' })
 })
 
 it.each([true, false])('resyncs a conflicting graduation without clearing the screen (empty: %s)', async empty => {
@@ -510,4 +510,71 @@ it('renders warm local Learn synchronously from IndexedDB pack without requestin
   expect(screen.queryByText('Loading')).toBeNull()
   await waitFor(() => expect(audio).toHaveBeenCalledWith('/wagen.mp3'))
   expect(request.mock.calls.map(([url]) => url)).not.toContain('/api/learn/session')
+})
+
+it('bookmarks example sentences and saves or clears personal word notes in WordDetail without firing study shortcuts', async () => {
+  const detailWord: Word = {
+    ...word,
+    id: 77,
+    examples: [{ id: 9, nl: 'Wij varen morgen weg.', target_forms: ['varen'], en: 'We sail tomorrow.', audio_url: null }],
+  }
+  reply({ id: 55, word_id: 77, nl: 'Wij varen morgen weg.', en: 'We sail tomorrow.', audio_url: null, source_type: 'word_example', created_at: '' }, 201)
+  reply({ deleted: true })
+  reply({ word_id: 77, note: 'irregular past voer', updated_at: '2026-12-16T10:00:00Z' })
+  reply({ word_id: 77, note: '', updated_at: null })
+
+  const Wrapper = () => {
+    return <WordDetail word={detailWord} onLookup={vi.fn()} />
+  }
+  render(<Wrapper />)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove saved sentence' })).toHaveAttribute('aria-pressed', 'true'))
+  expect(body(0)).toEqual({
+    word_id: 77,
+    nl: 'Wij varen morgen weg.',
+    en: 'We sail tomorrow.',
+    source_type: 'word_example',
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove saved sentence' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save sentence' })).toHaveAttribute('aria-pressed', 'false'))
+  expect(request.mock.calls[1][0]).toBe('/api/sentences/55')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+  const textarea = screen.getByLabelText('Word note')
+  fireEvent.keyDown(textarea, { key: 'r' })
+  expect(audioPlayer.play).not.toHaveBeenCalled()
+  fireEvent.change(textarea, { target: { value: 'irregular past voer' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('irregular past voer')
+  expect(request.mock.calls[2][0]).toBe('/api/words/77/note')
+  expect(body(2)).toEqual({ note: 'irregular past voer' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  await waitFor(() => expect(screen.queryByText('irregular past voer')).toBeNull())
+  expect(screen.getByRole('button', { name: 'Add note' })).toBeVisible()
+})
+
+it('runs weak review mode with allow_early, explicit limit, batch preference, and duration tracking', async () => {
+  updatePreferences({ reviewBatchSize: 20 })
+  reply({ items: [{ word, intervals }] })
+  reply({ already_reviewed: false })
+  reply({ items: [{ word, intervals }] })
+  reply({ already_reviewed: false })
+
+  const { unmount } = render(<MemoryRouter initialEntries={['/review?mode=weak&limit=10']}><ReviewPage /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(request.mock.calls[0][0]).toBe('/api/review/session?mode=weak&limit=10')
+  key(' ')
+  click('Good')
+  await screen.findByText('All weak words reviewed')
+  expect(screen.getByRole('link', { name: 'Back to My Study' })).toHaveAttribute('href', '/stats')
+  expect(body(1)).toMatchObject({ word_id: 1, rating: 'good', allow_early: true })
+  unmount()
+
+  render(<MemoryRouter initialEntries={['/review']}><ReviewPage /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(request.mock.calls[2][0]).toBe('/api/review/session?limit=20')
 })

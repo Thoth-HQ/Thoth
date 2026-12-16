@@ -50,18 +50,14 @@ func (h Handler) GraduateLearn(w http.ResponseWriter, r *http.Request, uid int64
 		return nil, interfaceshttprespond.ErrBadRequest
 	}
 	result, err := h.service.GraduateLearn(r.Context(), applicationstudy.GraduateInput{
-		UserID: uid, WordID: in.WordID, HadErrors: in.HadErrors,
+		UserID: uid, WordID: in.WordID, HadErrors: in.HadErrors, DurationMS: in.DurationMS.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	return GraduateResult(result), err
 }
 
 func (h Handler) ReviewSession(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	deck, err := interfaceshttprespond.OptionalDeckID(r.URL.Query())
-	if err != nil {
-		return nil, err
-	}
-	result, err := h.service.ReviewSession(r.Context(), uid, deck)
+	result, err := h.review(r, uid, false)
 	return reviewSession(result), err
 }
 
@@ -71,7 +67,8 @@ func (h Handler) SubmitReview(w http.ResponseWriter, r *http.Request, uid int64)
 		return nil, interfaceshttprespond.ErrBadRequest
 	}
 	result, err := h.service.SubmitReview(r.Context(), applicationstudy.ReviewInput{
-		UserID: uid, WordID: in.WordID, Rating: in.Rating,
+		UserID: uid, WordID: in.WordID, Rating: in.Rating, DurationMS: in.DurationMS.value,
+		AllowEarly: in.AllowEarly.value != nil && *in.AllowEarly.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	return reviewResult(result), err

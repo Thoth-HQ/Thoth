@@ -1,41 +1,74 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ApiError, newIdempotencyKey, submitReview } from '../api/client'
+import { ApiError, newIdempotencyKey, submitReview, type ReviewRequestOptions } from '../api/client'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { useLoad } from '../components/LoadState'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
 import { collectItemAudioUrls, getReviewSessionCached, invalidateStudyCache, peekReviewSession, recordStudyMutation, warmAudio } from '../session/cache'
-import type { ReviewIntervals, ReviewItem, ReviewRating, Word } from '../types/api'
+import { ensureUserExtrasSynced } from '../session/extrasStore'
+import { isPackStoreSupported } from '../session/packStore'
+import { usePreferences } from '../session/preferences'
+import { createStudyTimer } from '../session/timer'
+import type { ReviewIntervals, ReviewItem, ReviewMode, ReviewRating, Word } from '../types/api'
 
 const ratings = [['good', 'Good'], ['hard', 'Hard'], ['again', 'Again']] as const
 
 export function ReviewPage({ userId }: { userId?: number } = {}) {
   const [params] = useSearchParams()
+  const { reviewBatchSize } = usePreferences()
   const id = Number(params.get('deck_id'))
   const deckId = Number.isSafeInteger(id) && id > 0 ? id : undefined
-  return <ReviewSession key={deckId} deckId={deckId} userId={userId} />
+  const mode: ReviewMode | undefined = params.get('mode') === 'weak' ? 'weak' : undefined
+  const rawLimit = Number(params.get('limit'))
+  const limit = Number.isSafeInteger(rawLimit) && rawLimit > 0
+    ? rawLimit
+    : reviewBatchSize > 0
+      ? reviewBatchSize
+      : undefined
+  return <ReviewSession key={`${deckId ?? ''}:${mode ?? ''}:${limit ?? ''}`} deckId={deckId} mode={mode} limit={limit} userId={userId} />
 }
 
-function ReviewSession({ deckId, userId }: { deckId?: number; userId?: number }) {
+function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?: ReviewMode; limit?: number; userId?: number }) {
+  const sessionOptions = useMemo<ReviewRequestOptions | undefined>(() => (
+    deckId !== undefined || mode !== undefined || limit !== undefined ? { deckId, mode, limit } : undefined
+  ), [deckId, mode, limit])
   const load = useCallback(async () => {
     try {
-      return await getReviewSessionCached(deckId)
+      return await getReviewSessionCached(sessionOptions)
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return null
       throw error
     }
-  }, [deckId])
-  const { data: session = peekReviewSession(deckId), failed, retry } = useLoad(load)
+  }, [sessionOptions])
+  const { data: session = peekReviewSession(sessionOptions), failed, retry } = useLoad(load)
   const [remaining, setRemaining] = useState<ReviewItem[]>()
   const [revealed, setRevealed] = useState(false)
   const queue = remaining ?? session?.items
   const item = queue?.[0]
   const word = item?.word
   const study = useStudy(word, revealed)
-  const pending = useRef<{ rating: ReviewRating; key: string } | null>(null)
+  const pending = useRef<{ rating: ReviewRating; key: string; durationMs: number } | null>(null)
+  const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
+
+  useEffect(() => {
+    const timer = createStudyTimer()
+    timerRef.current = timer
+    return () => {
+      timer.dispose()
+      if (timerRef.current === timer) timerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (userId && isPackStoreSupported()) void ensureUserExtrasSynced(userId)
+  }, [userId])
+
+  useEffect(() => {
+    timerRef.current?.reset()
+  }, [item?.word.id, queue?.length])
 
   useEffect(() => {
     if (queue) warmAudio(collectItemAudioUrls(queue.slice(0, 3).map(item => item.word)))
@@ -65,8 +98,19 @@ function ReviewSession({ deckId, userId }: { deckId?: number; userId?: number })
   function rate(rating: ReviewRating) {
     if (!item || !revealed) return
     void study.save(async () => {
-      if (pending.current?.rating !== rating) pending.current = { rating, key: newIdempotencyKey() }
-      const res = await submitReview(item.word.id, rating, pending.current.key)
+      if (pending.current?.rating !== rating) {
+        pending.current = { rating, key: newIdempotencyKey(), durationMs: timerRef.current?.readMs() ?? 0 }
+      }
+      const { key, durationMs } = pending.current
+      const submitOptions = durationMs > 0 || mode === 'weak'
+        ? {
+            ...(durationMs > 0 ? { durationMs } : {}),
+            ...(mode === 'weak' ? { allowEarly: true } : {}),
+          }
+        : undefined
+      const res = submitOptions
+        ? await submitReview(item.word.id, rating, key, submitOptions)
+        : await submitReview(item.word.id, rating, key)
       recordStudyMutation({
         word_id: res.word_id ?? item.word.id,
         status: res.status ?? item.word.status,
@@ -95,7 +139,7 @@ function ReviewSession({ deckId, userId }: { deckId?: number; userId?: number })
     <h1 className="text-xl font-semibold">Deck not found</h1>
     <Link to="/stats" className="inline-flex items-center underline">Back to My Study</Link>
   </section>
-  if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && 'review'} /></>
+  if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && (mode === 'weak' ? 'weak' : 'review')} /></>
 
   return (
     <>
@@ -106,7 +150,7 @@ function ReviewSession({ deckId, userId }: { deckId?: number; userId?: number })
           next[0] = { ...item, word: { ...word, is_favorite: value } }
           setRemaining(next)
         }, advance)} />
-      {revealed ? <WordDetail word={word} onLookup={study.lookup} onAddToDeck={() => setDeckSheetWord(word)} /> :
+      {revealed ? <WordDetail key={word.id} word={word} onLookup={study.lookup} onAddToDeck={() => setDeckSheetWord(word)} /> :
         <div className={scrollArea}>
           <WordHead word={word} />
           {word.examples[0] && <Context example={word.examples[0]} onLookup={study.lookup} />}

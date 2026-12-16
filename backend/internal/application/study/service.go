@@ -32,6 +32,10 @@ func (s *Service) Home(ctx context.Context, userID int64) (domainstudy.HomeSumma
 		return h, err
 	}
 	h.ActiveDeck = deck
+	h.Preferences, err = s.progress.Preferences(ctx, userID)
+	if err != nil {
+		return h, err
+	}
 	now := s.now()
 	day := domainstudy.LocalDay(now, s.loc)
 	today, err := s.progress.Today(ctx, userID, day.Date)
@@ -108,8 +112,12 @@ func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionR
 	return result, nil
 }
 
-func (s *Service) operation(userID, wordID int64, at time.Time, rawKey string) (domainstudy.Operation, error) {
+func (s *Service) operation(userID, wordID int64, at time.Time, rawKey string, ms *int) (domainstudy.Operation, error) {
 	key, err := domainstudy.ValidateIdempotencyKey(rawKey)
+	if err != nil {
+		return domainstudy.Operation{}, err
+	}
+	duration, seconds, err := domainstudy.ValidateDurationMS(ms)
 	if err != nil {
 		return domainstudy.Operation{}, err
 	}
@@ -117,11 +125,11 @@ func (s *Service) operation(userID, wordID int64, at time.Time, rawKey string) (
 		at = s.now()
 	}
 	at = at.UTC().Truncate(time.Microsecond)
-	return domainstudy.Operation{UserID: userID, WordID: wordID, OccurredAt: at, Day: domainstudy.LocalDay(at, s.loc), OperationKey: key}, nil
+	return domainstudy.Operation{UserID: userID, WordID: wordID, OccurredAt: at, Day: domainstudy.LocalDay(at, s.loc), OperationKey: key, DurationMS: duration, StudySeconds: seconds}, nil
 }
 
 func (s *Service) GraduateLearn(ctx context.Context, in GraduateInput) (domainstudy.GraduateResult, error) {
-	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey)
+	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey, in.DurationMS)
 	if err != nil {
 		return domainstudy.GraduateResult{}, err
 	}
@@ -143,16 +151,27 @@ func (s *Service) validateDeck(ctx context.Context, userID int64, deckID *int64)
 }
 
 func (s *Service) ReviewSession(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
-	return s.review(ctx, userID, deckID, false)
+	return s.Review(ctx, userID, ReviewOptions{DeckID: deckID})
 }
 
 func (s *Service) ReviewQueue(ctx context.Context, userID int64, deckID *int64) (ReviewSessionResult, error) {
-	return s.review(ctx, userID, deckID, true)
+	return s.Review(ctx, userID, ReviewOptions{DeckID: deckID, Compact: true})
 }
 
-func (s *Service) review(ctx context.Context, userID int64, deckID *int64, compact bool) (ReviewSessionResult, error) {
+type ReviewOptions struct {
+	DeckID  *int64
+	Mode    string
+	Limit   int
+	Compact bool
+}
+
+func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) (ReviewSessionResult, error) {
 	result := ReviewSessionResult{Items: []ReviewItem{}}
-	if err := s.validateDeck(ctx, userID, deckID); err != nil {
+	mode, limit, err := domainstudy.ValidateReviewOptions(opts.Mode, opts.Limit)
+	if err != nil {
+		return result, err
+	}
+	if err := s.validateDeck(ctx, userID, opts.DeckID); err != nil {
 		return result, err
 	}
 	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
@@ -167,9 +186,12 @@ func (s *Service) review(ctx context.Context, userID int64, deckID *int64, compa
 		return result, err
 	}
 	result.TodayReviewed = today.ReviewedCount
+	if mode == "weak" && limit == 0 {
+		limit = min(deck.DailyReviewLimit, 300)
+	}
 	// Same-day retests remain eligible after the unique review quota is exhausted.
 	queue, err := s.progress.ReviewQueue(ctx, domainstudy.ReviewQueueQuery{
-		Compact: compact, UserID: userID, DeckID: deckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
+		Mode: mode, Limit: limit, Compact: opts.Compact, UserID: userID, DeckID: opts.DeckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
 		Remaining: max(0, deck.DailyReviewLimit-result.TodayReviewed),
 	})
 	if err != nil {
@@ -189,10 +211,11 @@ func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy
 	if _, err := domainsrs.ParseRating(string(in.Rating)); err != nil {
 		return domainstudy.ReviewResult{}, domainstudy.ErrInvalidInput
 	}
-	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey)
+	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey, in.DurationMS)
 	if err != nil {
 		return domainstudy.ReviewResult{}, err
 	}
+	op.AllowEarly = in.AllowEarly
 	return s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
 }
 
@@ -238,7 +261,11 @@ func (s *Service) Stats(ctx context.Context, userID int64, days int) (domainstud
 	if err != nil {
 		return result, err
 	}
-	result.Totals, err = s.progress.Totals(ctx, userID)
+	result.Totals, err = s.progress.Totals(ctx, userID, day.Date)
+	if err != nil {
+		return result, err
+	}
+	result.Preferences, err = s.progress.Preferences(ctx, userID)
 	if err != nil {
 		return result, err
 	}

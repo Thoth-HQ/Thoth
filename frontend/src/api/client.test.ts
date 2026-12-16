@@ -41,11 +41,31 @@ it('survives storage read, write and removal failures without reviving an old to
   expect(client.getToken()).toBeNull()
 })
 
+const sprint = { total: 10, correct: 7, duration_ms: 22100 }
+const sentence = { nl: 'Ik lees.', word_id: 7, en: 'I read.', audio_url: '/audio/a.mp3', source_type: 'word_example' } as const
 const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/health', client.getHealth],
   ['POST', '/auth/login', () => client.login('a', 'b'), { email: 'a', password: 'b' }],
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
   ['GET', '/home', client.getHome],
+  ['GET', '/preferences', client.getPreferences],
+  ['PATCH', '/preferences', () => client.updatePreferencesApi({
+    auto_play: 'off', article_colors: false, syllable_breaks: undefined, review_batch_size: 0,
+  }), { auto_play: 'off', article_colors: false, review_batch_size: 0 }],
+  ['GET', '/words/7/note', () => client.getWordNote(7)],
+  ['PUT', '/words/7/note', () => client.saveWordNote(7, ''), { note: '' }],
+  ['GET', '/notes?page=1&limit=20', client.listWordNotes],
+  ['GET', '/notes?page=3&limit=100', () => client.listWordNotes(3, 100)],
+  ['GET', '/sentences?page=1&limit=20', client.listSentences],
+  ['GET', '/sentences?page=2&limit=10', () => client.listSentences(2, 10)],
+  ['POST', '/sentences', () => client.saveSentence(sentence), sentence],
+  ['POST', '/sentences', () => client.saveSentence({
+    nl: 'Dag!', word_id: null, audio_url: null, en: undefined, source_type: undefined,
+  }), { nl: 'Dag!' }],
+  ['DELETE', '/sentences/9', () => client.deleteSentence(9)],
+  ['GET', '/practice/articles?limit=20', client.getArticlePractice],
+  ['GET', '/practice/articles?limit=30', () => client.getArticlePractice(30)],
+  ['POST', '/practice/sprint/finish', () => client.finishArticleSprint(sprint), sprint],
   ['GET', '/decks', client.getDecks],
   ['POST', '/decks', () => client.createDeck({ name: 'Test', level: 'a2' }), { name: 'Test', level: 'a2' }],
   ['DELETE', '/decks/7', () => client.deleteDeck(7)],
@@ -58,12 +78,24 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/sync/pull?since_seq=8&limit=12', () => client.pullProgress(8, 12)],
   ['GET', '/review/queue', client.getReviewQueue],
   ['GET', '/review/queue?deck_id=7', () => client.getReviewQueue(7)],
+  ['GET', '/review/queue?mode=weak&limit=10', () => client.getReviewQueue({ mode: 'weak', limit: 10 })],
+  ['GET', '/review/queue', () => client.getReviewQueue({ mode: 'due', limit: 0 })],
   ['PATCH', '/decks/2/settings', () => client.updateDeckSettings(2, { is_active: true }), { is_active: true }],
   ['GET', '/learn/session', client.getLearnSession],
   ['POST', '/learn/graduate', () => client.graduateLearn(7, false), { word_id: 7, had_errors: false }],
+  ['POST', '/learn/graduate', () => client.graduateLearn(7, true, undefined, 0),
+    { word_id: 7, had_errors: true, duration_ms: 0 }],
   ['GET', '/review/session', client.getReviewSession],
   ['GET', '/review/session?deck_id=3', () => client.getReviewSession(3)],
+  ['GET', '/review/session?deck_id=3&mode=weak&limit=10',
+    () => client.getReviewSession({ deckId: 3, mode: 'weak', limit: 10 })],
+  ['GET', '/review/session', () => client.getReviewSession({ mode: 'due', limit: -1 })],
   ['POST', '/review/submit', () => client.submitReview(7, 'again'), { word_id: 7, rating: 'again' }],
+  ['POST', '/review/submit', () => client.submitReview(7, 'hard', undefined, { durationMs: 0, allowEarly: false }),
+    { word_id: 7, rating: 'hard', duration_ms: 0 }],
+  ['POST', '/review/submit', () => client.submitReview(7, 'good', undefined, { durationMs: 83, allowEarly: true }),
+    { word_id: 7, rating: 'good', duration_ms: 83, allow_early: true }],
+  ['GET', '/words?filter=weak', () => client.listWords('weak')],
   ['GET', '/words?filter=favorites', () => client.listWords('favorites')],
   ['GET', '/words?filter=learned&deck_id=3&page=2&limit=5', () => client.listWords('learned', { deckId: 3, page: 2, limit: 5 })],
   ['PATCH', '/words/1/flags', () => client.updateWordFlags(1, { is_favorite: false }), { is_favorite: false }],
@@ -89,10 +121,17 @@ it.each(routes)('%s %s matches the wire contract', async (method, path, call, bo
   if (body) expect(headers.get('Content-Type')).toBe('application/json')
 })
 
-it('sends the caller’s key unchanged on retries of both study submissions', async () => {
+it('omits null preferences from untyped input without losing false values', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({}))
+  await client.updatePreferencesApi(JSON.parse('{"auto_play":null,"syllable_breaks":false,"review_batch_size":null}'))
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ syllable_breaks: false })
+})
+
+it('sends the caller’s key unchanged on retries of study submissions', async () => {
   for (const submit of [
     (key: string) => client.graduateLearn(7, false, key),
     (key: string) => client.submitReview(7, 'again', key),
+    (key: string) => client.finishArticleSprint(sprint, key),
   ]) {
     const key = client.newIdempotencyKey()
     fetchMock.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json({}))

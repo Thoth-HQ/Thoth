@@ -87,7 +87,20 @@ export type DeckSettingsPatch = Partial<Pick<DeckSummary,
   'daily_new_limit' | 'daily_review_limit' | 'hide_article_before_answer' | 'is_active'
 >>
 
+export type ReviewBatchSize = 0 | 10 | 20 | 50
+export type ReviewMode = 'due' | 'weak'
+
+export interface ServerPreferences {
+  auto_play: 'all' | 'off'
+  article_colors: boolean
+  syllable_breaks: boolean
+  review_batch_size: ReviewBatchSize
+}
+
+export type PreferencesPatch = Partial<ServerPreferences>
+
 export interface HomeSummary {
+  preferences?: ServerPreferences
   active_deck: ActiveDeck
   learn_remaining: number
   review_due: number
@@ -261,13 +274,77 @@ export interface ReviewResult extends ProgressResult {
   intervals?: ReviewIntervals
 }
 
-export type WordListFilter = 'favorites' | 'mastered' | 'learned'
+export type WordListFilter = 'favorites' | 'mastered' | 'learned' | 'weak'
 
-export interface WordListResult {
-  items: Word[]
+interface Page<T> {
+  items: T[]
   total: number
   page: number
   limit: number
+}
+
+export type WordListResult = Page<Word>
+
+export interface WordNote {
+  word_id: number
+  note: string
+  updated_at: string | null
+}
+
+export interface WordNoteItem extends WordNote {
+  lemma: string
+  article: string | null
+  en: string
+  audio_word_url: string | null
+  updated_at: string
+}
+
+export type WordNoteListResult = Page<WordNoteItem>
+export type SentenceSourceType = 'word_example' | 'corpus' | 'manual'
+
+export interface SavedSentence {
+  id: number
+  word_id: number | null
+  nl: string
+  en: string
+  audio_url: string | null
+  source_type: SentenceSourceType
+  created_at: string
+}
+
+export type SavedSentenceListResult = Page<SavedSentence>
+
+export interface CreateSentenceInput {
+  word_id?: number | null
+  nl: string
+  en?: string
+  audio_url?: string | null
+  source_type?: SentenceSourceType
+}
+
+export interface ArticlePracticeItem {
+  word_id: number
+  lemma: string
+  syllables: string | null
+  article: 'de' | 'het'
+  en: string
+  audio_word_url: string | null
+}
+
+export interface ArticlePracticeResult {
+  items: ArticlePracticeItem[]
+}
+
+export interface SprintFinishInput {
+  total: number
+  correct: number
+  duration_ms: number
+}
+
+export interface SprintFinishResult {
+  recorded: boolean
+  study_seconds: number
+  already_recorded: boolean
 }
 
 export interface WordFlagsPatch {
@@ -283,18 +360,24 @@ export interface WordFlagsResult {
 }
 
 export interface Checkin {
+  study_seconds?: number
   date: string
   learned_count: number
   reviewed_count: number
 }
 
 export interface Totals {
+  weak?: number
+  notes?: number
+  sentences?: number
+  today_study_seconds?: number
   learned: number
   mastered: number
   favorites: number
 }
 
 export interface StatsResult {
+  preferences?: ServerPreferences
   checkins: Checkin[]
   streak_days: number
   totals: Totals

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/domain/srs"
@@ -12,13 +13,16 @@ import (
 )
 
 type graduateRequest struct {
-	WordID    int64 `json:"word_id"`
-	HadErrors bool  `json:"had_errors"`
+	DurationMS optional[int] `json:"duration_ms"`
+	WordID     int64         `json:"word_id"`
+	HadErrors  bool          `json:"had_errors"`
 }
 
 type reviewRequest struct {
-	WordID int64            `json:"word_id"`
-	Rating domainsrs.Rating `json:"rating"`
+	DurationMS optional[int]    `json:"duration_ms"`
+	AllowEarly optional[bool]   `json:"allow_early"`
+	WordID     int64            `json:"word_id"`
+	Rating     domainsrs.Rating `json:"rating"`
 }
 
 type DeckList struct {
@@ -57,32 +61,39 @@ type DeckSettingsPatch struct {
 }
 
 type HomeSummary struct {
-	ActiveDeck     ActiveDeck `json:"active_deck"`
-	LearnRemaining int        `json:"learn_remaining"`
-	ReviewDue      int        `json:"review_due"`
-	TodayLearned   int        `json:"today_learned"`
-	TodayReviewed  int        `json:"today_reviewed"`
-	CheckedInToday bool       `json:"checked_in_today"`
-	StreakDays     int        `json:"streak_days"`
+	Preferences    PreferencesResult `json:"preferences"`
+	ActiveDeck     ActiveDeck        `json:"active_deck"`
+	LearnRemaining int               `json:"learn_remaining"`
+	ReviewDue      int               `json:"review_due"`
+	TodayLearned   int               `json:"today_learned"`
+	TodayReviewed  int               `json:"today_reviewed"`
+	CheckedInToday bool              `json:"checked_in_today"`
+	StreakDays     int               `json:"streak_days"`
 }
 
 type Checkin struct {
 	Date          string `json:"date"`
 	LearnedCount  int    `json:"learned_count"`
 	ReviewedCount int    `json:"reviewed_count"`
+	StudySeconds  int    `json:"study_seconds"`
 }
 
 type Totals struct {
-	Learned   int `json:"learned"`
-	Mastered  int `json:"mastered"`
-	Favorites int `json:"favorites"`
+	Learned           int `json:"learned"`
+	Mastered          int `json:"mastered"`
+	Favorites         int `json:"favorites"`
+	Weak              int `json:"weak"`
+	Notes             int `json:"notes"`
+	Sentences         int `json:"sentences"`
+	TodayStudySeconds int `json:"today_study_seconds"`
 }
 
 type StatsResult struct {
-	Checkins   []Checkin     `json:"checkins"`
-	StreakDays int           `json:"streak_days"`
-	Totals     Totals        `json:"totals"`
-	Decks      []DeckSummary `json:"decks"`
+	Preferences PreferencesResult `json:"preferences"`
+	Checkins    []Checkin         `json:"checkins"`
+	StreakDays  int               `json:"streak_days"`
+	Totals      Totals            `json:"totals"`
+	Decks       []DeckSummary     `json:"decks"`
 }
 
 type IntervalPreview struct {
@@ -217,7 +228,7 @@ func homeSummary(h domainstudy.HomeSummary) HomeSummary {
 	return HomeSummary{
 		ActiveDeck: ActiveDeck(h.ActiveDeck), LearnRemaining: h.LearnRemaining, ReviewDue: h.ReviewDue,
 		TodayLearned: h.TodayLearned, TodayReviewed: h.TodayReviewed, CheckedInToday: h.CheckedInToday,
-		StreakDays: h.StreakDays,
+		StreakDays: h.StreakDays, Preferences: PreferencesResult(h.Preferences),
 	}
 }
 
@@ -273,8 +284,9 @@ func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 
 func statsResult(s domainstudy.StatsSummary) StatsResult {
 	return StatsResult{
-		Checkins:   mapSlice(s.Checkins, func(c domainstudy.Checkin) Checkin { return Checkin(c) }),
-		StreakDays: s.StreakDays, Totals: Totals(s.Totals), Decks: mapSlice(s.Decks, deckSummary),
+		Checkins:    mapSlice(s.Checkins, func(c domainstudy.Checkin) Checkin { return Checkin(c) }),
+		Preferences: PreferencesResult(s.Preferences),
+		StreakDays:  s.StreakDays, Totals: Totals(s.Totals), Decks: mapSlice(s.Decks, deckSummary),
 	}
 }
 
@@ -282,7 +294,7 @@ func statsResult(s domainstudy.StatsSummary) StatsResult {
 type requestText string
 
 func (v *requestText) UnmarshalJSON(raw []byte) error {
-	if string(raw) == "null" {
+	if string(raw) == "null" || !utf8.Valid(raw) {
 		return errors.New("expected string")
 	}
 	return json.Unmarshal(raw, (*string)(v))
@@ -374,4 +386,104 @@ type ReviewQueueResult struct {
 	DailyReviewLimit int         `json:"daily_review_limit"`
 	TodayReviewed    int         `json:"today_reviewed"`
 	Items            []QueueItem `json:"items"`
+}
+
+// Omitted fields leave value nil. Explicit null is invalid for a partial update.
+type optional[T any] struct {
+	value *T
+}
+
+func (field *optional[T]) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" {
+		return errors.New("null field")
+	}
+	return json.Unmarshal(raw, &field.value)
+}
+
+type preferencesRequest struct {
+	AutoPlay        optional[string] `json:"auto_play"`
+	ArticleColors   optional[bool]   `json:"article_colors"`
+	SyllableBreaks  optional[bool]   `json:"syllable_breaks"`
+	ReviewBatchSize optional[int]    `json:"review_batch_size"`
+}
+
+type PreferencesResult struct {
+	AutoPlay        string `json:"auto_play"`
+	ArticleColors   bool   `json:"article_colors"`
+	SyllableBreaks  bool   `json:"syllable_breaks"`
+	ReviewBatchSize int    `json:"review_batch_size"`
+}
+
+type noteRequest struct {
+	Note *requestText `json:"note"`
+}
+
+type WordNote struct {
+	WordID    int64      `json:"word_id"`
+	Note      string     `json:"note"`
+	UpdatedAt *time.Time `json:"updated_at"`
+}
+
+type WordNoteItem struct {
+	WordID       int64     `json:"word_id"`
+	Lemma        string    `json:"lemma"`
+	Article      *string   `json:"article"`
+	EN           string    `json:"en"`
+	AudioWordURL *string   `json:"audio_word_url"`
+	Note         string    `json:"note"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type Page[T any] struct {
+	Items []T `json:"items"`
+	Total int `json:"total"`
+	Page  int `json:"page"`
+	Limit int `json:"limit"`
+}
+
+type favoriteExampleRequest struct {
+	WordID     *int64       `json:"word_id"`
+	NL         requestText  `json:"nl"`
+	EN         requestText  `json:"en"`
+	AudioURL   *requestText `json:"audio_url"`
+	SourceType requestText  `json:"source_type"`
+}
+
+type FavoriteExample struct {
+	ID         int64     `json:"id"`
+	WordID     *int64    `json:"word_id"`
+	NL         string    `json:"nl"`
+	EN         string    `json:"en"`
+	AudioURL   *string   `json:"audio_url"`
+	SourceType string    `json:"source_type"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func favoriteExample(e domainstudy.FavoriteExample) FavoriteExample {
+	return FavoriteExample{ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
+}
+
+type ArticlePracticeWord struct {
+	WordID       int64   `json:"word_id"`
+	Lemma        string  `json:"lemma"`
+	Syllables    *string `json:"syllables"`
+	Article      *string `json:"article"`
+	EN           string  `json:"en"`
+	AudioWordURL *string `json:"audio_word_url"`
+}
+
+type ArticlePracticeResult struct {
+	Items []ArticlePracticeWord `json:"items"`
+}
+
+type sprintRequest struct {
+	Total      *int `json:"total"`
+	Correct    *int `json:"correct"`
+	DurationMS *int `json:"duration_ms"`
+}
+
+type SprintResult struct {
+	Recorded        bool `json:"recorded"`
+	StudySeconds    int  `json:"study_seconds"`
+	AlreadyRecorded bool `json:"already_recorded"`
 }

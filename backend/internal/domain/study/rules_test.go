@@ -148,16 +148,16 @@ func TestPlanReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, status := range []string{"new", "mastered"} {
-		if _, next, err := PlanReview(ProgressSnapshot{Status: status}, nil, now, domainsrs.RatingGood, engine); err != ErrNotLearned || next != nil {
+		if _, next, err := PlanReview(ProgressSnapshot{Status: status}, nil, now, domainsrs.RatingGood, false, engine); err != ErrNotLearned || next != nil {
 			t.Fatal(status, next, err)
 		}
 	}
 	state := ProgressSnapshot{WordID: 7, Status: "learned", DueAt: &card.DueAt, CardJSON: card.CardJSON, Reps: 1}
-	if _, next, err := PlanReview(state, nil, now, domainsrs.RatingGood, engine); err != ErrNotDue || next != nil {
+	if _, next, err := PlanReview(state, nil, now, domainsrs.RatingGood, false, engine); err != ErrNotDue || next != nil {
 		t.Fatal(next, err)
 	}
 	now = card.DueAt
-	result, again, err := PlanReview(state, nil, now, domainsrs.RatingAgain, engine)
+	result, again, err := PlanReview(state, nil, now, domainsrs.RatingAgain, false, engine)
 	if err != nil || again == nil || result.Intervals == nil || result.AlreadyReviewed || result.Reps != 2 || result.Lapses != 1 {
 		t.Fatal(result, again, err)
 	}
@@ -166,12 +166,12 @@ func TestPlanReview(t *testing.T) {
 		t.Fatal(preview, err)
 	}
 	state.CardJSON, state.DueAt, state.Reps, state.Lapses = again.CardJSON, &again.DueAt, again.Reps, again.Lapses
-	passed, next, err := PlanReview(state, &again.Rating, now.Add(time.Minute), domainsrs.RatingGood, engine)
+	passed, next, err := PlanReview(state, &again.Rating, now.Add(time.Minute), domainsrs.RatingGood, false, engine)
 	if err != nil || next == nil || passed.Intervals != nil || passed.AlreadyReviewed || passed.Reps != 3 {
 		t.Fatal(passed, next, err)
 	}
 	state.CardJSON, state.DueAt, state.Reps = next.CardJSON, &next.DueAt, next.Reps
-	retry, update, err := PlanReview(state, &next.Rating, now.Add(2*time.Minute), domainsrs.RatingHard, engine)
+	retry, update, err := PlanReview(state, &next.Rating, now.Add(2*time.Minute), domainsrs.RatingHard, false, engine)
 	passed.AlreadyReviewed = true
 	if err != nil || update != nil || retry != passed {
 		t.Fatal(retry, update, err)

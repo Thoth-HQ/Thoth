@@ -91,6 +91,64 @@ func (q *Queries) FindPack(ctx context.Context, arg FindPackParams) (FindPackRow
 	return i, err
 }
 
+const listArticlePracticeWords = `-- name: ListArticlePracticeWords :many
+SELECT w.id AS word_id, w.lemma, w.syllables, w.article,
+       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+FROM words w
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
+WHERE w.article IN ('de', 'het') AND EXISTS (
+    SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+    WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
+)
+ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
+         (p.word_id IS NOT NULL) DESC,
+         EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
+                 WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
+         random()
+LIMIT $2
+`
+
+type ListArticlePracticeWordsParams struct {
+	UserID      int64
+	SampleLimit int32
+}
+
+type ListArticlePracticeWordsRow struct {
+	WordID       int64
+	Lemma        string
+	Syllables    *string
+	Article      *string
+	EN           string
+	AudioWordURL *string
+}
+
+func (q *Queries) ListArticlePracticeWords(ctx context.Context, arg ListArticlePracticeWordsParams) ([]ListArticlePracticeWordsRow, error) {
+	rows, err := q.db.Query(ctx, listArticlePracticeWords, arg.UserID, arg.SampleLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListArticlePracticeWordsRow{}
+	for rows.Next() {
+		var i ListArticlePracticeWordsRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Syllables,
+			&i.Article,
+			&i.EN,
+			&i.AudioWordURL,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDeckDistractors = `-- name: ListDeckDistractors :many
 SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
        w.lemma, TRUE AS same_deck

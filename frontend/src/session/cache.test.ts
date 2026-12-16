@@ -4,6 +4,8 @@ import {
   peekLearnSession, peekReviewSession, prefetchLearnSession, prefetchReviewSession, recordStudyMutation, setCacheUser, syncHomePacks, warmAudio,
 } from './cache'
 import { getCachedProgress, getCachedWord, isUserProgressSynced, setIDBFactoryForTest } from './packStore'
+import { getCachedWordNote, getSavedSentenceId } from './extrasStore'
+import { getPreferences, setPreferencesUser, updatePreferences } from './preferences'
 
 const request = vi.fn<typeof fetch>()
 
@@ -19,9 +21,11 @@ beforeEach(() => {
   request.mockReset().mockImplementation(async () => Response.json({ items: [] }))
   vi.stubGlobal('fetch', request)
   vi.stubGlobal('localStorage', { getItem: () => null })
+  setPreferencesUser(1)
 })
 
 afterEach(() => {
+  setPreferencesUser(null)
   setIDBFactoryForTest(undefined)
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -164,6 +168,8 @@ function emptyIDB() {
   } as unknown as IDBFactory
 }
 
+const preferences = { auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 10 }
+
 async function warmPack(count = 5) {
   setCacheUser(null)
   setIDBFactoryForTest(emptyIDB())
@@ -175,7 +181,9 @@ async function warmPack(count = 5) {
   const pack = { deck_id: 8, content_version: 1, words, word_ids: words.map(w => w.id) }
   request.mockImplementation(async url => {
     switch (url) {
-      case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 2 })
+      case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 2, preferences })
+      case '/api/notes?page=1&limit=100': return Response.json({ items: [{ word_id: 1, note: 'note' }] })
+      case '/api/sentences?page=1&limit=100': return Response.json({ items: [{ nl: 'Hoi!', id: 4 }] })
       case '/api/packs/manifest': return Response.json({ packs: [] })
       case '/api/decks/8/pack': return Response.json(pack)
       case '/api/sync/pull?since_seq=0&limit=500':
@@ -183,7 +191,9 @@ async function warmPack(count = 5) {
       case '/api/sync/pull?since_seq=5&limit=500':
         return Response.json({ items: [], next_seq: 5, has_more: false })
       case '/api/review/queue?deck_id=8':
+      case '/api/review/queue?deck_id=8&mode=weak&limit=10':
         return Response.json({ items: [{ word_id: 1, intervals: { good: { label: '2d' } } }] })
+      case '/api/review/queue?mode=weak&limit=10':
       case '/api/review/queue': return Response.json({ items: [{ word_id: 99 }] })
       default: return Response.json({ items: [] })
     }
@@ -194,6 +204,73 @@ async function warmPack(count = 5) {
 }
 
 const requestedPaths = () => request.mock.calls.map(([url]) => url)
+
+it('hydrates home preferences without IndexedDB and does not replay a cached snapshot over edits', async () => {
+  setIDBFactoryForTest(null)
+  request.mockResolvedValueOnce(Response.json({ preferences }))
+  const summary = await getHomeCached()
+  await syncHomePacks(summary)
+  expect(getPreferences()).toMatchObject({ autoPlay: 'off', articleColors: false, reviewBatchSize: 10 })
+  updatePreferences({ reviewBatchSize: 50 })
+  await syncHomePacks(summary)
+  expect(getPreferences().reviewBatchSize).toBe(50)
+  expect(requestedPaths()).toEqual(['/api/home'])
+})
+
+it('ignores a previous account’s home response even when it arrives after login', async () => {
+  const finish = deferredResponse()
+  const old = getHomeCached()
+  setCacheUser(2)
+  setPreferencesUser(2)
+  finish(Response.json({ preferences, active_deck: { id: 8 } }))
+  await syncHomePacks(await old)
+  expect(getPreferences().reviewBatchSize).toBe(0)
+  expect(requestedPaths()).toEqual(['/api/home'])
+})
+
+it('loads extras after the pack, refreshes them on unchanged progress and clears them on user switch', async () => {
+  const summary = await warmPack()
+  expect(requestedPaths().slice(-2)).toEqual(['/api/notes?page=1&limit=100', '/api/sentences?page=1&limit=100'])
+  expect(getCachedWordNote(1)).toBe('note')
+  expect(getSavedSentenceId('Hoi!')).toBe(4)
+  request.mockClear()
+  await syncHomePacks(summary)
+  expect(requestedPaths()).toEqual([
+    '/api/sync/pull?since_seq=5&limit=500', '/api/notes?page=1&limit=100', '/api/sentences?page=1&limit=100',
+  ])
+  setCacheUser(2)
+  expect(getCachedWordNote(1)).toBe('')
+  expect(getSavedSentenceId('Hoi!')).toBeUndefined()
+})
+
+it('partitions review prefetch by mode, limit and deck while sharing equivalent defaults', async () => {
+  const weak = { mode: 'weak', limit: 10 } as const
+  prefetchReviewSession(weak)
+  const session = await getReviewSessionCached({ ...weak })
+  expect(peekReviewSession(weak)).toBe(session)
+  expect(peekReviewSession({ limit: 10 })).toBeUndefined()
+  expect(peekReviewSession({ mode: 'weak', limit: 20 })).toBeUndefined()
+  expect(peekReviewSession({ ...weak, deckId: 8 })).toBeUndefined()
+  expect(getReviewSessionCached(8)).toBe(getReviewSessionCached({ deckId: 8, mode: 'due', limit: 0 }))
+  await getReviewSessionCached(8)
+  await getReviewSessionCached({ mode: 'due', limit: 10 })
+  expect(requestedPaths()).toEqual([
+    '/api/review/session?mode=weak&limit=10', '/api/review/session?deck_id=8', '/api/review/session?limit=10',
+  ])
+})
+
+it('preserves weak mode and limit through local hydration and missing-word fallback', async () => {
+  await warmPack()
+  request.mockClear()
+  const weak = { mode: 'weak', limit: 10 } as const
+  const session = await getReviewSessionCached({ ...weak, deckId: 8 })
+  expect(session.items[0].word.id).toBe(1)
+  await getReviewSessionCached(weak)
+  expect(requestedPaths()).toEqual([
+    '/api/review/queue?deck_id=8&mode=weak&limit=10', '/api/review/queue?mode=weak&limit=10',
+    '/api/review/session?mode=weak&limit=10',
+  ])
+})
 
 it('serves a stable synchronous Learn read from synced progress without fetching the session', async () => {
   await warmPack()

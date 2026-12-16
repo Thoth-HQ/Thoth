@@ -10,6 +10,7 @@ import (
 type GraduateInput struct {
 	UserID, WordID int64
 	HadErrors      bool
+	DurationMS     *int
 	OccurredAt     time.Time
 	OperationKey   string
 }
@@ -17,6 +18,8 @@ type GraduateInput struct {
 type ReviewInput struct {
 	UserID, WordID int64
 	Rating         domainsrs.Rating
+	DurationMS     *int
+	AllowEarly     bool
 	OccurredAt     time.Time
 	OperationKey   string
 }

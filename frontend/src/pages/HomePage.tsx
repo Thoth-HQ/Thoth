@@ -1,24 +1,31 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { audioPlayer } from '../audio/player'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { getHomeCached, prefetchLearnSession, prefetchReviewSession, syncHomePacks } from '../session/cache'
+import { usePreferences } from '../session/preferences'
 
 const actions = [
-  ['Learn', '/learn', 'learn_remaining', prefetchLearnSession],
-  ['Review', '/review', 'review_due', prefetchReviewSession],
+  ['Learn', '/learn', 'learn_remaining'],
+  ['Review', '/review', 'review_due'],
 ] as const
 
 export function HomePage() {
   const { data, failed, retry } = useLoad(getHomeCached)
+  const { reviewBatchSize } = usePreferences()
+  const prefetch = useCallback((key: 'learn_remaining' | 'review_due') => {
+    if (key === 'learn_remaining') prefetchLearnSession()
+    else prefetchReviewSession(reviewBatchSize > 0 ? { limit: reviewBatchSize } : undefined)
+  }, [reviewBatchSize])
+
   useEffect(() => {
     if (!data) return
     void syncHomePacks(data)
-    for (const [, , key, prefetch] of actions) {
-      if (data[key] > 0) prefetch()
+    for (const [, , key] of actions) {
+      if (data[key] > 0) prefetch(key)
     }
-  }, [data])
+  }, [data, prefetch])
   const navigate = useNavigate()
   const date = new Date()
   const day = date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Europe/Amsterdam' })
@@ -40,11 +47,11 @@ export function HomePage() {
         {failed && <LoadState failed retry={retry} />}
       </div>
       <div className="grid w-full max-w-lg grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-3">
-        {actions.map(([label, path, key, prefetch]) => (
+        {actions.map(([label, path, key]) => (
           <button key={path} disabled={!data}
             className="frost frost-strong flex min-h-28 flex-col items-start justify-between rounded-lg px-5 py-4 text-left disabled:opacity-60"
-            onPointerDown={data && data[key] > 0 ? () => prefetch() : undefined}
-            onFocus={data && data[key] > 0 ? () => prefetch() : undefined}
+            onPointerDown={data && data[key] > 0 ? () => prefetch(key) : undefined}
+            onFocus={data && data[key] > 0 ? () => prefetch(key) : undefined}
             onClick={() => {
               audioPlayer.unlock()
               navigate(path)

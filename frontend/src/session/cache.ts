@@ -1,5 +1,7 @@
-import { getHome, getLearnSession, getReviewQueue, getReviewSession } from '../api/client'
+import { getHome, getLearnSession, getReviewQueue, getReviewSession, type ReviewRequestOptions } from '../api/client'
 import type { HomeSummary, ReviewSessionResult, Word } from '../types/api'
+import { setExtrasUser, syncUserExtras } from './extrasStore'
+import { hydratePreferencesFromServer } from './preferences'
 import { buildLocalLearnSession, hydrateReviewQueueLocally } from './localStudy'
 import {
   applyLocalProgressMutation, hasAnyCachedPack, isPackStoreSupported, isUserProgressSynced,
@@ -45,43 +47,57 @@ function slot<T>(load: () => Promise<T>, local?: () => T | null) {
   }
 }
 
-const home = slot(getHome)
+const homeGenerations = new WeakMap<HomeSummary, number>()
+const home = slot(async () => {
+  const generation = epoch
+  const summary = await getHome()
+  homeGenerations.set(summary, generation)
+  return summary
+})
+let hydratedHome: HomeSummary | undefined
 const learn = slot(getLearnSession, () => {
   if (userId === null || !isPackStoreSupported()) return null
   const summary = home.peek()
   return summary ? buildLocalLearnSession(userId, summary) : null
 })
-const reviews = new Map<number | 'all', ReturnType<typeof slot<ReviewSessionResult>>>()
+const reviews = new Map<string, ReturnType<typeof slot<ReviewSessionResult>>>()
+
+function reviewKey(options?: number | ReviewRequestOptions) {
+  const { deckId, mode, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
+  return `${deckId ?? 'all'}:${mode ?? 'due'}:${limit ?? 0}`
+}
 
 export const getHomeCached = home.get
+export const getCachedActiveDeckId = (owner: number) => owner === userId ? home.peek()?.active_deck?.id : undefined
 export const getLearnSessionCached = learn.get
 export const peekLearnSession = learn.peek
 
-export function getReviewSessionCached(deckId?: number) {
-  const key = deckId ?? 'all'
+export function getReviewSessionCached(options?: number | ReviewRequestOptions) {
+  const key = reviewKey(options)
   let review = reviews.get(key)
   if (!review) {
     review = slot(async () => {
       const owner = userId
       const generation = epoch
       if (owner !== null && isPackStoreSupported() && isUserProgressSynced(owner) && hasAnyCachedPack(owner)) {
-        const queue = await getReviewQueue(deckId)
+        const queue = await getReviewQueue(options)
         if (generation !== epoch || userId !== owner) throw new DOMException('Session changed', 'AbortError')
         const session = hydrateReviewQueueLocally(owner, queue)
         if (session) return session
       }
-      return getReviewSession(deckId)
+      return getReviewSession(options)
     })
     reviews.set(key, review)
   }
   return review.get()
 }
 
-export const peekReviewSession = (deckId?: number) => reviews.get(deckId ?? 'all')?.peek()
+export const peekReviewSession = (options?: number | ReviewRequestOptions) => reviews.get(reviewKey(options))?.peek()
 
 export function invalidateStudyCache() {
   epoch++
   home.clear()
+  hydratedHome = undefined
   learn.clear()
   reviews.clear()
 }
@@ -91,6 +107,7 @@ export function setCacheUser(id: number | null) {
   userId = id
   setPackStoreUser(id)
   invalidateStudyCache()
+  setExtrasUser(id)
   warmed.clear()
   pending.clear()
 }
@@ -98,16 +115,27 @@ export function setCacheUser(id: number | null) {
 export async function syncHomePacks(homeData: HomeSummary): Promise<void> {
   const owner = userId
   const generation = epoch
-  if (owner === null || !homeData.active_deck?.id || !isPackStoreSupported()) return
+  if (owner === null || (homeGenerations.get(homeData) ?? generation) !== generation) return
+  // Revisiting a cached home must not undo newer preference edits.
+  if (homeData.preferences && hydratedHome !== homeData) {
+    hydratePreferencesFromServer(owner, homeData.preferences)
+    hydratedHome = homeData
+  }
+  if (!isPackStoreSupported()) return
   try {
-    const result = await syncActiveDeckAndProgress(owner, homeData.active_deck)
-    if (generation !== epoch || owner !== userId || !(result.packUpdated || result.progressChanged)) return
-    learn.clear()
-    reviews.clear()
-    if (homeData.learn_remaining > 0) prefetchLearnSession()
+    if (homeData.active_deck?.id) {
+      const result = await syncActiveDeckAndProgress(owner, homeData.active_deck)
+      if (generation !== epoch || owner !== userId) return
+      if (result.packUpdated || result.progressChanged) {
+        learn.clear()
+        reviews.clear()
+        if (homeData.learn_remaining > 0) prefetchLearnSession()
+      }
+    }
   } catch {
     // Session endpoints remain available when background synchronization fails.
   }
+  if (generation === epoch && owner === userId) await syncUserExtras(owner)
 }
 
 export function recordStudyMutation(mutation: ProgressMutation) {
@@ -127,7 +155,7 @@ function prefetch(request: Promise<{ items: { word: Word }[] }>) {
 }
 
 export const prefetchLearnSession = () => prefetch(getLearnSessionCached())
-export const prefetchReviewSession = (deckId?: number) => prefetch(getReviewSessionCached(deckId))
+export const prefetchReviewSession = (options?: number | ReviewRequestOptions) => prefetch(getReviewSessionCached(options))
 
 const maxAudioUrls = 500
 const warmed = new Set<string>()

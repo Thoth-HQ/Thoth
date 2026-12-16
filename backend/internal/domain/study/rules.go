@@ -83,12 +83,17 @@ func ValidateWordListQuery(filter string, page, limit int) (int, int, error) {
 		limit = 20
 	}
 	switch filter {
-	case "favorites", "mastered", "learned":
-		if limit >= 1 && limit <= 100 && page >= 1 && page-1 <= math.MaxInt/limit {
-			return page, limit, nil
-		}
+	case "favorites", "mastered", "learned", "weak":
+		return page, limit, ValidatePage(page, limit)
 	}
 	return page, limit, ErrInvalidInput
+}
+
+func ValidatePage(page, limit int) error {
+	if limit >= 1 && limit <= 100 && page >= 1 && page-1 <= math.MaxInt/limit {
+		return nil
+	}
+	return ErrInvalidInput
 }
 
 func ValidateStatsDays(days int) (int, error) {
@@ -134,13 +139,14 @@ func PlanGraduation(state ProgressSnapshot, learnedToday, dailyNewLimit int, now
 	return result, &next, nil
 }
 
-func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, now time.Time, rating domainsrs.Rating, engine *domainsrs.Engine) (ReviewResult, *domainsrs.Result, error) {
+func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, now time.Time, rating domainsrs.Rating, allowEarly bool, engine *domainsrs.Engine) (ReviewResult, *domainsrs.Result, error) {
 	if state.Status != "learned" {
 		return ReviewResult{}, nil, ErrNotLearned
 	}
 	result := ReviewResult{WordID: state.WordID, Status: state.Status}
-	if state.DueAt == nil || state.DueAt.After(now) {
-		if latestSameDayRating == nil {
+	early := allowEarly && state.ConsecutiveLapses >= 2
+	if state.DueAt == nil || (state.DueAt.After(now) && !early) {
+		if latestSameDayRating == nil || (allowEarly && *latestSameDayRating != domainsrs.RatingAgain) {
 			return ReviewResult{}, nil, ErrNotDue
 		}
 		if *latestSameDayRating != domainsrs.RatingAgain {

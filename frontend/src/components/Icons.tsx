@@ -10,6 +10,9 @@ const paths = {
   close: 'M6 6l12 12M18 6 6 18',
   plus: 'M12 5v14M5 12h14',
   sound: 'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12',
+  bookmark: 'M7 4h10a1 1 0 0 1 1 1v16l-6-4-6 4V5a1 1 0 0 1 1-1Z',
+  bolt: 'M13 2 4 14h7l-1 8 9-12h-7l1-8Z',
+  note: 'M6 4h9l5 5v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm8 1v5h5M8 14h8M8 18h5',
 }
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {

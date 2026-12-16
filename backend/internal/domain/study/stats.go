@@ -15,23 +15,30 @@ type HomeSummary struct {
 	TodayReviewed  int
 	CheckedInToday bool
 	StreakDays     int
+	Preferences    Preferences
 }
 
 type Checkin struct {
 	Date          string
 	LearnedCount  int
 	ReviewedCount int
+	StudySeconds  int
 }
 
 type Totals struct {
-	Learned   int
-	Mastered  int
-	Favorites int
+	Learned           int
+	Mastered          int
+	Favorites         int
+	Weak              int
+	Notes             int
+	Sentences         int
+	TodayStudySeconds int
 }
 
 type StatsSummary struct {
-	Checkins   []Checkin
-	StreakDays int
-	Totals     Totals
-	Decks      []DeckSummary
+	Checkins    []Checkin
+	StreakDays  int
+	Preferences Preferences
+	Totals      Totals
+	Decks       []DeckSummary
 }

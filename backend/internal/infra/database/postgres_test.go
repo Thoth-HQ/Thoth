@@ -91,7 +91,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -202,5 +202,94 @@ func TestMultiDeckMigration(t *testing.T) {
 		if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != name {
 			t.Fatal(name, err)
 		}
+	}
+}
+
+func TestStudyBoostersMigration(t *testing.T) {
+	ctx := t.Context()
+	pool, _ := isolatedSchema(t)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(name string) {
+		t.Helper()
+		ddl, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(ddl))
+	}
+	apply("001_init.sql")
+	apply("002_study_operations.sql")
+	apply("003_multi_deck_packs.sql")
+	exec(`INSERT INTO users(email,password_hash) VALUES ('a@example.invalid','!'),('b@example.invalid','!');
+		INSERT INTO words(lemma,senses,examples) VALUES ('een','[]','[]');
+		INSERT INTO review_logs(user_id,word_id,mode,rating) VALUES (1,1,'learn','good');
+		INSERT INTO daily_checkins(user_id,checkin_date,learned_count) VALUES (1,CURRENT_DATE,1)`)
+	apply("004_study_boosters.sql")
+	exec(`INSERT INTO user_preferences(user_id) VALUES (1);
+		INSERT INTO user_word_notes(user_id,word_id,note) VALUES (1,1,repeat('é',1000));
+		INSERT INTO user_favorite_examples(user_id,word_id,nl) VALUES (1,1,'Hallo'),(2,1,'Hallo');
+		INSERT INTO sprint_sessions(user_id,operation_key,total,correct,duration_ms) VALUES (1,'a',500,500,600000)`)
+	apply("004_study_boosters.sql")
+	var ok bool
+	err := pool.QueryRow(ctx, `SELECT
+		(SELECT duration_ms IS NULL AND client_reviewed_at IS NULL FROM review_logs WHERE user_id=1)
+		AND (SELECT learned_count=1 AND study_seconds=0 FROM daily_checkins WHERE user_id=1)
+		AND (SELECT auto_play='all' AND article_colors AND syllable_breaks AND review_batch_size=0 AND updated_at IS NOT NULL FROM user_preferences WHERE user_id=1)
+		AND (SELECT char_length(note)=1000 FROM user_word_notes WHERE user_id=1)
+		AND (SELECT source_type='word_example' AND en='' AND audio_url IS NULL AND created_at IS NOT NULL FROM user_favorite_examples WHERE user_id=1)
+		AND (SELECT duration_ms=600000 AND created_at IS NOT NULL FROM sprint_sessions WHERE user_id=1 AND operation_key='a')
+		AND (SELECT count(*)=2 FROM pg_index WHERE indpred IS NOT NULL AND indexrelid IN
+			('idx_progress_user_weak'::regclass,'idx_user_fav_examples_word'::regclass))
+		AND (SELECT count(*)=3 FROM pg_index WHERE indexrelid IN ('idx_user_word_notes_word'::regclass,
+			'idx_user_word_notes_user_updated'::regclass,'idx_user_fav_examples_user_created'::regclass))
+		AND NOT EXISTS (SELECT 1 FROM pg_constraint c
+			WHERE c.contype='f' AND c.conrelid IN ('user_preferences'::regclass, 'user_word_notes'::regclass,
+				'user_favorite_examples'::regclass, 'sprint_sessions'::regclass)
+			AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.conrelid AND i.indkey[0]=c.conkey[1]))`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("migration defaults, preserved data or indexes", err)
+	}
+	for name, query := range map[string]string{
+		"negative log":       "UPDATE review_logs SET duration_ms=-1 WHERE user_id=1",
+		"long log":           "UPDATE review_logs SET duration_ms=600001 WHERE user_id=1",
+		"negative checkin":   "UPDATE daily_checkins SET study_seconds=-1 WHERE user_id=1",
+		"auto play":          "UPDATE user_preferences SET auto_play='sometimes' WHERE user_id=1",
+		"batch size":         "UPDATE user_preferences SET review_batch_size=30 WHERE user_id=1",
+		"empty note":         "UPDATE user_word_notes SET note='' WHERE user_id=1",
+		"long note":          "UPDATE user_word_notes SET note=repeat('a',1001) WHERE user_id=1",
+		"empty nl":           "UPDATE user_favorite_examples SET nl='' WHERE user_id=1",
+		"long nl":            "UPDATE user_favorite_examples SET nl=repeat('a',501) WHERE user_id=1",
+		"long en":            "UPDATE user_favorite_examples SET en=repeat('a',501) WHERE user_id=1",
+		"source":             "UPDATE user_favorite_examples SET source_type='other' WHERE user_id=1",
+		"negative total":     "UPDATE sprint_sessions SET total=-1,correct=0 WHERE user_id=1",
+		"large total":        "UPDATE sprint_sessions SET total=501 WHERE user_id=1",
+		"negative correct":   "UPDATE sprint_sessions SET correct=-1 WHERE user_id=1",
+		"large correct":      "UPDATE sprint_sessions SET correct=501 WHERE user_id=1",
+		"short sprint":       "UPDATE sprint_sessions SET duration_ms=-1 WHERE user_id=1",
+		"long sprint":        "UPDATE sprint_sessions SET duration_ms=600001 WHERE user_id=1",
+		"duplicate sentence": "INSERT INTO user_favorite_examples(user_id,nl) VALUES(1,'Hallo')",
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := "23514"
+			if name == "duplicate sentence" {
+				want = "23505"
+			}
+			_, err := pool.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != want {
+				t.Fatal(err)
+			}
+		})
+	}
+	exec("DELETE FROM words WHERE id=1")
+	err = pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM user_word_notes WHERE user_id=1)
+		AND (SELECT word_id IS NULL FROM user_favorite_examples WHERE user_id=1)`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("word deletion", err)
 	}
 }
