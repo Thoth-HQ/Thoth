@@ -4,11 +4,12 @@ umask 077
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 default_compose='-f deploy/docker-compose.yml'
-csv=(decks.csv words.csv deck_words_natural.csv dict_entries.csv dict_forms.csv)
+csv=(decks.csv words.csv deck_words_natural.csv dict_entries.csv dict_forms.csv corpus_sentences.csv)
 decks='slug,name,description,is_public,series,level,source_type,content_version'
 words='lemma,syllables,variants,is_reflexive,ipa,pos,poses,article,plural,conjugations,senses,examples,collocations,derivatives,morphology,synonyms,audio_word_url'
 entries='lemma,ipa,pos,article,en_meaning,entries'
-headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order,section' "$entries" 'form,lemma')
+corpus='nl,en,source,register,word_count,quality_score'
+headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order,section' "$entries" 'form,lemma' "$corpus")
 
 usage() {
     cat <<'HELP'
@@ -127,6 +128,7 @@ SET LOCAL search_path = pg_catalog, public;
 \copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order, dw.section FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id WHERE d.is_public = TRUE AND d.owner_user_id IS NULL ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $entries FROM dict_entries ORDER BY lemma) TO 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT form, lemma FROM dict_forms ORDER BY form, lemma) TO 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT $corpus FROM corpus_sentences ORDER BY nl) TO 'corpus_sentences.csv' WITH (FORMAT csv, HEADER true)
 COMMIT;
 SQL
     run_sql export
@@ -140,7 +142,7 @@ verify_bundle() (
         [[ $line =~ ^[0-9a-f]{64}'  '[a-z_]+\.csv$ ]] || die 'Malformed SHA256 manifest'
     done < manifest.sha256
     [[ $(awk '{print $2}' manifest.sha256 | sort) == "$(printf '%s\n' "${csv[@]}" | sort)" ]] ||
-        die 'Manifest must cover exactly the five public CSV files'
+        die 'Manifest must cover exactly the six public CSV files'
     sha256sum -c manifest.sha256
     for i in "${!csv[@]}"; do
         [[ $(head -n 1 "${csv[i]}") == "${headers[i]}" ]] || die "Invalid header in ${csv[i]}"
@@ -159,11 +161,13 @@ CREATE TEMP TABLE stg_words ON COMMIT DROP AS SELECT $words FROM words WITH NO D
 CREATE TEMP TABLE stg_deck_words (deck_slug text, word_lemma text, sort_order integer, section text) ON COMMIT DROP;
 CREATE TEMP TABLE stg_dict_entries ON COMMIT DROP AS SELECT $entries FROM dict_entries WITH NO DATA;
 CREATE TEMP TABLE stg_dict_forms ON COMMIT DROP AS SELECT form, lemma FROM dict_forms WITH NO DATA;
+CREATE TEMP TABLE stg_corpus ON COMMIT DROP AS SELECT $corpus FROM corpus_sentences WITH NO DATA;
 \copy stg_decks FROM 'decks.csv' WITH (FORMAT csv, HEADER true)
 \copy stg_words FROM 'words.csv' WITH (FORMAT csv, HEADER true)
 \copy stg_deck_words FROM 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
 \copy stg_dict_entries FROM 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
 \copy stg_dict_forms FROM 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
+\copy stg_corpus FROM 'corpus_sentences.csv' WITH (FORMAT csv, HEADER true)
 
 CREATE TEMP TABLE pre_words ON COMMIT DROP AS SELECT lemma, id FROM words;
 CREATE TEMP TABLE pre_decks ON COMMIT DROP AS SELECT slug, id FROM decks;
@@ -186,12 +190,17 @@ CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('deck_words',         false, (SELECT count(*) FROM deck_words)),
     ('dict_entries',       false, (SELECT count(*) FROM dict_entries)),
     ('dict_forms',         false, (SELECT count(*) FROM dict_forms)),
+    ('corpus_sentences',   false, (SELECT count(*) FROM corpus_sentences)),
     ('users',              true,  (SELECT count(*) FROM users)),
     ('user_deck_settings', true,  (SELECT count(*) FROM user_deck_settings)),
     ('user_progress',      true,  (SELECT count(*) FROM user_progress)),
     ('study_operations',   true,  (SELECT count(*) FROM study_operations)),
     ('review_logs',        true,  (SELECT count(*) FROM review_logs)),
-    ('daily_checkins',     true,  (SELECT count(*) FROM daily_checkins));
+    ('daily_checkins',     true,  (SELECT count(*) FROM daily_checkins)),
+    ('user_preferences',   true,  (SELECT count(*) FROM user_preferences)),
+    ('user_word_notes',    true,  (SELECT count(*) FROM user_word_notes)),
+    ('user_favorite_examples', true, (SELECT count(*) FROM user_favorite_examples)),
+    ('sprint_sessions',    true,  (SELECT count(*) FROM sprint_sessions));
 CREATE TEMP TABLE pre_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
 
 INSERT INTO decks ($decks) SELECT * FROM stg_decks
@@ -237,6 +246,14 @@ ON CONFLICT (lemma) DO UPDATE SET
 WHERE dict_entries.* IS DISTINCT FROM EXCLUDED.*;
 INSERT INTO dict_forms (form, lemma) SELECT * FROM stg_dict_forms
 ON CONFLICT (form, lemma) DO NOTHING;
+
+INSERT INTO corpus_sentences ($corpus) SELECT * FROM stg_corpus
+ON CONFLICT (nl) DO UPDATE SET
+    en = EXCLUDED.en, source = EXCLUDED.source, register = EXCLUDED.register,
+    word_count = EXCLUDED.word_count, quality_score = EXCLUDED.quality_score
+WHERE (corpus_sentences.en, corpus_sentences.source, corpus_sentences.register,
+       corpus_sentences.word_count, corpus_sentences.quality_score)
+    IS DISTINCT FROM (EXCLUDED.en, EXCLUDED.source, EXCLUDED.register, EXCLUDED.word_count, EXCLUDED.quality_score);
 SQL
     cat >> "$work/apply.sql" <<'SQL'
 CREATE TEMP TABLE post_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
