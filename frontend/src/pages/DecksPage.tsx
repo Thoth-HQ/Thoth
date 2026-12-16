@@ -1,11 +1,13 @@
-import { useCallback, useState, type KeyboardEvent } from 'react'
+import { useCallback, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { deleteSentence, listSentences, listWordNotes, listWords, saveWordNote, updateWordFlags } from '../api/client'
+import { deleteSentence, listSentences, listWordNotes, listWords, saveWordNote, searchCorpus, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { AudioStatus } from '../components/AudioStatus'
+import { CorpusExamples, useCorpusFeed } from '../components/CorpusExamples'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
+import { LookupSheet } from '../components/LookupSheet'
 import { ArticlePill } from '../components/WordDetail'
 import { recordStudyMutation } from '../session/cache'
 import { removeSavedSentenceLocal, setWordNoteLocal } from '../session/extrasStore'
@@ -238,18 +240,47 @@ function SavedSentences({ page, changePage }: { page: number; changePage: (value
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  if (!data) return <LoadState failed={failed} retry={retry} />
-  const { items, total } = data
+  const [queryInput, setQueryInput] = useState('')
+  const [activeQuery, setActiveQuery] = useState('')
+  const [lookupToken, setLookupToken] = useState('')
+  const feed = useCorpusFeed(
+    activeQuery.length > 0,
+    (register, offset) => searchCorpus(activeQuery, { register, limit: 10, offset }),
+    activeQuery,
+  )
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = queryInput.trim()
+    setQueryInput(trimmed)
+    if (trimmed) {
+      setActiveQuery(trimmed)
+      return
+    }
+    if (activeQuery) {
+      setActiveQuery('')
+      retry()
+    }
+  }
+
+  function clearSearch() {
+    setQueryInput('')
+    if (activeQuery) {
+      setActiveQuery('')
+      retry()
+    }
+  }
 
   async function remove(id: number, nl: string) {
+    if (!data) return
     setBusy(true)
     setError(false)
     try {
       await deleteSentence(id)
       removeSavedSentenceLocal(nl)
-      if (items.length === 1 && page > 1) changePage(page - 1)
-      else if (total > page * limit) setData(await load())
-      else setData({ items: items.filter(item => item.id !== id), total: total - 1, page, limit })
+      if (data.items.length === 1 && page > 1) changePage(page - 1)
+      else if (data.total > page * limit) setData(await load())
+      else setData({ items: data.items.filter(item => item.id !== id), total: data.total - 1, page, limit })
     } catch {
       setError(true)
     } finally {
@@ -258,36 +289,63 @@ function SavedSentences({ page, changePage }: { page: number; changePage: (value
   }
 
   return (
-    <section className="paper-card rounded-md px-4">
-      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update sentence. Try again.</p>}
-      {!items.length && (
-        <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
-          {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
-        </p>
+    <>
+      <form onSubmit={submitSearch} className="paper-card flex items-center gap-2 rounded-md p-2">
+        <input type="search" aria-label="Search Dutch examples" placeholder="Search Dutch phrases"
+          value={queryInput} onChange={event => setQueryInput(event.target.value)}
+          className="min-w-0 flex-1 rounded-sm bg-transparent px-2 py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
+        {(queryInput || activeQuery) && (
+          <button type="button" onClick={clearSearch}
+            className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
+            Clear
+          </button>
+        )}
+        <button type="submit" aria-label="Search"
+          className="grid min-h-[44px] min-w-[44px] place-items-center rounded-sm bg-[var(--action-primary)] text-white">
+          <Icon name="search" size={18} />
+        </button>
+      </form>
+      {activeQuery ? (
+        <section className="paper-card rounded-md px-4 py-3">
+          <CorpusExamples {...feed} onRegisterChange={feed.setRegister} onRetry={feed.retry}
+            onLoadMore={feed.loadMore} onLookup={setLookupToken} />
+        </section>
+      ) : !data ? (
+        <LoadState failed={failed} retry={retry} />
+      ) : (
+        <section className="paper-card rounded-md px-4">
+          {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update sentence. Try again.</p>}
+          {!data.items.length && (
+            <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
+              {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
+            </p>
+          )}
+          <ul className="divide-y divide-[var(--border-subtle)]">
+            {data.items.map(item => (
+              <li key={item.id} className="flex items-center gap-3 py-3.5">
+                <div className="min-w-0 flex-1 wrap-anywhere">
+                  <p lang="nl" className="text-base font-semibold">{item.nl}</p>
+                  {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
+                  <AudioStatus url={item.audio_url} />
+                </div>
+                {item.audio_url && (
+                  <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                    aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url!)}>
+                    <Icon name="sound" size={20} />
+                  </button>
+                )}
+                <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
+                  disabled={busy} onClick={() => void remove(item.id, item.nl)}>
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Pager page={page} total={data.total} busy={busy} onChange={changePage} />
+        </section>
       )}
-      <ul className="divide-y divide-[var(--border-subtle)]">
-        {items.map(item => (
-          <li key={item.id} className="flex items-center gap-3 py-3.5">
-            <div className="min-w-0 flex-1 wrap-anywhere">
-              <p lang="nl" className="text-base font-semibold">{item.nl}</p>
-              {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
-              <AudioStatus url={item.audio_url} />
-            </div>
-            {item.audio_url && (
-              <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url!)}>
-                <Icon name="sound" size={20} />
-              </button>
-            )}
-            <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
-              disabled={busy} onClick={() => void remove(item.id, item.nl)}>
-              Remove
-            </button>
-          </li>
-        ))}
-      </ul>
-      <Pager page={page} total={total} busy={busy} onChange={changePage} />
-    </section>
+      {lookupToken && <LookupSheet token={lookupToken} onClose={() => setLookupToken('')} />}
+    </>
   )
 }
 

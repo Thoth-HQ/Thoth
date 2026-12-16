@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ApiError, newIdempotencyKey, submitReview, type ReviewRequestOptions } from '../api/client'
+import { ApiError, getWordExamples, newIdempotencyKey, submitReview, type ReviewRequestOptions } from '../api/client'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
+import { Icon } from '../components/Icons'
 import { useLoad } from '../components/LoadState'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
@@ -11,7 +12,7 @@ import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { isPackStoreSupported } from '../session/packStore'
 import { usePreferences } from '../session/preferences'
 import { createStudyTimer } from '../session/timer'
-import type { ReviewIntervals, ReviewItem, ReviewMode, ReviewRating, Word } from '../types/api'
+import type { CorpusSentence, ReviewIntervals, ReviewItem, ReviewMode, ReviewRating, Word, WordExample } from '../types/api'
 
 const ratings = [['good', 'Good'], ['hard', 'Hard'], ['again', 'Again']] as const
 
@@ -151,10 +152,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
           setRemaining(next)
         }, advance)} />
       {revealed ? <WordDetail key={word.id} word={word} onLookup={study.lookup} onAddToDeck={() => setDeckSheetWord(word)} /> :
-        <div className={scrollArea}>
-          <WordHead word={word} />
-          {word.examples[0] && <Context example={word.examples[0]} onLookup={study.lookup} />}
-        </div>}
+        <ReviewPrompt key={`${word.id}:${queue.length}`} word={word} busy={study.busy} onLookup={study.lookup} />}
       {study.feedback}
       {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
       <footer className="shrink-0 py-2">
@@ -164,5 +162,89 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
         </div> : <button disabled={study.busy} className={primary + ' w-full'} onClick={reveal}>Show answer</button>}
       </footer>
     </>
+  )
+}
+
+function ReviewPrompt({ word, busy, onLookup }: {
+  word: Word
+  busy: boolean
+  onLookup: (token: string) => void
+}) {
+  const [staticIdx, setStaticIdx] = useState(0)
+  const [corpus, setCorpus] = useState<CorpusSentence[] | null>(null)
+  const [corpusIdx, setCorpusIdx] = useState(0)
+  const [showCorpus, setShowCorpus] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [notice, setNotice] = useState('')
+  const activeRef = useRef(true)
+
+  useEffect(() => {
+    activeRef.current = true
+    return () => { activeRef.current = false }
+  }, [])
+
+  const activeCorpus = showCorpus && corpus ? corpus[corpusIdx] : undefined
+  const example: WordExample | undefined = activeCorpus
+    ? { id: activeCorpus.id, nl: activeCorpus.nl, target_forms: activeCorpus.highlights, en: activeCorpus.en, audio_url: null }
+    : word.examples[staticIdx]
+
+  async function nextExample() {
+    if (busy || loading) return
+    setNotice('')
+    if (!showCorpus && staticIdx + 1 < word.examples.length) {
+      setStaticIdx(staticIdx + 1)
+      return
+    }
+    if (corpus === null) {
+      setLoading(true)
+      try {
+        const result = await getWordExamples(word.id, { limit: 6 })
+        if (!activeRef.current) return
+        setCorpus(result.items)
+        if (result.items.length > 0) {
+          setCorpusIdx(0)
+          setShowCorpus(true)
+        } else if (word.examples.length > 1) {
+          setShowCorpus(false)
+          setStaticIdx(0)
+        } else {
+          setNotice('No other examples')
+        }
+      } catch {
+        if (activeRef.current) setNotice('Could not load example')
+      } finally {
+        if (activeRef.current) setLoading(false)
+      }
+      return
+    }
+    if (showCorpus && corpusIdx + 1 < corpus.length) {
+      setCorpusIdx(corpusIdx + 1)
+      return
+    }
+    if (word.examples.length > 0) {
+      setShowCorpus(false)
+      setStaticIdx(0)
+      return
+    }
+    if (corpus.length > 1) {
+      setCorpusIdx(0)
+      return
+    }
+    setNotice('No other examples')
+  }
+
+  return (
+    <div className={scrollArea}>
+      <WordHead word={word} />
+      {example && <Context example={example} onLookup={onLookup} />}
+      <div className="flex items-center gap-3 px-1">
+        <button type="button" disabled={busy || loading} onClick={() => void nextExample()}
+          className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
+          <Icon name="refresh" size={16} />
+          New example
+        </button>
+        {notice && <span role="status" className="text-sm text-[var(--ink-muted)]">{notice}</span>}
+      </div>
+    </div>
   )
 }

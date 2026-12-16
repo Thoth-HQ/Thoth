@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ApiError, lookupAudio, lookupWord } from '../api/client'
+import { ApiError, lookupAudio, lookupWord, searchCorpus } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import type { LookupResult } from '../types/api'
 import { AudioStatus } from './AudioStatus'
+import { CorpusExamples, useCorpusFeed } from './CorpusExamples'
 import { Icon } from './Icons'
 import { useLoad } from './LoadState'
 import { ArticlePill, Senses } from './WordDetail'
@@ -65,6 +66,30 @@ function Dialog({ token, onClose }: Props) {
   )
 }
 
+function LookupCorpusPanel({ lemma, wordId, onSelect }: {
+  lemma: string
+  wordId?: number
+  onSelect: (query: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const feed = useCorpusFeed(open, (register, offset) => searchCorpus(lemma, { register, limit: 4, offset }), lemma)
+
+  return (
+    <div className="border-t border-black/10 pt-2">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+        className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-[var(--accent-terracotta)]">
+        <span>{open ? 'Hide examples' : 'Examples'}</span>
+      </button>
+      {open && (
+        <div className="pt-1">
+          <CorpusExamples {...feed} onRegisterChange={feed.setRegister} onRetry={feed.retry}
+            onLoadMore={feed.loadMore} onLookup={onSelect} wordId={wordId} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Result({ query, select }: { query: string; select: (query: string) => void }) {
   const load = useCallback(async () => {
     try {
@@ -99,6 +124,7 @@ function Result({ query, select }: { query: string; select: (query: string) => v
             onClick={() => select(lemma)}>{lemma}</button>)}
         </div>
       </div>}
+      <LookupCorpusPanel lemma={data.lemma} wordId={data.word_id} onSelect={select} />
     </div>
   )
 }

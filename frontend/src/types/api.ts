@@ -300,6 +300,37 @@ export interface WordNoteItem extends WordNote {
 }
 
 export type WordNoteListResult = Page<WordNoteItem>
+
+export type CorpusRegister = 'all' | 'spoken' | 'formal' | 'neutral'
+
+export interface CorpusSentence {
+  id: number
+  nl: string
+  en: string
+  register: 'spoken' | 'formal' | 'neutral'
+  word_count: number
+  highlights: string[]
+}
+
+export interface CorpusSearchResult {
+  query: string
+  items: CorpusSentence[]
+  has_more: boolean
+}
+
+export interface WordExamplesResult {
+  word_id: number
+  lemma: string
+  items: CorpusSentence[]
+  has_more: boolean
+}
+
+export interface CorpusQueryOptions {
+  register?: CorpusRegister
+  limit?: number
+  offset?: number
+}
+
 export type SentenceSourceType = 'word_example' | 'corpus' | 'manual'
 
 export interface SavedSentence {

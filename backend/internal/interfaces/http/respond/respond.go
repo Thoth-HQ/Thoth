@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"thoth/backend/internal/domain/account"
+	"thoth/backend/internal/domain/corpus"
 	"thoth/backend/internal/domain/dictionary"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/domain/study"
@@ -66,13 +67,13 @@ func Respond(w http.ResponseWriter, code int, result any, err error) {
 	switch {
 	case err == nil:
 		WriteJSON(w, code, result)
-	case errors.Is(err, ErrBadRequest), errors.Is(err, domainaccount.ErrInvalidInput), errors.Is(err, domainstudy.ErrInvalidInput), errors.Is(err, domainsrs.ErrInvalidRating), errors.Is(err, domaindictionary.ErrInvalidInput):
+	case errors.Is(err, ErrBadRequest), errors.Is(err, domainaccount.ErrInvalidInput), errors.Is(err, domainstudy.ErrInvalidInput), errors.Is(err, domainsrs.ErrInvalidRating), errors.Is(err, domaindictionary.ErrInvalidInput), errors.Is(err, domaincorpus.ErrInvalidInput):
 		Failure(w, 400)
 	case errors.Is(err, domainaccount.ErrInvalidCredentials), errors.Is(err, domainaccount.ErrUnauthorized):
 		Failure(w, 401)
 	case errors.Is(err, domainaccount.ErrRegistrationDisabled):
 		Failure(w, 403)
-	case errors.Is(err, domainstudy.ErrNotFound), errors.Is(err, domaindictionary.ErrNotFound):
+	case errors.Is(err, domainstudy.ErrNotFound), errors.Is(err, domaindictionary.ErrNotFound), errors.Is(err, domaincorpus.ErrNotFound):
 		Failure(w, 404)
 	case errors.Is(err, domainaccount.ErrEmailTaken), errors.Is(err, domainstudy.ErrWordMastered), errors.Is(err, domainstudy.ErrNotLearned),
 		errors.Is(err, domainstudy.ErrNotDue), errors.Is(err, domainstudy.ErrDailyLimitReached), errors.Is(err, domainstudy.ErrConflict):

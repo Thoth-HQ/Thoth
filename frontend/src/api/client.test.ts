@@ -56,6 +56,15 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['PUT', '/words/7/note', () => client.saveWordNote(7, ''), { note: '' }],
   ['GET', '/notes?page=1&limit=20', client.listWordNotes],
   ['GET', '/notes?page=3&limit=100', () => client.listWordNotes(3, 100)],
+  ['GET', '/corpus/search?q=wachten+op', () => client.searchCorpus('wachten op')],
+  ['GET', '/corpus/search?q=wachten+op&register=spoken&limit=10&offset=20',
+    () => client.searchCorpus('wachten op', { register: 'spoken', limit: 10, offset: 20 })],
+  ['GET', '/corpus/search?q=a%2Bb+%26+c', () => client.searchCorpus('a+b & c', { register: 'all', limit: 0, offset: 0 })],
+  ['GET', '/words/7/examples', () => client.getWordExamples(7)],
+  ['GET', '/words/7/examples', () => client.getWordExamples(7, { register: 'all', limit: -1, offset: -1 })],
+  ['GET', '/words/7/examples?register=formal&limit=5&offset=10',
+    () => client.getWordExamples(7, { register: 'formal', limit: 5, offset: 10 })],
+  ['GET', '/words/7/examples?limit=5', () => client.getWordExamples(7, { limit: 5, offset: 0 })],
   ['GET', '/sentences?page=1&limit=20', client.listSentences],
   ['GET', '/sentences?page=2&limit=10', () => client.listSentences(2, 10)],
   ['POST', '/sentences', () => client.saveSentence(sentence), sentence],
@@ -119,6 +128,13 @@ it.each(routes)('%s %s matches the wire contract', async (method, path, call, bo
   expect(headers.get('Authorization')).toBe(publicRoute ? null : 'Bearer session')
   expect(headers.has('Idempotency-Key')).toBe(!!body)
   if (body) expect(headers.get('Content-Type')).toBe('application/json')
+})
+
+it('propagates corpus search and word example errors', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'invalid query' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ error: 'word not found' }, { status: 404 }))
+  await expect(client.searchCorpus('')).rejects.toMatchObject({ name: 'ApiError', status: 400, message: 'invalid query' })
+  await expect(client.getWordExamples(99)).rejects.toMatchObject({ name: 'ApiError', status: 404, message: 'word not found' })
 })
 
 it('omits null preferences from untyped input without losing false values', async () => {

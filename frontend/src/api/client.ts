@@ -1,9 +1,10 @@
 import type {
-  ArticlePracticeResult, AuthResult, CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
+  ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
+  CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
   LookupAudioResult, LookupResult, PacksManifest, PreferencesPatch, PullResult, ReviewMode,
   ReviewQueueResult, ReviewRating, ReviewResult, ReviewSessionResult, SavedSentence, SavedSentenceListResult,
-  ServerPreferences, SprintFinishInput, SprintFinishResult, StatsResult, WordFlagsPatch, WordFlagsResult,
+  ServerPreferences, SprintFinishInput, SprintFinishResult, StatsResult, WordExamplesResult, WordFlagsPatch, WordFlagsResult,
   WordListFilter, WordListResult, WordNote, WordNoteListResult,
 } from '../types/api'
 
@@ -179,6 +180,24 @@ export const saveWordNote = (wordId: number, note: string) =>
   request<WordNote>(`/words/${wordId}/note`, 'PUT', { note })
 export const listWordNotes = (page = 1, limit = 20) =>
   request<WordNoteListResult>(`/notes?page=${page}&limit=${limit}`)
+
+function corpusParams(base: Record<string, string>, options?: CorpusQueryOptions) {
+  const params = new URLSearchParams(base)
+  const { register, limit, offset } = options ?? {}
+  if (register !== undefined && register !== 'all') params.set('register', register)
+  if (limit !== undefined && limit > 0) params.set('limit', String(limit))
+  if (offset !== undefined && offset > 0) params.set('offset', String(offset))
+  return params.toString()
+}
+
+export const searchCorpus = (query: string, options?: CorpusQueryOptions) =>
+  request<CorpusSearchResult>('/corpus/search?' + corpusParams({ q: query }, options))
+
+export function getWordExamples(wordId: number, options?: CorpusQueryOptions) {
+  const qs = corpusParams({}, options)
+  return request<WordExamplesResult>(`/words/${wordId}/examples` + (qs ? '?' + qs : ''))
+}
+
 export const listSentences = (page = 1, limit = 20) =>
   request<SavedSentenceListResult>(`/sentences?page=${page}&limit=${limit}`)
 export const saveSentence = ({ nl, word_id, en, audio_url, source_type }: CreateSentenceInput) =>
