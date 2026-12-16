@@ -16,6 +16,7 @@ const paths = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm10 3-4.35-4.35',
   refresh: 'M20 11a8 8 0 0 0-14.5-4.5M4 4v5h5M4 13a8 8 0 0 0 14.5 4.5M20 20v-5h-5',
   pen: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  verb: 'M4 7h11a4 4 0 0 1 0 8H9m0 0 3-3m-3 3 3 3',
 }
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {

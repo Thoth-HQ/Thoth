@@ -9,6 +9,7 @@ import { HomePage } from './pages/HomePage'
 import { LearnPage } from './pages/LearnPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { SpellingPage } from './pages/SpellingPage'
+import { VerbPracticePage } from './pages/VerbPracticePage'
 import { LoginPage } from './pages/LoginPage'
 import { StatsPage } from './pages/StatsPage'
 import { setCacheUser } from './session/cache'
@@ -97,6 +98,7 @@ export default function App() {
         <Route path="review" element={user && <ReviewPage userId={user.id} />} />
         <Route path="practice/articles" element={user && <ArticleSprintPage userId={user.id} />} />
         <Route path="practice/spelling" element={user && <SpellingPage userId={user.id} />} />
+        <Route path="practice/verbs" element={user && <VerbPracticePage userId={user.id} />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

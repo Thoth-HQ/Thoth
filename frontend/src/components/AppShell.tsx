@@ -6,7 +6,8 @@ const destinations = [['/', 'Learn', 'book'], ['/decks', 'Content', 'decks'], ['
 
 export function AppShell() {
   const { pathname } = useLocation()
-  const inSession = pathname === '/learn' || pathname === '/review' || pathname === '/practice/articles' || pathname === '/practice/spelling'
+  const inSession = pathname === '/learn' || pathname === '/review' || pathname === '/practice/articles' ||
+    pathname === '/practice/spelling' || pathname === '/practice/verbs'
   const isPaper = pathname === '/decks' || pathname === '/stats'
   return (
     <div lang="en" className={'safe-frame isolate flex h-[100dvh] flex-col md:flex-row' + (isPaper ? ' bg-[var(--bg-paper)]' : '')}>
