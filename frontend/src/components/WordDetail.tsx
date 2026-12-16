@@ -1,8 +1,10 @@
 import { useId, useState } from 'react'
+import { getWordExamples } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { saveNote, toggleSavedSentence, useSavedSentenceId, useWordNote } from '../session/extrasStore'
 import { usePreferences } from '../session/preferences'
 import type { Word, WordExample, WordSense } from '../types/api'
+import { CorpusExamples, useCorpusFeed } from './CorpusExamples'
 import { ExampleSentence, type Lookup } from './ExampleSentence'
 import { AudioStatus } from './AudioStatus'
 import { Icon } from './Icons'
@@ -261,15 +263,41 @@ function WordNoteCard({ wordId }: { wordId: number }) {
   )
 }
 
+function WordCorpusPanel({ wordId, hasStaticExamples, onLookup }: {
+  wordId: number
+  hasStaticExamples: boolean
+  onLookup: Lookup
+}) {
+  const [open, setOpen] = useState(false)
+  const feed = useCorpusFeed(open, (register, offset) => getWordExamples(wordId, { register, limit: 6, offset }), wordId)
+  const closedLabel = hasStaticExamples ? 'More examples' : 'Examples'
+
+  return (
+    <div className={hasStaticExamples ? 'py-2' : 'py-1'}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+        className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-[var(--accent-terracotta)]">
+        <span>{open ? 'Hide examples' : closedLabel}</span>
+      </button>
+      {open && (
+        <div className="pb-2 pt-1">
+          <CorpusExamples {...feed} onRegisterChange={feed.setRegister} onRetry={feed.retry}
+            onLoadMore={feed.loadMore} onLookup={onLookup} wordId={wordId} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { onLookup: Lookup }) {
   return (
     <div className={scrollArea}>
       <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} />
       <Grammar word={word} />
       <section className="frost frost-strong rounded-md p-4"><Senses senses={word.senses} /></section>
-      {!!word.examples.length && <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">
+      <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">
         {word.examples.map(example => <WordExampleRow key={example.id} wordId={word.id} example={example} onLookup={onLookup} />)}
-      </section>}
+        <WordCorpusPanel wordId={word.id} hasStaticExamples={word.examples.length > 0} onLookup={onLookup} />
+      </section>
       <InfoCard word={word} />
       <WordNoteCard wordId={word.id} />
     </div>

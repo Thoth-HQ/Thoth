@@ -578,3 +578,42 @@ it('runs weak review mode with allow_early, explicit limit, batch preference, an
   await screen.findByText('Show answer')
   expect(request.mock.calls[2][0]).toBe('/api/review/session?limit=20')
 })
+
+it('cycles ReviewPage front examples lazily into corpus sentences without revealing English early', async () => {
+  reply({ items: [{ word, intervals }] })
+  reply({
+    word_id: 1,
+    lemma: 'wagen',
+    has_more: false,
+    items: [
+      {
+        id: 301,
+        nl: 'Ze wagen een sprong vooruit.',
+        en: 'They dare a leap forward.',
+        register: 'neutral',
+        word_count: 5,
+        highlights: ['wagen'],
+      },
+    ],
+  })
+
+  render(<MemoryRouter initialEntries={['/review']}><ReviewPage /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(screen.getByText('bel')).toBeVisible()
+  expect(request).toHaveBeenCalledOnce()
+
+  click('New example')
+  expect(screen.getByText('poging')).toBeVisible()
+  expect(screen.queryByText('We give it a try.')).toBeNull()
+  expect(request).toHaveBeenCalledOnce()
+
+  click('New example')
+  await screen.findByText('sprong')
+  expect(request.mock.calls[1][0]).toBe('/api/words/1/examples?limit=6')
+  expect(screen.getByText('wagen', { selector: 'button.font-bold' })).toBeVisible()
+  expect(screen.queryByText('They dare a leap forward.')).toBeNull()
+
+  click('New example')
+  expect(screen.getByText('bel')).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(2)
+})

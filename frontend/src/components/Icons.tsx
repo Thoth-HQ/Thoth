@@ -13,6 +13,8 @@ const paths = {
   bookmark: 'M7 4h10a1 1 0 0 1 1 1v16l-6-4-6 4V5a1 1 0 0 1 1-1Z',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7l1-8Z',
   note: 'M6 4h9l5 5v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm8 1v5h5M8 14h8M8 18h5',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm10 3-4.35-4.35',
+  refresh: 'M20 11a8 8 0 0 0-14.5-4.5M4 4v5h5M4 13a8 8 0 0 0 14.5 4.5M20 20v-5h-5',
 }
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {

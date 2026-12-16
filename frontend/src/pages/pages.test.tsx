@@ -473,3 +473,73 @@ it('manages Weak words, saved Sentences, and word Notes inside Content', async (
     body: JSON.stringify({ note: '' }),
   })])
 })
+
+it('searches corpus examples inside Content Sentences, filters by register, bookmarks, looks up words, and restores saved list', async () => {
+  reply({ items: [], total: 0, page: 1, limit: 20 })
+  reply({
+    query: 'wachten op',
+    has_more: false,
+    items: [
+      { id: 401, nl: 'We wachten op antwoord.', en: 'We wait for an answer.', register: 'formal', word_count: 4, highlights: ['wachten', 'op'] },
+    ],
+  })
+  reply({
+    query: 'wachten op',
+    has_more: false,
+    items: [
+      { id: 402, nl: 'Ik wacht op jou.', en: 'I wait for you.', register: 'spoken', word_count: 4, highlights: ['wacht', 'op'] },
+    ],
+  })
+  reply({
+    id: 88,
+    word_id: null,
+    nl: 'Ik wacht op jou.',
+    en: 'I wait for you.',
+    audio_url: null,
+    source_type: 'corpus',
+    created_at: '',
+  }, 201)
+  reply({
+    query: 'jou',
+    lemma: 'jij',
+    in_words: false,
+    entries: [{ pos: 'pron', article: null, ipa: null, senses: ['you'] }],
+  })
+  reply({
+    items: [
+      { id: 88, word_id: null, nl: 'Ik wacht op jou.', en: 'I wait for you.', audio_url: null, source_type: 'corpus', created_at: '' },
+    ],
+    total: 1,
+    page: 1,
+    limit: 20,
+  })
+
+  open('/decks?view=sentences')
+  await screen.findByText('No saved sentences yet')
+
+  fireEvent.change(screen.getByLabelText('Search Dutch examples'), { target: { value: 'wachten op' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await screen.findByText('We wait for an answer.')
+  expect(request.mock.calls[1][0]).toBe('/api/corpus/search?q=wachten+op&limit=10')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Spoken' }))
+  await screen.findByText('I wait for you.')
+  expect(request.mock.calls[2][0]).toBe('/api/corpus/search?q=wachten+op&register=spoken&limit=10')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove saved sentence' })).toHaveAttribute('aria-pressed', 'true'))
+  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+    nl: 'Ik wacht op jou.',
+    en: 'I wait for you.',
+    source_type: 'corpus',
+  })
+
+  fireEvent.click(screen.getByText('jou'))
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('you')
+  fireEvent.click(dialog.getByLabelText('Close'))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  await screen.findByText('Ik wacht op jou.')
+  expect(request.mock.calls[5][0]).toBe('/api/sentences?page=1&limit=20')
+})
