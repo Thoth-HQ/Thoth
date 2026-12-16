@@ -7,6 +7,7 @@ import (
 )
 
 type ProgressSnapshot struct {
+	SyncSeq  int64
 	WordID   int64
 	Status   string
 	DueAt    *time.Time
@@ -21,12 +22,14 @@ type WordFlagsPatch struct {
 }
 
 type WordFlagsResult struct {
+	SyncSeq    int64
 	WordID     int64
 	Status     string
 	IsFavorite bool
 }
 
 type GraduateResult struct {
+	SyncSeq          int64
 	WordID           int64
 	Status           string
 	DueAt            time.Time
@@ -36,6 +39,7 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
+	SyncSeq         int64
 	Intervals       *domainsrs.Preview
 	AlreadyReviewed bool
 	WordID          int64
@@ -43,4 +47,21 @@ type ReviewResult struct {
 	DueAt           time.Time
 	Reps            int
 	Lapses          int
+}
+
+type ProgressItem struct {
+	WordID                          int64
+	Status                          string
+	IsFavorite                      bool
+	DueAt                           *time.Time
+	Reps, Lapses, ConsecutiveLapses int
+	SyncSeq                         int64
+	UpdatedAt                       time.Time
+}
+
+func ValidatePull(sinceSeq int64, limit int) error {
+	if sinceSeq < 0 || limit < 1 || limit > 1000 {
+		return ErrInvalidInput
+	}
+	return nil
 }

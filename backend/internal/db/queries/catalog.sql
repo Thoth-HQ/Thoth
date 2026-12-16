@@ -1,18 +1,23 @@
 -- name: FindActiveDeck :one
-SELECT d.id, d.slug, d.name, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
 FROM user_deck_settings u
 JOIN decks d ON d.id = u.deck_id
-WHERE u.user_id = $1 AND u.is_active AND d.is_public = TRUE;
+WHERE u.user_id = $1 AND u.is_active AND (d.is_public OR d.owner_user_id = $1);
 
--- name: DeckExists :one
-SELECT EXISTS (SELECT 1 FROM decks WHERE is_public = TRUE AND id = sqlc.arg(deck_id));
+-- name: DeckAccessible :one
+SELECT EXISTS (
+    SELECT 1 FROM decks d
+    WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint) AND d.id = sqlc.arg(deck_id)
+);
 
 -- name: ListDecks :many
-SELECT d.id, d.slug, d.name,
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version,
        COALESCE(u.daily_new_limit, 20) AS daily_new_limit,
        COALESCE(u.daily_review_limit, 100) AS daily_review_limit,
        COALESCE(u.hide_article_before_answer, FALSE) AS hide_article_before_answer,
-       d.description, count(dw.word_id) AS total_words,
+       d.description, d.source_type,
+       (u.deck_id IS NOT NULL OR COALESCE(d.owner_user_id = sqlc.arg(user_id)::bigint, FALSE))::boolean AS in_shelf,
+       count(dw.word_id) AS total_words,
        count(*) FILTER (WHERE p.status = 'learned') AS learned_words,
        count(*) FILTER (WHERE p.status = 'mastered') AS mastered_words,
        COALESCE(u.is_active, FALSE) AS is_active
@@ -20,7 +25,7 @@ FROM decks d
 LEFT JOIN user_deck_settings u ON u.deck_id = d.id AND u.user_id = sqlc.arg(user_id)
 LEFT JOIN deck_words dw ON dw.deck_id = d.id
 LEFT JOIN user_progress p ON p.word_id = dw.word_id AND p.user_id = sqlc.arg(user_id)
-WHERE d.is_public = TRUE AND (sqlc.narg(deck_id)::bigint IS NULL OR d.id = sqlc.narg(deck_id))
+WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND (sqlc.narg(deck_id)::bigint IS NULL OR d.id = sqlc.narg(deck_id))
 GROUP BY d.id, u.user_id, u.deck_id
 ORDER BY d.id;
 
@@ -28,7 +33,8 @@ ORDER BY d.id;
 SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
        w.lemma, TRUE AS same_deck
 FROM deck_words dw JOIN words w ON w.id = dw.word_id
-WHERE dw.deck_id = $1
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint)
 ORDER BY dw.sort_order, w.id
 LIMIT 250;
 
@@ -56,6 +62,29 @@ SELECT w.id, w.lemma, w.syllables,
 FROM words w
 JOIN deck_words dw ON dw.word_id = w.id
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
-WHERE dw.deck_id = sqlc.arg(deck_id) AND (p.word_id IS NULL OR p.status = 'new')
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND (p.word_id IS NULL OR p.status = 'new')
 ORDER BY dw.sort_order, w.id
 LIMIT sqlc.arg(remaining);
+
+-- name: ListPacks :many
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, count(dw.word_id) AS word_count
+FROM decks d LEFT JOIN deck_words dw ON dw.deck_id = d.id
+WHERE d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint
+GROUP BY d.id
+ORDER BY d.is_public DESC, d.id;
+
+-- name: FindPack :one
+SELECT d.slug, d.content_version
+FROM decks d
+WHERE d.id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint);
+
+-- name: ListPackWords :many
+SELECT sqlc.embed(w), dw.section
+FROM deck_words dw JOIN words w ON w.id = dw.word_id
+JOIN decks d ON d.id = dw.deck_id
+WHERE dw.deck_id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint)
+ORDER BY dw.sort_order, w.id;
+
+-- name: ListReviewWords :many
+SELECT * FROM words WHERE id = ANY(sqlc.arg(word_ids)::bigint[]);

@@ -20,6 +20,7 @@ type Config struct {
 	SeedAdminEmail    string
 	SeedAdminPassword string
 	AudioDir          string
+	PacksDir          string
 	AzureSpeechKey    string
 	AzureSpeechRegion string
 	TTSVoice          string
@@ -43,6 +44,7 @@ func Load() (Config, error) {
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
 		SeedAdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
+		PacksDir:          env("PACKS_DIR", "./data/packs"),
 		AudioDir:          env("AUDIO_DIR", "./data/audio"),
 		AzureSpeechKey:    os.Getenv("AZURE_SPEECH_KEY"),
 		AzureSpeechRegion: env("AZURE_SPEECH_REGION", "westeurope"),

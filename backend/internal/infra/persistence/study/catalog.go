@@ -3,18 +3,22 @@ package infrastudy
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/study"
 )
 
 type CatalogRepository struct {
-	queries *sqlcdb.Queries
+	pool     *pgxpool.Pool
+	packsDir string
+	queries  *sqlcdb.Queries
 }
 
 var _ domainstudy.CatalogRepository = (*CatalogRepository)(nil)
 
-func NewCatalog(db sqlcdb.DBTX) *CatalogRepository {
-	return &CatalogRepository{queries: sqlcdb.New(db)}
+func NewCatalog(db *pgxpool.Pool, packsDir string) *CatalogRepository {
+	return &CatalogRepository{queries: sqlcdb.New(db), pool: db, packsDir: packsDir}
 }
 
 func (r *CatalogRepository) ListDecks(ctx context.Context, userID int64) ([]domainstudy.DeckSummary, error) {
@@ -29,8 +33,8 @@ func (r *CatalogRepository) ListDecks(ctx context.Context, userID int64) ([]doma
 	return decks, nil
 }
 
-func (r *CatalogRepository) DeckExists(ctx context.Context, deckID int64) (bool, error) {
-	return r.queries.DeckExists(ctx, deckID)
+func (r *CatalogRepository) DeckAccessible(ctx context.Context, userID, deckID int64) (bool, error) {
+	return r.queries.DeckAccessible(ctx, sqlcdb.DeckAccessibleParams{UserID: userID, DeckID: deckID})
 }
 
 func (r *CatalogRepository) NewDeckWords(ctx context.Context, userID, deckID int64, remaining int) ([]domainstudy.LearnQuestion, error) {
@@ -49,8 +53,8 @@ func (r *CatalogRepository) NewDeckWords(ctx context.Context, userID, deckID int
 	return questions, nil
 }
 
-func (r *CatalogRepository) Distractors(ctx context.Context, deckID int64) ([]domainstudy.Candidate, error) {
-	deck, err := r.queries.ListDeckDistractors(ctx, deckID)
+func (r *CatalogRepository) Distractors(ctx context.Context, userID, deckID int64) ([]domainstudy.Candidate, error) {
+	deck, err := r.queries.ListDeckDistractors(ctx, sqlcdb.ListDeckDistractorsParams{UserID: userID, DeckID: deckID})
 	if err != nil {
 		return nil, err
 	}

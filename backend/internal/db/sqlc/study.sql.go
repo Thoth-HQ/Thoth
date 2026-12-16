@@ -31,12 +31,55 @@ func (q *Queries) ActivateDefaultDeckIfNone(ctx context.Context, userID int64) e
 	return err
 }
 
+const activateOwnedFallbackIfNone = `-- name: ActivateOwnedFallbackIfNone :exec
+UPDATE user_deck_settings AS u
+SET is_active = TRUE, updated_at = now()
+WHERE u.user_id = $1
+  AND u.deck_id = (
+      SELECT d.id FROM decks d
+      WHERE d.owner_user_id = $1 AND d.id <> $2
+      ORDER BY d.id LIMIT 1
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM user_deck_settings a WHERE a.user_id = $1 AND a.is_active
+  )
+`
+
+type ActivateOwnedFallbackIfNoneParams struct {
+	UserID     int64
+	ExcludedID int64
+}
+
+func (q *Queries) ActivateOwnedFallbackIfNone(ctx context.Context, arg ActivateOwnedFallbackIfNoneParams) error {
+	_, err := q.db.Exec(ctx, activateOwnedFallbackIfNone, arg.UserID, arg.ExcludedID)
+	return err
+}
+
+const bumpDeckVersion = `-- name: BumpDeckVersion :one
+UPDATE decks SET content_version = content_version + 1
+WHERE id = $1 AND owner_user_id = $2::bigint
+RETURNING content_version
+`
+
+type BumpDeckVersionParams struct {
+	DeckID int64
+	UserID int64
+}
+
+func (q *Queries) BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error) {
+	row := q.db.QueryRow(ctx, bumpDeckVersion, arg.DeckID, arg.UserID)
+	var content_version int32
+	err := row.Scan(&content_version)
+	return content_version, err
+}
+
 const countFavoriteWords = `-- name: CountFavoriteWords :one
 SELECT count(*)
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.is_favorite = TRUE
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 `
 
@@ -55,9 +98,9 @@ func (q *Queries) CountFavoriteWords(ctx context.Context, arg CountFavoriteWords
 const countHomeBounded = `-- name: CountHomeBounded :one
 SELECT
     (SELECT count(*) FROM (
-        SELECT 1 FROM deck_words dw
+        SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
         LEFT JOIN user_progress up ON up.word_id = dw.word_id AND up.user_id = $1
-        WHERE dw.deck_id = $2 AND COALESCE(up.status, 'new') = 'new'
+        WHERE dw.deck_id = $2 AND (d.is_public OR d.owner_user_id = $1) AND COALESCE(up.status, 'new') = 'new'
         LIMIT $3
     ) n) AS learn_remaining,
     (SELECT count(*) FROM (
@@ -98,7 +141,8 @@ SELECT count(*)
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.status = 'learned'
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 `
 
@@ -119,7 +163,8 @@ SELECT count(*)
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.status = 'mastered'
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 `
 
@@ -133,6 +178,34 @@ func (q *Queries) CountMasteredWords(ctx context.Context, arg CountMasteredWords
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createCustomDeck = `-- name: CreateCustomDeck :one
+INSERT INTO decks (slug, name, description, level, is_public, owner_user_id, series, source_type)
+VALUES ($1, $2, $3, $4, FALSE,
+        $5::bigint, 'user-custom', 'user')
+RETURNING id
+`
+
+type CreateCustomDeckParams struct {
+	Slug        string
+	Name        string
+	Description string
+	Level       string
+	UserID      int64
+}
+
+func (q *Queries) CreateCustomDeck(ctx context.Context, arg CreateCustomDeckParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createCustomDeck,
+		arg.Slug,
+		arg.Name,
+		arg.Description,
+		arg.Level,
+		arg.UserID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const deactivateOtherDecks = `-- name: DeactivateOtherDecks :exec
@@ -151,6 +224,36 @@ func (q *Queries) DeactivateOtherDecks(ctx context.Context, arg DeactivateOtherD
 	return err
 }
 
+const deleteCustomDeck = `-- name: DeleteCustomDeck :exec
+DELETE FROM decks WHERE id = $1 AND owner_user_id = $2::bigint
+`
+
+type DeleteCustomDeckParams struct {
+	DeckID int64
+	UserID int64
+}
+
+func (q *Queries) DeleteCustomDeck(ctx context.Context, arg DeleteCustomDeckParams) error {
+	_, err := q.db.Exec(ctx, deleteCustomDeck, arg.DeckID, arg.UserID)
+	return err
+}
+
+const deleteDeckWord = `-- name: DeleteDeckWord :one
+DELETE FROM deck_words WHERE deck_id = $1 AND word_id = $2 RETURNING word_id
+`
+
+type DeleteDeckWordParams struct {
+	DeckID int64
+	WordID int64
+}
+
+func (q *Queries) DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteDeckWord, arg.DeckID, arg.WordID)
+	var word_id int64
+	err := row.Scan(&word_id)
+	return word_id, err
+}
+
 const ensureUserProgress = `-- name: EnsureUserProgress :exec
 INSERT INTO user_progress (user_id, word_id, status)
 VALUES ($1, $2, 'new')
@@ -165,6 +268,31 @@ type EnsureUserProgressParams struct {
 func (q *Queries) EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error {
 	_, err := q.db.Exec(ctx, ensureUserProgress, arg.UserID, arg.WordID)
 	return err
+}
+
+const findDeckMembership = `-- name: FindDeckMembership :one
+SELECT d.owner_user_id, d.content_version, COALESCE(u.is_active, FALSE) AS is_active
+FROM decks d LEFT JOIN user_deck_settings u ON u.deck_id = d.id AND u.user_id = $1
+WHERE d.id = $2 AND (d.is_public OR d.owner_user_id = $1)
+FOR NO KEY UPDATE OF d
+`
+
+type FindDeckMembershipParams struct {
+	UserID int64
+	DeckID int64
+}
+
+type FindDeckMembershipRow struct {
+	OwnerUserID    *int64
+	ContentVersion int32
+	IsActive       bool
+}
+
+func (q *Queries) FindDeckMembership(ctx context.Context, arg FindDeckMembershipParams) (FindDeckMembershipRow, error) {
+	row := q.db.QueryRow(ctx, findDeckMembership, arg.UserID, arg.DeckID)
+	var i FindDeckMembershipRow
+	err := row.Scan(&i.OwnerUserID, &i.ContentVersion, &i.IsActive)
+	return i, err
 }
 
 const findStudyOperation = `-- name: FindStudyOperation :one
@@ -430,7 +558,8 @@ SELECT w.id, w.lemma, w.syllables,
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.is_favorite = TRUE
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 ORDER BY p.updated_at DESC, w.id
 LIMIT $4 OFFSET $3::bigint
@@ -530,7 +659,8 @@ SELECT w.id, w.lemma, w.syllables,
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.status = 'learned'
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 ORDER BY p.updated_at DESC, w.id
 LIMIT $4 OFFSET $3::bigint
@@ -630,7 +760,8 @@ SELECT w.id, w.lemma, w.syllables,
 FROM user_progress p JOIN words w ON w.id = p.word_id
 WHERE p.user_id = $1 AND p.status = 'mastered'
   AND ($2::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw WHERE dw.word_id = w.id AND dw.deck_id = $2
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
   ))
 ORDER BY p.updated_at DESC, w.id
 LIMIT $4 OFFSET $3::bigint
@@ -731,25 +862,17 @@ WITH latest AS (
     WHERE p.user_id = $1 AND p.status = 'learned'
       AND (p.due_at <= $5::timestamptz OR l.rating = 'again')
       AND ($6::bigint IS NULL OR EXISTS (
-          SELECT 1 FROM deck_words dw WHERE dw.word_id = p.word_id AND dw.deck_id = $6
+          SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+          WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = p.word_id AND dw.deck_id = $6
       ))
 ), queue AS (
     (SELECT word_id FROM eligible WHERE NOT retest ORDER BY due_at, word_id LIMIT $7)
     UNION ALL
     SELECT word_id FROM eligible WHERE retest
 )
-SELECT w.id, w.lemma, w.syllables,
-       COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
-       w.is_reflexive, w.ipa, COALESCE(w.pos, '') AS pos,
-       COALESCE(NULLIF(w.poses, 'null'::jsonb), '[]'::jsonb)::jsonb AS poses,
-       w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations,
-       w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
-       COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
-       p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses,
-       p.fsrs_card
-FROM queue q JOIN words w ON w.id = q.word_id
-JOIN user_progress p ON p.user_id = $1 AND p.word_id = q.word_id
-ORDER BY p.due_at, w.id
+SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
+FROM queue q JOIN user_progress p ON p.user_id = $1 AND p.word_id = q.word_id
+ORDER BY p.due_at, p.word_id
 LIMIT $2
 `
 
@@ -764,30 +887,13 @@ type ListReviewQueueParams struct {
 }
 
 type ListReviewQueueRow struct {
-	ID           int64
-	Lemma        string
-	Syllables    *string
-	Variants     json.RawMessage
-	IsReflexive  bool
-	IPA          *string
-	POS          string
-	Poses        json.RawMessage
-	Article      *string
-	Plural       *string
-	Conjugations json.RawMessage
-	Senses       json.RawMessage
-	Examples     json.RawMessage
-	Collocations json.RawMessage
-	Derivatives  json.RawMessage
-	Morphology   json.RawMessage
-	Synonyms     json.RawMessage
-	AudioWordURL *string
-	Status       string
-	IsFavorite   bool
-	DueAt        *time.Time
-	Reps         int32
-	Lapses       int32
-	FSRSCard     json.RawMessage
+	WordID     int64
+	FSRSCard   json.RawMessage
+	Status     string
+	IsFavorite bool
+	DueAt      *time.Time
+	Reps       int32
+	Lapses     int32
 }
 
 func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error) {
@@ -808,30 +914,13 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 	for rows.Next() {
 		var i ListReviewQueueRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Lemma,
-			&i.Syllables,
-			&i.Variants,
-			&i.IsReflexive,
-			&i.IPA,
-			&i.POS,
-			&i.Poses,
-			&i.Article,
-			&i.Plural,
-			&i.Conjugations,
-			&i.Senses,
-			&i.Examples,
-			&i.Collocations,
-			&i.Derivatives,
-			&i.Morphology,
-			&i.Synonyms,
-			&i.AudioWordURL,
+			&i.WordID,
+			&i.FSRSCard,
 			&i.Status,
 			&i.IsFavorite,
 			&i.DueAt,
 			&i.Reps,
 			&i.Lapses,
-			&i.FSRSCard,
 		); err != nil {
 			return nil, err
 		}
@@ -891,7 +980,7 @@ func (q *Queries) LockUserProgressForFlags(ctx context.Context, arg LockUserProg
 }
 
 const lockUserProgressForGraduate = `-- name: LockUserProgressForGraduate :one
-SELECT status, due_at, reps, lapses
+SELECT status, due_at, reps, lapses, sync_seq
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE
@@ -903,10 +992,11 @@ type LockUserProgressForGraduateParams struct {
 }
 
 type LockUserProgressForGraduateRow struct {
-	Status string
-	DueAt  *time.Time
-	Reps   int32
-	Lapses int32
+	Status  string
+	DueAt   *time.Time
+	Reps    int32
+	Lapses  int32
+	SyncSeq int64
 }
 
 func (q *Queries) LockUserProgressForGraduate(ctx context.Context, arg LockUserProgressForGraduateParams) (LockUserProgressForGraduateRow, error) {
@@ -917,12 +1007,13 @@ func (q *Queries) LockUserProgressForGraduate(ctx context.Context, arg LockUserP
 		&i.DueAt,
 		&i.Reps,
 		&i.Lapses,
+		&i.SyncSeq,
 	)
 	return i, err
 }
 
 const lockUserProgressForReview = `-- name: LockUserProgressForReview :one
-SELECT status, fsrs_card, due_at, reps, lapses
+SELECT status, fsrs_card, due_at, reps, lapses, sync_seq
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE
@@ -939,6 +1030,7 @@ type LockUserProgressForReviewRow struct {
 	DueAt    *time.Time
 	Reps     int32
 	Lapses   int32
+	SyncSeq  int64
 }
 
 func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserProgressForReviewParams) (LockUserProgressForReviewRow, error) {
@@ -950,16 +1042,90 @@ func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserPro
 		&i.DueAt,
 		&i.Reps,
 		&i.Lapses,
+		&i.SyncSeq,
 	)
 	return i, err
 }
 
-const updateProgressScheduled = `-- name: UpdateProgressScheduled :exec
+const pullProgress = `-- name: PullProgress :many
+SELECT word_id, status, is_favorite, due_at, reps, lapses, consecutive_lapses, sync_seq, updated_at
+FROM user_progress
+WHERE user_id = $1 AND sync_seq > 0 AND sync_seq > $2
+ORDER BY sync_seq
+LIMIT $3
+`
+
+type PullProgressParams struct {
+	UserID   int64
+	SinceSeq int64
+	PageSize int32
+}
+
+type PullProgressRow struct {
+	WordID            int64
+	Status            string
+	IsFavorite        bool
+	DueAt             *time.Time
+	Reps              int32
+	Lapses            int32
+	ConsecutiveLapses int32
+	SyncSeq           int64
+	UpdatedAt         time.Time
+}
+
+func (q *Queries) PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error) {
+	rows, err := q.db.Query(ctx, pullProgress, arg.UserID, arg.SinceSeq, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullProgressRow{}
+	for rows.Next() {
+		var i PullProgressRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Status,
+			&i.IsFavorite,
+			&i.DueAt,
+			&i.Reps,
+			&i.Lapses,
+			&i.ConsecutiveLapses,
+			&i.SyncSeq,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeShelfDeck = `-- name: RemoveShelfDeck :exec
+DELETE FROM user_deck_settings WHERE user_id = $1 AND deck_id = $2
+`
+
+type RemoveShelfDeckParams struct {
+	UserID int64
+	DeckID int64
+}
+
+func (q *Queries) RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error {
+	_, err := q.db.Exec(ctx, removeShelfDeck, arg.UserID, arg.DeckID)
+	return err
+}
+
+const updateProgressScheduled = `-- name: UpdateProgressScheduled :one
 UPDATE user_progress
 SET status = 'learned', fsrs_card = $1, due_at = $2::timestamptz,
     reps = $3, lapses = $4,
-    last_review_at = $5::timestamptz, updated_at = $5
-WHERE user_id = $6 AND word_id = $7
+    consecutive_lapses = CASE WHEN $5::boolean THEN consecutive_lapses + 1 ELSE 0 END,
+    sync_seq = nextval('user_progress_sync_seq'),
+    last_review_at = $6::timestamptz, updated_at = $6
+WHERE user_id = $7 AND word_id = $8
+RETURNING sync_seq
 `
 
 type UpdateProgressScheduledParams struct {
@@ -967,30 +1133,34 @@ type UpdateProgressScheduledParams struct {
 	DueAt      time.Time
 	Reps       int32
 	Lapses     int32
+	IsLapse    bool
 	OccurredAt time.Time
 	UserID     int64
 	WordID     int64
 }
 
-func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) error {
-	_, err := q.db.Exec(ctx, updateProgressScheduled,
+func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateProgressScheduled,
 		arg.FSRSCard,
 		arg.DueAt,
 		arg.Reps,
 		arg.Lapses,
+		arg.IsLapse,
 		arg.OccurredAt,
 		arg.UserID,
 		arg.WordID,
 	)
-	return err
+	var sync_seq int64
+	err := row.Scan(&sync_seq)
+	return sync_seq, err
 }
 
 const updateWordFlags = `-- name: UpdateWordFlags :one
 UPDATE user_progress
 SET status = $1, is_favorite = COALESCE($2::boolean, is_favorite),
-    updated_at = $3
+    sync_seq = nextval('user_progress_sync_seq'), updated_at = $3
 WHERE user_id = $4 AND word_id = $5
-RETURNING word_id, is_favorite
+RETURNING word_id, is_favorite, sync_seq
 `
 
 type UpdateWordFlagsParams struct {
@@ -1004,6 +1174,7 @@ type UpdateWordFlagsParams struct {
 type UpdateWordFlagsRow struct {
 	WordID     int64
 	IsFavorite bool
+	SyncSeq    int64
 }
 
 func (q *Queries) UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error) {
@@ -1015,7 +1186,7 @@ func (q *Queries) UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams
 		arg.WordID,
 	)
 	var i UpdateWordFlagsRow
-	err := row.Scan(&i.WordID, &i.IsFavorite)
+	err := row.Scan(&i.WordID, &i.IsFavorite, &i.SyncSeq)
 	return i, err
 }
 
@@ -1043,6 +1214,29 @@ func (q *Queries) UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckin
 		arg.ReviewedCount,
 	)
 	return err
+}
+
+const upsertDeckWord = `-- name: UpsertDeckWord :execrows
+INSERT INTO deck_words (deck_id, word_id, sort_order, section)
+VALUES ($1, $2,
+        COALESCE((SELECT max(dw.sort_order) FROM deck_words dw WHERE dw.deck_id = $1), 0) + 1,
+        $3)
+ON CONFLICT (deck_id, word_id) DO UPDATE SET section = EXCLUDED.section
+WHERE deck_words.section IS DISTINCT FROM EXCLUDED.section
+`
+
+type UpsertDeckWordParams struct {
+	DeckID  int64
+	WordID  int64
+	Section string
+}
+
+func (q *Queries) UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertDeckWord, arg.DeckID, arg.WordID, arg.Section)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertUserDeckSettings = `-- name: UpsertUserDeckSettings :exec

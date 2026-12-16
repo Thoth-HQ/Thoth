@@ -39,10 +39,7 @@ func lockSettings(ctx context.Context, q *sqlcdb.Queries, userID int64) (domains
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return activeDeck(row), err
 	}
-	if err := q.InsertDefaultActiveDeck(ctx, userID); err != nil {
-		return domainstudy.ActiveDeck{}, err
-	}
-	if err := q.ActivateDefaultDeckIfNone(ctx, userID); err != nil {
+	if err := activateFallback(ctx, q, userID, 0); err != nil {
 		return domainstudy.ActiveDeck{}, err
 	}
 	row, err = q.FindActiveDeck(ctx, userID)
@@ -69,16 +66,16 @@ func (r *ProgressRepository) EnsureActiveDeck(ctx context.Context, userID int64)
 func (r *ProgressRepository) UpdateDeckSettings(ctx context.Context, userID, deckID int64, p domainstudy.DeckSettingsPatch) (domainstudy.DeckSummary, error) {
 	var result domainstudy.DeckSummary
 	err := r.transaction(ctx, func(q *sqlcdb.Queries) error {
-		exists, err := q.DeckExists(ctx, deckID)
+		active, err := lockSettings(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		exists, err := q.DeckAccessible(ctx, sqlcdb.DeckAccessibleParams{UserID: userID, DeckID: deckID})
 		if err != nil {
 			return err
 		}
 		if !exists {
 			return domainstudy.ErrNotFound
-		}
-		active, err := lockSettings(ctx, q, userID)
-		if err != nil {
-			return err
 		}
 		if p.IsActive != nil {
 			if !*p.IsActive && active.ID == deckID {
@@ -97,15 +94,8 @@ func (r *ProgressRepository) UpdateDeckSettings(ctx context.Context, userID, dec
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListDecks(ctx, sqlcdb.ListDecksParams{UserID: userID, DeckID: &deckID})
-		if err != nil {
-			return err
-		}
-		if len(rows) != 1 {
-			return domainstudy.ErrNotFound
-		}
-		result = deckSummary(rows[0])
-		return nil
+		result, err = loadDeckSummary(ctx, q, userID, deckID)
+		return err
 	})
 	return result, err
 }
@@ -148,7 +138,7 @@ func (r *ProgressRepository) UpdateWordFlags(ctx context.Context, userID, wordID
 		if err != nil {
 			return err
 		}
-		result = domainstudy.WordFlagsResult{WordID: row.WordID, Status: status, IsFavorite: row.IsFavorite}
+		result = domainstudy.WordFlagsResult{WordID: row.WordID, Status: status, IsFavorite: row.IsFavorite, SyncSeq: row.SyncSeq}
 		return nil
 	})
 	return result, err
@@ -201,7 +191,7 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 		if err != nil {
 			return err
 		}
-		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, Reps: int(row.Reps), Lapses: int(row.Lapses)}
+		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
 		var learned int
 		if state.Status == "new" {
 			checkin, err := today(ctx, q, op.UserID, op.Day.Date)
@@ -218,7 +208,8 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 		if next == nil {
 			return nil
 		}
-		return record(ctx, q, op, *next, "learn", 1, 0)
+		response.SyncSeq, err = record(ctx, q, op, *next, "learn", 1, 0)
+		return err
 	})
 	return domainstudy.GraduateResult(response), err
 }
@@ -236,7 +227,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if err != nil {
 			return err
 		}
-		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, CardJSON: row.FSRSCard, Reps: int(row.Reps), Lapses: int(row.Lapses)}
+		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, CardJSON: row.FSRSCard, Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
 		raw, err := q.GetLatestSameDayReviewRating(ctx, sqlcdb.GetLatestSameDayReviewRatingParams{
 			UserID: op.UserID, WordID: op.WordID, DayStart: op.Day.Start, DayEnd: op.Day.End,
 		})
@@ -258,33 +249,34 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if latest == nil {
 			reviewed = 1
 		}
-		return record(ctx, q, op, *next, "review", 0, reviewed)
+		response.SyncSeq, err = record(ctx, q, op, *next, "review", 0, reviewed)
+		return err
 	})
 	return response.result(), err
 }
 
-func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) error {
+func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (int64, error) {
 	if next.Reps > math.MaxInt32 || next.Lapses > math.MaxInt32 {
-		return domainsrs.ErrInvalidCard
+		return 0, domainsrs.ErrInvalidCard
 	}
 	var date pgtype.Date
 	if err := date.Scan(op.Day.Date); err != nil {
-		return err
+		return 0, err
 	}
-	err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
+	seq, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
 		UserID: op.UserID, WordID: op.WordID, FSRSCard: next.CardJSON, DueAt: next.DueAt,
-		Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
+		IsLapse: mode == "review" && next.Rating == domainsrs.RatingAgain, Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	err = q.InsertReviewLog(ctx, sqlcdb.InsertReviewLogParams{
 		UserID: op.UserID, WordID: op.WordID, Mode: mode, Rating: string(next.Rating), ReviewedAt: op.OccurredAt,
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return q.UpsertDailyCheckin(ctx, sqlcdb.UpsertDailyCheckinParams{
+	return seq, q.UpsertDailyCheckin(ctx, sqlcdb.UpsertDailyCheckinParams{
 		UserID: op.UserID, CheckinDate: date, LearnedCount: learned, ReviewedCount: reviewed,
 	})
 }
@@ -299,11 +291,34 @@ func (r *ProgressRepository) ReviewQueue(ctx context.Context, query domainstudy.
 	}
 	queue := make([]domainstudy.ReviewCandidate, len(rows))
 	for i, row := range rows {
-		word, err := mapWord(reviewWordRow(row))
+		queue[i] = domainstudy.ReviewCandidate{Word: domainstudy.Word{ID: row.WordID}, CardJSON: row.FSRSCard}
+	}
+	if query.Compact || len(rows) == 0 {
+		return queue, nil
+	}
+	ids := make([]int64, len(rows))
+	positions := make(map[int64]int, len(rows))
+	for i, row := range rows {
+		ids[i] = row.WordID
+		positions[row.WordID] = i
+	}
+	words, err := r.queries.ListReviewWords(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(words) != len(rows) {
+		return nil, domainstudy.ErrNotFound
+	}
+	for _, raw := range words {
+		word, err := lexicalWord(raw)
 		if err != nil {
 			return nil, err
 		}
-		queue[i] = domainstudy.ReviewCandidate{Word: word, CardJSON: row.FSRSCard}
+		i := positions[word.ID]
+		row := rows[i]
+		word.Status, word.IsFavorite, word.DueAt = row.Status, row.IsFavorite, row.DueAt
+		word.Reps, word.Lapses = int(row.Reps), int(row.Lapses)
+		queue[i].Word = word
 	}
 	return queue, nil
 }
@@ -387,4 +402,17 @@ func (r *ProgressRepository) Checkins(ctx context.Context, userID int64, date st
 func (r *ProgressRepository) Totals(ctx context.Context, userID int64) (domainstudy.Totals, error) {
 	row, err := r.queries.GetProgressTotals(ctx, userID)
 	return domainstudy.Totals{Learned: int(row.Learned), Mastered: int(row.Mastered), Favorites: int(row.Favorites)}, err
+}
+
+func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq int64, limit int) ([]domainstudy.ProgressItem, error) {
+	rows, err := r.queries.PullProgress(ctx, sqlcdb.PullProgressParams{UserID: userID, SinceSeq: sinceSeq, PageSize: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]domainstudy.ProgressItem, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.ProgressItem{WordID: row.WordID, Status: row.Status, IsFavorite: row.IsFavorite, DueAt: row.DueAt,
+			Reps: int(row.Reps), Lapses: int(row.Lapses), ConsecutiveLapses: int(row.ConsecutiveLapses), SyncSeq: row.SyncSeq, UpdatedAt: row.UpdatedAt}
+	}
+	return items, nil
 }

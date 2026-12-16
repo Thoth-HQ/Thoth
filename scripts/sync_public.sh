@@ -5,10 +5,10 @@ umask 077
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 default_compose='-f deploy/docker-compose.yml'
 csv=(decks.csv words.csv deck_words_natural.csv dict_entries.csv dict_forms.csv)
-decks='slug,name,description,is_public'
+decks='slug,name,description,is_public,series,level,source_type,content_version'
 words='lemma,syllables,variants,is_reflexive,ipa,pos,poses,article,plural,conjugations,senses,examples,collocations,derivatives,morphology,synonyms,audio_word_url'
 entries='lemma,ipa,pos,article,en_meaning,entries'
-headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order' "$entries" 'form,lemma')
+headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order,section' "$entries" 'form,lemma')
 
 usage() {
     cat <<'HELP'
@@ -23,15 +23,18 @@ Remote options:
   --compose-files STR  One or more "-f FILE" pairs (default "-f deploy/docker-compose.yml")
   --env-file PATH      Relative to the remote repository (default .env)
   --audio-dir PATH     Local audio source (default data/audio under the repository)
+  --packs-dir PATH     Local public packs (default data/packs under the repository)
   --skip-backup        Omit the remote database backup
   --skip-audio         Omit audio transfer
+  --skip-packs         Omit pack transfer
 
 LOCAL_DATABASE_URL and TARGET_DATABASE_URL select direct psql connections.
 Otherwise Compose paths are relative to the repository. Export uses LOCAL_COMPOSE_FILE
 (default deploy/docker-compose.dev.yml). Apply uses TARGET_COMPOSE_FILES (as above).
 Each side accepts LOCAL_ or TARGET_ prefixed ENV_FILE (.env), SERVICE (thoth-db)
 and PROJECT_NAME (optional). The env file supplies POSTGRES_USER and POSTGRES_DB.
-Apply replaces membership only for exported decks. Audio sync never deletes files.
+Apply replaces membership only for exported public decks. Audio and pack sync never
+delete files. Transfer packs only when source and target deck and word IDs match.
 HELP
 }
 
@@ -119,9 +122,9 @@ export_bundle() {
     cat > "$work/export.sql" <<SQL
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path = pg_catalog, public;
-\copy (SELECT $decks FROM decks ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT $decks FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $words FROM words ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
-\copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order, dw.section FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id WHERE d.is_public = TRUE AND d.owner_user_id IS NULL ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $entries FROM dict_entries ORDER BY lemma) TO 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT form, lemma FROM dict_forms ORDER BY form, lemma) TO 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
 COMMIT;
@@ -153,7 +156,7 @@ BEGIN ISOLATION LEVEL REPEATABLE READ;
 SET LOCAL search_path = pg_catalog, public;
 CREATE TEMP TABLE stg_decks ON COMMIT DROP AS SELECT $decks FROM decks WITH NO DATA;
 CREATE TEMP TABLE stg_words ON COMMIT DROP AS SELECT $words FROM words WITH NO DATA;
-CREATE TEMP TABLE stg_deck_words (deck_slug text, word_lemma text, sort_order integer) ON COMMIT DROP;
+CREATE TEMP TABLE stg_deck_words (deck_slug text, word_lemma text, sort_order integer, section text) ON COMMIT DROP;
 CREATE TEMP TABLE stg_dict_entries ON COMMIT DROP AS SELECT $entries FROM dict_entries WITH NO DATA;
 CREATE TEMP TABLE stg_dict_forms ON COMMIT DROP AS SELECT form, lemma FROM dict_forms WITH NO DATA;
 \copy stg_decks FROM 'decks.csv' WITH (FORMAT csv, HEADER true)
@@ -164,6 +167,19 @@ CREATE TEMP TABLE stg_dict_forms ON COMMIT DROP AS SELECT form, lemma FROM dict_
 
 CREATE TEMP TABLE pre_words ON COMMIT DROP AS SELECT lemma, id FROM words;
 CREATE TEMP TABLE pre_decks ON COMMIT DROP AS SELECT slug, id FROM decks;
+CREATE TEMP TABLE pre_private_decks ON COMMIT DROP AS
+SELECT id, slug, owner_user_id, content_version FROM decks
+WHERE is_public = FALSE OR owner_user_id IS NOT NULL;
+DO \$\$
+BEGIN
+    IF EXISTS (SELECT 1 FROM stg_decks WHERE is_public IS NOT TRUE) THEN
+        RAISE EXCEPTION 'Bundle contains a non-public deck';
+    END IF;
+    IF EXISTS (SELECT 1 FROM stg_decks JOIN pre_private_decks USING (slug)) THEN
+        RAISE EXCEPTION 'Public deck slug conflicts with a private deck';
+    END IF;
+END \$\$;
+
 CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('decks',              false, (SELECT count(*) FROM decks)),
     ('words',              false, (SELECT count(*) FROM words)),
@@ -173,13 +189,17 @@ CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('users',              true,  (SELECT count(*) FROM users)),
     ('user_deck_settings', true,  (SELECT count(*) FROM user_deck_settings)),
     ('user_progress',      true,  (SELECT count(*) FROM user_progress)),
+    ('study_operations',   true,  (SELECT count(*) FROM study_operations)),
     ('review_logs',        true,  (SELECT count(*) FROM review_logs)),
     ('daily_checkins',     true,  (SELECT count(*) FROM daily_checkins));
 CREATE TEMP TABLE pre_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
 
 INSERT INTO decks ($decks) SELECT * FROM stg_decks
 ON CONFLICT (slug) DO UPDATE SET
-    name = EXCLUDED.name, description = EXCLUDED.description, is_public = EXCLUDED.is_public;
+    name = EXCLUDED.name, description = EXCLUDED.description, is_public = EXCLUDED.is_public,
+    series = EXCLUDED.series, level = EXCLUDED.level, source_type = EXCLUDED.source_type,
+    content_version = EXCLUDED.content_version
+WHERE decks.owner_user_id IS NULL AND decks.is_public = TRUE;
 
 INSERT INTO words ($words) SELECT * FROM stg_words
 ON CONFLICT (lemma) DO UPDATE SET
@@ -191,22 +211,24 @@ ON CONFLICT (lemma) DO UPDATE SET
 
 -- 缺失源键时由非空约束中止事务，防止关联被静默丢弃。
 CREATE TEMP TABLE synced_links (
-    deck_id bigint, word_id bigint, sort_order integer NOT NULL, PRIMARY KEY (deck_id, word_id)
+    deck_id bigint, word_id bigint, sort_order integer NOT NULL, section text NOT NULL,
+    PRIMARY KEY (deck_id, word_id)
 ) ON COMMIT DROP;
 INSERT INTO synced_links
-SELECT d.id, w.id, s.sort_order FROM stg_deck_words s
+SELECT d.id, w.id, s.sort_order, s.section FROM stg_deck_words s
 LEFT JOIN stg_decks sd ON sd.slug = s.deck_slug
 LEFT JOIN stg_words sw ON sw.lemma = s.word_lemma
-LEFT JOIN decks d ON d.slug = sd.slug
+LEFT JOIN decks d ON d.slug = sd.slug AND d.is_public = TRUE AND d.owner_user_id IS NULL
 LEFT JOIN words w ON w.lemma = sw.lemma;
 
 DELETE FROM deck_words dw
 USING decks d, stg_decks s
 WHERE dw.deck_id = d.id AND d.slug = s.slug
+  AND d.is_public = TRUE AND d.owner_user_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM synced_links l WHERE l.deck_id = dw.deck_id AND l.word_id = dw.word_id);
-INSERT INTO deck_words (deck_id, word_id, sort_order) SELECT * FROM synced_links
-ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order
-WHERE deck_words.sort_order IS DISTINCT FROM EXCLUDED.sort_order;
+INSERT INTO deck_words (deck_id, word_id, sort_order, section) SELECT * FROM synced_links
+ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order, section = EXCLUDED.section
+WHERE (deck_words.sort_order, deck_words.section) IS DISTINCT FROM (EXCLUDED.sort_order, EXCLUDED.section);
 
 INSERT INTO dict_entries ($entries) SELECT * FROM stg_dict_entries
 ON CONFLICT (lemma) DO UPDATE SET
@@ -227,6 +249,16 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pre_decks p WHERE NOT EXISTS
                (SELECT 1 FROM decks d WHERE d.slug = p.slug AND d.id = p.id)) THEN
         RAISE EXCEPTION 'Existing deck ID changed or disappeared';
+    END IF;
+    IF (SELECT count(*) FROM pre_private_decks) <>
+       (SELECT count(*) FROM decks WHERE is_public = FALSE OR owner_user_id IS NOT NULL)
+       OR EXISTS (
+           SELECT * FROM pre_private_decks
+           EXCEPT
+           SELECT id, slug, owner_user_id, content_version FROM decks
+           WHERE is_public = FALSE OR owner_user_id IS NOT NULL
+       ) THEN
+        RAISE EXCEPTION 'Private deck changed, appeared or disappeared';
     END IF;
     IF EXISTS (SELECT 1 FROM pre_counts p JOIN post_counts q USING (table_name)
                WHERE p.user_data AND p.n <> q.n) THEN
@@ -251,12 +283,13 @@ cleanup() {
 
 sync_remote() {
     local host= remote_path= port=22 files=$default_compose env_file=.env audio_dir="$root/data/audio"
-    local backup=true audio=true tmp
+    local packs_dir="$root/data/packs" backup=true audio=true packs=true tmp
     while (( $# )); do
         case $1 in
             --skip-backup) backup=false; shift; continue ;;
             --skip-audio) audio=false; shift; continue ;;
-            --host|--remote-path|--port|--compose-files|--env-file|--audio-dir)
+            --skip-packs) packs=false; shift; continue ;;
+            --host|--remote-path|--port|--compose-files|--env-file|--audio-dir|--packs-dir)
                 [[ -n ${2:-} ]] || die "Missing value for $1" ;;
             *) die "Unknown option: $1" ;;
         esac
@@ -267,6 +300,7 @@ sync_remote() {
             --compose-files) files=$2 ;;
             --env-file) env_file=$2 ;;
             --audio-dir) audio_dir=$2 ;;
+            --packs-dir) packs_dir=$2 ;;
         esac
         shift 2
     done
@@ -287,12 +321,15 @@ sync_remote() {
     if "$audio"; then
         rsync -avz -e "$transport" -- "$audio_dir/" "$host:$remote_path/data/audio/"
     fi
-
     tmp=$("${ssh_cmd[@]}" 'mktemp -d /tmp/thoth-sync.XXXXXXXXXX')
     [[ $tmp =~ ^/tmp/thoth-sync\.[[:alnum:]]{10}$ ]] || die 'Unexpected remote temporary path'
     remote_tmp=$tmp
     (cd "$work" && rsync -avz -e "$transport" -- "${csv[@]}" manifest.sha256 "$host:$remote_tmp/")
     "${ssh_cmd[@]}" "cd '$remote_path' && TARGET_COMPOSE_FILES='$files' TARGET_ENV_FILE='$env_file' bash '$remote_path/scripts/sync_public.sh' --apply '$remote_tmp'"
+
+    if "$packs" && [[ -d $packs_dir ]] && compgen -G "$packs_dir/*" >/dev/null; then
+        rsync -avz -e "$transport" -- "$packs_dir/" "$host:$remote_path/data/packs/"
+    fi
 }
 
 case ${1:-} in
