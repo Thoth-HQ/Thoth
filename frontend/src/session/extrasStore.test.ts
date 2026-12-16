@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
-  getCachedWordNote, getSavedSentenceId, removeSavedSentenceLocal, saveNote, setExtrasUser,
+  ensureUserExtrasSynced, getCachedWordNote, getSavedSentenceId, removeSavedSentenceLocal, saveNote, setExtrasUser,
   setWordNoteLocal, syncUserExtras, toggleSavedSentence, useSavedSentenceId, useWordNote,
 } from './extrasStore'
 
@@ -140,4 +140,21 @@ it('drops late sentence removals after switching user', async () => {
   finish(Response.json({ deleted: true }))
   await pending
   expect(getSavedSentenceId(sentence.nl)).toBe(21)
+})
+
+it('ensureUserExtrasSynced fetches once per user session and resets after switching users', async () => {
+  mockLists()
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(getCachedWordNote(8)).toBe('plural')
+  expect(getSavedSentenceId(sentence.nl)).toBe(21)
+
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(2)
+
+  setExtrasUser(2)
+  request.mockResolvedValueOnce(Response.json({ items: [] })).mockResolvedValueOnce(Response.json({ items: [] }))
+  await ensureUserExtrasSynced(2)
+  expect(request).toHaveBeenCalledTimes(4)
+  expect(getCachedWordNote(8)).toBe('')
 })

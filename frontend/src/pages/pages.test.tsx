@@ -194,6 +194,10 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
   reply({ ...second, is_active: true, daily_new_limit: 25 })
   reply({}, 500)
   reply({ ...second, is_active: true, daily_new_limit: 25, hide_article_before_answer: true })
+  reply({ auto_play: 'off', article_colors: true, syllable_breaks: true, review_batch_size: 0 })
+  reply({ auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 0 })
+  reply({ auto_play: 'off', article_colors: false, syllable_breaks: false, review_batch_size: 0 })
+  reply({ auto_play: 'off', article_colors: false, syllable_breaks: false, review_batch_size: 20 })
   open('/stats')
   fireEvent.click(await screen.findByRole('button', { name: 'Change deck' }))
   fireEvent.click(screen.getByRole('button', { name: /Core Vocabulary/ }))
@@ -221,14 +225,21 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
   expect(autoPlay).toHaveTextContent('Off')
   fireEvent.click(screen.getByRole('switch', { name: 'Article colors' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Syllable breaks' }))
-  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false, reviewBatchSize: 0 })
+  const batchGroup = screen.getByRole('group', { name: 'Review batch' })
+  fireEvent.click(within(batchGroup).getByRole('button', { name: '20' }))
+  expect(within(batchGroup).getByRole('button', { name: '20' })).toHaveAttribute('aria-pressed', 'true')
+  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false, reviewBatchSize: 20 })
 
-  expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method, JSON.parse(String(options?.body))])).toEqual([
+  await waitFor(() => expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method, JSON.parse(String(options?.body))])).toEqual([
     ['/api/decks/2/settings', 'PATCH', { is_active: true }],
     ['/api/decks/2/settings', 'PATCH', { daily_new_limit: 25 }],
     ['/api/decks/2/settings', 'PATCH', { daily_review_limit: 90 }],
     ['/api/decks/2/settings', 'PATCH', { hide_article_before_answer: true }],
-  ])
+    ['/api/preferences', 'PATCH', { auto_play: 'off' }],
+    ['/api/preferences', 'PATCH', { article_colors: false }],
+    ['/api/preferences', 'PATCH', { syllable_breaks: false }],
+    ['/api/preferences', 'PATCH', { review_batch_size: 20 }],
+  ]))
 })
 
 it('redirects legacy /decks?tab=plan bookmarks to /stats', async () => {
@@ -402,4 +413,63 @@ it('opens AddToDeckSheet from Content without extra mount fetches and shows empt
   const dialog = within(await screen.findByRole('dialog'))
   await dialog.findByText('No custom decks yet')
   expect(dialog.getByRole('link', { name: 'Create in My Study' })).toHaveAttribute('href', '/stats')
+})
+
+it('shows article sprint, weak words link, today minutes, and hydrates server preferences in My Study', async () => {
+  reply({
+    preferences: { auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 50 },
+    checkins: [],
+    streak_days: 3,
+    totals: { learned: 4, mastered: 1, favorites: 2, weak: 4, today_study_seconds: 725 },
+    decks: [deck],
+  })
+  open('/stats')
+  const sprint = await screen.findByRole('link', { name: 'de/het Sprint' })
+  expect(sprint).toHaveAttribute('href', '/practice/articles')
+  const weakLink = screen.getByRole('link', { name: /Weak words/ })
+  expect(weakLink).toHaveAttribute('href', '/review?mode=weak')
+  expect(weakLink).toHaveTextContent('4')
+  expect(screen.getByText('Today 12 min')).toBeVisible()
+  await waitFor(() => expect(getPreferences()).toEqual({
+    autoPlay: 'off', articleColors: false, syllableBreaks: true, reviewBatchSize: 50,
+  }))
+})
+
+it('manages Weak words, saved Sentences, and word Notes inside Content', async () => {
+  const play = vi.spyOn(audioPlayer, 'play').mockResolvedValue()
+  reply({ items: [word], total: 1 })
+  reply({ is_favorite: true })
+  reply({
+    items: [{ id: 12, word_id: 3, nl: 'Dit is ons huis.', en: 'This is our house.', audio_url: '/audio/sent.mp3', source_type: 'word_example', created_at: '' }],
+    total: 1, page: 1, limit: 20,
+  })
+  reply({ deleted: true })
+  reply({
+    items: [{ word_id: 3, lemma: 'huis', article: 'het', en: 'house', note: 'het huis, de huizen', audio_word_url: '/audio/huis.mp3', updated_at: '' }],
+    total: 1, page: 1, limit: 20,
+  })
+  reply({ word_id: 3, note: '', updated_at: null })
+
+  open('/decks?tab=weak')
+  await screen.findByText('house')
+  expect(screen.getByRole('link', { name: /Review weak/ })).toHaveAttribute('href', '/review?mode=weak')
+  fireEvent.click(screen.getByRole('button', { name: 'Add favorite' }))
+  await waitFor(() => expect(request.mock.calls[1]).toEqual(['/api/words/3/flags', expect.objectContaining({ method: 'PATCH' })]))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sentences' }))
+  await screen.findByText('Dit is ons huis.')
+  fireEvent.click(screen.getByLabelText('Play sentence'))
+  expect(play).toHaveBeenCalledWith('/audio/sent.mp3')
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  await waitFor(() => expect(screen.getByText('No saved sentences yet')).toBeVisible())
+  expect(request.mock.calls[3]).toEqual(['/api/sentences/12', expect.objectContaining({ method: 'DELETE' })])
+
+  fireEvent.click(screen.getByRole('button', { name: 'Notes' }))
+  await screen.findByText('het huis, de huizen')
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  await waitFor(() => expect(screen.getByText('No word notes yet')).toBeVisible())
+  expect(request.mock.calls[5]).toEqual(['/api/words/3/note', expect.objectContaining({
+    method: 'PUT',
+    body: JSON.stringify({ note: '' }),
+  })])
 })

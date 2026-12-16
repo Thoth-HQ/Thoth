@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { audioPlayer } from '../audio/player'
 import { tokenizeDutchSentence } from '../session/tokenize'
 import type { WordExample } from '../types/api'
@@ -6,10 +7,15 @@ import { Icon } from './Icons'
 
 export type Lookup = (token: string) => void
 
-export function ExampleSentence({ example, onLookup }: { example: WordExample; onLookup: Lookup }) {
+export function ExampleSentence({ example, onLookup, trailing }: {
+  example: WordExample
+  onLookup: Lookup
+  trailing?: ReactNode
+}) {
   const url = example.audio_url
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 [&_[role=status]]:col-span-full">
+    <div className={'grid items-start gap-2 [&_[role=status]]:col-span-full ' +
+      (url && trailing ? 'grid-cols-[minmax(0,1fr)_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto]')}>
       <p lang="nl" className="min-w-0 text-lg leading-8 wrap-anywhere">
         {tokenizeDutchSentence(example.nl, example.target_forms).map(({ text, lookupToken, highlighted }, i) =>
           lookupToken ? <button type="button" key={i} onClick={() => onLookup(lookupToken)}
@@ -18,6 +24,7 @@ export function ExampleSentence({ example, onLookup }: { example: WordExample; o
       </p>
       {url && <button type="button" aria-label="Play example" className="grid min-h-[44px] min-w-[44px] place-items-center"
         onClick={() => void audioPlayer.play(url)}><Icon name="sound" size={20} /></button>}
+      {trailing}
       <AudioStatus url={url} />
     </div>
   )

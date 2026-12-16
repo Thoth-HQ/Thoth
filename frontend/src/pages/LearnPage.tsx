@@ -8,11 +8,14 @@ import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } 
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
 import { collectItemAudioUrls, getLearnSessionCached, invalidateStudyCache, peekLearnSession, recordStudyMutation, warmAudio } from '../session/cache'
+import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { learnDate, loadLearnCheckpoint, saveLearnCheckpoint } from '../session/learnCheckpoint'
+import { isPackStoreSupported } from '../session/packStore'
 import {
   advanceDetail, canUndo, chooseOption, commitGraduation, commitMastered, exportLearnCheckpointQueue,
   markKnown, markMisremembered, markUnknown, reconcileLearnSession, revealStage0, showHint, undo, updateFavorite, type LearnState,
 } from '../session/learnMachine'
+import { createStudyTimer } from '../session/timer'
 import type { Word } from '../types/api'
 
 export function LearnPage({ userId }: { userId: number }) {
@@ -32,8 +35,26 @@ export function LearnPage({ userId }: { userId: number }) {
   const stage0 = state?.phase === 'stage0'
   const correct = attempt?.outcome === 'correct'
   const study = useStudy(word, detail)
-  const graduationKey = useRef<string | null>(null)
+  const graduationKey = useRef<{ key: string; durationMs: number } | null>(null)
+  const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
+
+  useEffect(() => {
+    const timer = createStudyTimer()
+    timerRef.current = timer
+    return () => {
+      timer.dispose()
+      if (timerRef.current === timer) timerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (userId && isPackStoreSupported()) void ensureUserExtrasSynced(userId)
+  }, [userId])
+
+  useEffect(() => {
+    timerRef.current?.reset()
+  }, [word?.id, state?.currentAttempt])
 
   useEffect(() => {
     if (!state || deckId == null) return
@@ -79,8 +100,11 @@ export function LearnPage({ userId }: { userId: number }) {
     const { graduate } = result
     if (!graduate) return change(result.state)
     void study.save(async () => {
-      graduationKey.current ??= newIdempotencyKey()
-      const res = await graduateLearn(graduate.wordId, graduate.hadErrors, graduationKey.current)
+      graduationKey.current ??= { key: newIdempotencyKey(), durationMs: timerRef.current?.readMs() ?? 0 }
+      const { key, durationMs } = graduationKey.current
+      const res = durationMs > 0
+        ? await graduateLearn(graduate.wordId, graduate.hadErrors, key, durationMs)
+        : await graduateLearn(graduate.wordId, graduate.hadErrors, key)
       recordStudyMutation({
         word_id: res.word_id ?? graduate.wordId,
         status: res.status ?? 'learned',

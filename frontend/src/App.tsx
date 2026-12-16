@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { clearToken, getToken, onUnauthorized, setToken } from './api/client'
 import { audioPlayer } from './audio/player'
 import { AppShell } from './components/AppShell'
+import { ArticleSprintPage } from './pages/ArticleSprintPage'
 import { DecksPage } from './pages/DecksPage'
 import { HomePage } from './pages/HomePage'
 import { LearnPage } from './pages/LearnPage'
@@ -93,6 +94,7 @@ export default function App() {
         <Route path="stats" element={user && <StatsPage user={user} onLogout={signOut} />} />
         <Route path="learn" element={user && <LearnPage userId={user.id} />} />
         <Route path="review" element={user && <ReviewPage userId={user.id} />} />
+        <Route path="practice/articles" element={user && <ArticleSprintPage userId={user.id} />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

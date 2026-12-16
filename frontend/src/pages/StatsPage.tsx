@@ -1,14 +1,17 @@
-import { useState, type KeyboardEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useState, type KeyboardEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { createDeck, deleteDeck, getStats, removeDeckFromShelf, updateDeckSettings } from '../api/client'
+import { audioPlayer } from '../audio/player'
 import { DeckLibrary } from '../components/DeckLibrary'
+import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { invalidateStudyCache } from '../session/cache'
 import { evictPrivateDeckPack } from '../session/packStore'
-import { updatePreferences, usePreferences } from '../session/preferences'
-import type { CreateDeckInput, DeckSettingsPatch, DeckSummary, StatsResult, User } from '../types/api'
+import { hydratePreferencesFromServer, savePreferences, usePreferences } from '../session/preferences'
+import type { CreateDeckInput, DeckSettingsPatch, DeckSummary, ReviewBatchSize, StatsResult, User } from '../types/api'
 
 const tabs = [['study', 'My Study'], ['preferences', 'Preferences']] as const
+const batches: readonly [ReviewBatchSize, string][] = [[0, 'All'], [10, '10'], [20, '20'], [50, '50']]
 const limits = [
   ['daily_new_limit', 'Daily new', 5, 100],
   ['daily_review_limit', 'Daily review', 10, 300],
@@ -129,6 +132,21 @@ function MyStudy({
         </section>
       )}
 
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(9rem,100%),1fr))] gap-2">
+        <Link to="/practice/articles" onClick={audioPlayer.unlock}
+          className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--ink)]">
+          <span>de/het Sprint</span>
+          <span className="text-[var(--accent-noun)]"><Icon name="bolt" size={18} /></span>
+        </Link>
+        {(stats.totals.weak ?? 0) > 0 && (
+          <Link to="/review?mode=weak" onClick={audioPlayer.unlock}
+            className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--ink)]">
+            <span>Weak words</span>
+            <span className="text-[var(--accent-terracotta)] tabular-nums">{stats.totals.weak}</span>
+          </Link>
+        )}
+      </div>
+
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Statistics</h2>
         <dl className="paper-card grid grid-cols-2 gap-x-6 gap-y-5 rounded-md p-5">
@@ -147,7 +165,12 @@ function MyStudy({
       <section className="paper-card rounded-md p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Check-in</h2>
-          <span className="text-sm font-medium text-[var(--ink-muted)] tabular-nums">{stats.streak_days} day streak</span>
+          <div className="flex items-center gap-3 text-sm font-medium text-[var(--ink-muted)] tabular-nums">
+            {(stats.totals.today_study_seconds ?? 0) >= 60 && (
+              <span>Today {Math.floor((stats.totals.today_study_seconds ?? 0) / 60)} min</span>
+            )}
+            <span>{stats.streak_days} day streak</span>
+          </div>
         </div>
         <div className="mt-4 grid grid-cols-7 gap-2 text-center">
           {week.map(({ label, iso, dayNum }) => {
@@ -235,14 +258,29 @@ function Preferences({ decks, failed, retry, saving, deckError, onSaveDeck }: {
       <section className="paper-card divide-y divide-[var(--border-subtle)] rounded-md px-4">
         <button type="button" aria-label="Auto-play"
           className="flex w-full items-center justify-between gap-3 py-3.5 text-left"
-          onClick={() => updatePreferences({ autoPlay: prefs.autoPlay === 'all' ? 'off' : 'all' })}>
+          onClick={() => void savePreferences({ autoPlay: prefs.autoPlay === 'all' ? 'off' : 'all' })}>
           <span className="font-medium">Auto-play</span>
           <span className="text-sm font-medium text-[var(--ink-muted)]">{prefs.autoPlay === 'all' ? 'All' : 'Off'}</span>
         </button>
         <SwitchRow label="Article colors" checked={prefs.articleColors}
-          onToggle={() => updatePreferences({ articleColors: !prefs.articleColors })} />
+          onToggle={() => void savePreferences({ articleColors: !prefs.articleColors })} />
         <SwitchRow label="Syllable breaks" checked={prefs.syllableBreaks}
-          onToggle={() => updatePreferences({ syllableBreaks: !prefs.syllableBreaks })} />
+          onToggle={() => void savePreferences({ syllableBreaks: !prefs.syllableBreaks })} />
+        <div className="flex items-center justify-between gap-3 py-2.5">
+          <span className="font-medium">Review batch</span>
+          <div role="group" aria-label="Review batch" className="flex items-center gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+            {batches.map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={prefs.reviewBatchSize === value}
+                onClick={() => void savePreferences({ reviewBatchSize: value })}
+                className={'min-h-[36px] min-w-[36px] rounded-pill px-2.5 text-xs font-medium transition-colors tabular-nums ' +
+                  (prefs.reviewBatchSize === value
+                    ? 'bg-[var(--surface-card)] font-semibold text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--ink-muted)]')}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       </section>
     </>
   )
@@ -254,6 +292,10 @@ export function StatsPage({ user, onLogout }: { user: User; onLogout: () => void
   const { data, setData, failed, retry } = useLoad(getStats)
   const [saving, setSaving] = useState(false)
   const [deckError, setDeckError] = useState(false)
+
+  useEffect(() => {
+    if (data?.preferences) hydratePreferencesFromServer(user.id, data.preferences)
+  }, [data?.preferences, user.id])
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }

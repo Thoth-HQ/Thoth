@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { audioPlayer } from '../audio/player'
+import { saveNote, toggleSavedSentence, useSavedSentenceId, useWordNote } from '../session/extrasStore'
 import { usePreferences } from '../session/preferences'
-import type { Word, WordSense } from '../types/api'
+import type { Word, WordExample, WordSense } from '../types/api'
 import { ExampleSentence, type Lookup } from './ExampleSentence'
 import { AudioStatus } from './AudioStatus'
 import { Icon } from './Icons'
@@ -141,6 +142,125 @@ function InfoCard({ word }: { word: Word }) {
   )
 }
 
+function WordExampleRow({ wordId, example, onLookup }: {
+  wordId: number
+  example: WordExample
+  onLookup: Lookup
+}) {
+  const savedId = useSavedSentenceId(example.nl)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+
+  async function toggleBookmark() {
+    if (saving) return
+    setSaving(true)
+    setError(false)
+    try {
+      await toggleSavedSentence({
+        word_id: wordId,
+        nl: example.nl,
+        en: example.en,
+        audio_url: example.audio_url || undefined,
+        source_type: 'word_example',
+      })
+    } catch {
+      setError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="py-3">
+      <ExampleSentence example={example} onLookup={onLookup} trailing={(
+        <button type="button"
+          aria-label={savedId ? 'Remove saved sentence' : 'Save sentence'}
+          aria-pressed={!!savedId}
+          disabled={saving}
+          onClick={() => void toggleBookmark()}
+          className={'grid min-h-[44px] min-w-[44px] place-items-center disabled:opacity-50 ' +
+            (savedId ? 'text-[var(--accent-noun)] [&_svg]:fill-[var(--accent-noun)]' : 'text-[var(--ink-muted)]')}>
+          <Icon name="bookmark" size={18} />
+        </button>
+      )} />
+      <p lang="en" className="text-[var(--ink-muted)]">{example.en}</p>
+      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
+    </div>
+  )
+}
+
+function WordNoteCard({ wordId }: { wordId: number }) {
+  const savedNote = useWordNote(wordId)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+
+  function openEditor() {
+    setDraft(savedNote)
+    setError(false)
+    setEditing(true)
+  }
+
+  async function submit(nextNote: string) {
+    if (saving) return
+    setSaving(true)
+    setError(false)
+    try {
+      await saveNote(wordId, nextNote)
+      setEditing(false)
+    } catch {
+      setError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="frost frost-strong rounded-md p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+          <Icon name="note" size={16} />
+          Note
+        </span>
+        {!editing && (
+          <button type="button" onClick={openEditor}
+            className="inline-flex min-h-[44px] items-center px-2 text-sm font-semibold text-[var(--accent-terracotta)]">
+            {savedNote ? 'Edit' : 'Add note'}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
+      {editing ? (
+        <div className="mt-2 flex flex-col gap-2">
+          <textarea aria-label="Word note" rows={3} maxLength={500} value={draft} disabled={saving}
+            placeholder="Personal note"
+            onChange={event => setDraft(event.target.value)}
+            className="w-full rounded-sm border border-[var(--border-subtle)] bg-white/75 p-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-soft)] focus:border-[var(--accent-noun)] focus:outline-none disabled:opacity-50" />
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={saving} onClick={() => void submit(draft)}
+              className="min-h-[44px] rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white disabled:opacity-50">
+              Save
+            </button>
+            <button type="button" disabled={saving} onClick={() => { setError(false); setEditing(false) }}
+              className="min-h-[44px] px-3 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
+              Cancel
+            </button>
+            {savedNote && (
+              <button type="button" disabled={saving} onClick={() => void submit('')}
+                className="ml-auto min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50">
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        savedNote && <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--ink)]">{savedNote}</p>
+      )}
+    </section>
+  )
+}
+
 export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { onLookup: Lookup }) {
   return (
     <div className={scrollArea}>
@@ -148,12 +268,10 @@ export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { o
       <Grammar word={word} />
       <section className="frost frost-strong rounded-md p-4"><Senses senses={word.senses} /></section>
       {!!word.examples.length && <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">
-        {word.examples.map(example => <div key={example.id} className="py-3">
-          <ExampleSentence example={example} onLookup={onLookup} />
-          <p lang="en" className="text-[var(--ink-muted)]">{example.en}</p>
-        </div>)}
+        {word.examples.map(example => <WordExampleRow key={example.id} wordId={word.id} example={example} onLookup={onLookup} />)}
       </section>}
       <InfoCard word={word} />
+      <WordNoteCard wordId={word.id} />
     </div>
   )
 }

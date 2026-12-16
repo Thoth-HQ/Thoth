@@ -4,6 +4,7 @@ import type { CreateSentenceInput, SavedSentence, WordNote } from '../types/api'
 
 let currentUserId: number | null = null
 let epoch = 0
+let hydrated = false
 let notesByWordId = new Map<number, string>()
 let sentenceIdByNl = new Map<string, number>()
 let syncPromise: Promise<void> | undefined
@@ -24,6 +25,7 @@ export function setExtrasUser(id: number | null): void {
   if (currentUserId === id) return
   currentUserId = id
   epoch++
+  hydrated = false
   syncPromise = undefined
   notesByWordId.clear()
   sentenceIdByNl.clear()
@@ -53,10 +55,13 @@ export function syncUserExtras(userId: number): Promise<void> {
   syncPromise = Promise.all([listWordNotes(1, 100), listSentences(1, 100)])
     .then(([notes, sentences]) => {
       if (!current(userId, generation)) return
-      const nextNotes = new Map(notes.items.map(item => [item.word_id, item.note]))
-      const nextSentences = new Map(sentences.items.map(item => [item.nl, item.id]))
+      const noteItems = Array.isArray(notes?.items) ? notes.items : []
+      const sentenceItems = Array.isArray(sentences?.items) ? sentences.items : []
+      const nextNotes = new Map(noteItems.map(item => [item.word_id, item.note]))
+      const nextSentences = new Map(sentenceItems.map(item => [item.nl, item.id]))
       notesByWordId = preserveEdits(nextNotes, notesByWordId, editedNotes)
       sentenceIdByNl = preserveEdits(nextSentences, sentenceIdByNl, editedSentences)
+      hydrated = true
       emit()
     })
     .catch(() => {
@@ -69,6 +74,11 @@ export function syncUserExtras(userId: number): Promise<void> {
       editedSentences.clear()
     })
   return syncPromise
+}
+
+export function ensureUserExtrasSynced(userId: number): Promise<void> {
+  if (userId !== currentUserId || hydrated) return Promise.resolve()
+  return syncUserExtras(userId)
 }
 
 export function setWordNoteLocal(wordId: number, note: string): void {
