@@ -104,4 +104,27 @@ SELECT 'testlemma' || n, 'noun', 'het', 'test lemma',
 FROM generate_series(1, 138944 - (SELECT count(*) FROM dict_entries)) AS n
 ON CONFLICT DO NOTHING;
 
+INSERT INTO corpus_sentences (nl, en, source, register, word_count, quality_score) VALUES
+  ('Wat eten we vanavond?', 'What are we having for dinner tonight?', 'curated', 'spoken', 4, 95),
+  ('Ik eet elke dag een appel.', 'I eat an apple every day.', 'curated', 'neutral', 6, 90),
+  ('Heb je al gegeten?', 'Have you eaten yet?', 'curated', 'spoken', 4, 92),
+  ('Het leven in de stad is duur.', 'Life in the city is expensive.', 'curated', 'neutral', 7, 85),
+  ('De wagen staat voor de deur.', 'The car is parked outside the door.', 'curated', 'neutral', 6, 85),
+  ('Wie waagt er een gokje?', 'Who wants to take a chance?', 'curated', 'spoken', 5, 89),
+  ('Waar staat mijn fiets?', 'Where is my bike?', 'curated', 'spoken', 4, 95),
+  ('U mag hier geen fietsen plaatsen.', 'You may not park bicycles here.', 'curated', 'formal', 6, 88),
+  ('De rechter doet morgen uitspraak.', 'The judge will deliver the verdict tomorrow.', 'curated', 'formal', 5, 91),
+  ('Ik bel je vanavond op.', 'I will call you tonight.', 'curated', 'spoken', 5, 97),
+  ('Hij heeft de dokter meteen opgebeld.', 'He called the doctor right away.', 'curated', 'neutral', 6, 93),
+  ('Kunt u mij morgen opbellen over de afspraak?', 'Could you call me tomorrow about the appointment?', 'curated', 'formal', 8, 92),
+  ('We lopen langs het kanaal.', 'We walk along the canal.', 'curated', 'neutral', 5, 87),
+  ('Ze liepen samen naar huis.', 'They walked home together.', 'curated', 'neutral', 5, 90),
+  ('In deze straat staan oude huizen.', 'There are old houses on this street.', 'curated', 'neutral', 6, 86),
+  ('Ik wacht al tien minuten op de trein.', 'I have been waiting for the train for ten minutes.', 'curated', 'spoken', 8, 94),
+  ('We wachten op een antwoord van de gemeente.', 'We are waiting for a response from the municipality.', 'curated', 'formal', 8, 90),
+  ('Ze is vandaag hard aan het werk.', 'She is working hard today.', 'curated', 'neutral', 7, 85),
+  ('Hij is aan het koken in de keuken.', 'He is cooking in the kitchen.', 'curated', 'spoken', 8, 87),
+  ('Ik krijg 10% korting op mijn nieuwe fiets.', 'I get a 10% discount on my new bike.', 'curated', 'spoken', 8, 83)
+ON CONFLICT (nl) DO NOTHING;
+
 COMMIT;

@@ -8,9 +8,11 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/interfaces/http/account"
+	"thoth/backend/internal/interfaces/http/corpus"
 	"thoth/backend/internal/interfaces/http/dictionary"
 	"thoth/backend/internal/interfaces/http/health"
 	"thoth/backend/internal/interfaces/http/middleware"
@@ -20,6 +22,7 @@ import (
 
 func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware.TokenVerifier,
 	accounts *applicationaccount.Service, study *applicationstudy.Service, dictionary *applicationdictionary.Service,
+	corpus ...*applicationcorpus.Service,
 ) http.Handler {
 	auth := interfaceshttpaccount.New(accounts)
 	learning := interfaceshttpstudy.New(study)
@@ -38,6 +41,11 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	r.Post("/api/auth/register", auth.Register)
 	r.Group(func(r chi.Router) {
 		r.Use(interfaceshttpmiddleware.Auth(verifier))
+		if len(corpus) > 0 {
+			examples := interfaceshttpcorpus.New(corpus[0])
+			r.Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))
+			r.Get("/api/words/{id}/examples", interfaceshttprespond.Protected(examples.WordExamples))
+		}
 		r.Get("/api/home", interfaceshttprespond.Protected(learning.Home))
 		r.Get("/api/preferences", interfaceshttprespond.Protected(learning.Preferences))
 		r.Patch("/api/preferences", interfaceshttprespond.Protected(learning.UpdatePreferences))

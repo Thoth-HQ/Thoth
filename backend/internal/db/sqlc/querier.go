@@ -30,12 +30,14 @@ type Querier interface {
 	EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams) error
 	EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error
 	FindActiveDeck(ctx context.Context, userID int64) (FindActiveDeckRow, error)
+	FindCorpusLemmaContext(ctx context.Context, lemma string) (FindCorpusLemmaContextRow, error)
 	FindDeckMembership(ctx context.Context, arg FindDeckMembershipParams) (FindDeckMembershipRow, error)
 	FindPack(ctx context.Context, arg FindPackParams) (FindPackRow, error)
 	FindSprintSession(ctx context.Context, arg FindSprintSessionParams) (FindSprintSessionRow, error)
 	FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error)
 	FindUserByEmail(ctx context.Context, email string) (User, error)
 	FindWordAudioByLemma(ctx context.Context, lemma string) (string, error)
+	FindWordCorpusContext(ctx context.Context, id int64) (FindWordCorpusContextRow, error)
 	GetLatestSameDayReviewRating(ctx context.Context, arg GetLatestSameDayReviewRatingParams) (string, error)
 	GetProgressTotals(ctx context.Context, arg GetProgressTotalsParams) (GetProgressTotalsRow, error)
 	GetStreakDays(ctx context.Context, arg GetStreakDaysParams) (int64, error)
@@ -63,6 +65,7 @@ type Querier interface {
 	ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error)
 	ListWeakReviewQueue(ctx context.Context, arg ListWeakReviewQueueParams) ([]ListWeakReviewQueueRow, error)
 	ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([]ListWeakWordsRow, error)
+	ListWordFormsForLemma(ctx context.Context, lemma string) ([]string, error)
 	ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([]ListWordNotesRow, error)
 	LockIdempotencyKey(ctx context.Context, arg LockIdempotencyKeyParams) error
 	LockUserDeckSettings(ctx context.Context, userID int64) error
@@ -72,6 +75,8 @@ type Querier interface {
 	LookupToken(ctx context.Context, arg LookupTokenParams) (LookupTokenRow, error)
 	PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error)
 	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error
+	SearchCorpusFTS(ctx context.Context, arg SearchCorpusFTSParams) ([]SearchCorpusFTSRow, error)
+	SearchCorpusTrigram(ctx context.Context, arg SearchCorpusTrigramParams) ([]SearchCorpusTrigramRow, error)
 	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)
 	UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error

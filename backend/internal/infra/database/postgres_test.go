@@ -91,7 +91,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -291,5 +291,46 @@ func TestStudyBoostersMigration(t *testing.T) {
 		AND (SELECT word_id IS NULL FROM user_favorite_examples WHERE user_id=1)`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("word deletion", err)
+	}
+}
+
+func TestCorpusMigration(t *testing.T) {
+	ctx := t.Context()
+	pool, _ := isolatedSchema(t)
+	ddl, err := migrations.FS.ReadFile("005_corpus_sentences.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const insert = `INSERT INTO corpus_sentences(nl,en,source,register,word_count)
+		VALUES ('Wij wachten.', 'We wait.', 'curated', 'neutral', 2)`
+	var ok bool
+	err = pool.QueryRow(ctx, insert+` RETURNING quality_score=50 AND nl_tsv @@ to_tsquery('dutch','wacht')
+		AND (SELECT count(*)=2 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+			JOIN pg_am a ON a.oid=c.relam WHERE i.indrelid='corpus_sentences'::regclass
+			AND c.relname IN ('idx_corpus_nl_tsv','idx_corpus_nl_trgm') AND a.amname='gin' AND i.indisvalid)`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("default, Dutch vector or GIN indexes", err)
+	}
+	for _, update := range []string{"source='invalid'", "register='invalid'", "word_count=0", "word_count=41", "quality_score=-1", "quality_score=101"} {
+		_, err := pool.Exec(ctx, "UPDATE corpus_sentences SET "+update)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatal(update, err)
+		}
+	}
+	_, err = pool.Exec(ctx, insert)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatal("duplicate nl", err)
+	}
+	err = pool.QueryRow(ctx, `UPDATE corpus_sentences SET nl='Wij fietsen.'
+		RETURNING nl_tsv=to_tsvector('dutch',nl) AND NOT nl_tsv @@ to_tsquery('dutch','wacht')`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("generated vector did not track nl", err)
 	}
 }

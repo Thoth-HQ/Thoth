@@ -14,12 +14,14 @@ import (
 	"github.com/joho/godotenv"
 
 	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/infra/config"
 	"thoth/backend/internal/infra/database"
 	"thoth/backend/internal/infra/persistence/account"
+	"thoth/backend/internal/infra/persistence/corpus"
 	"thoth/backend/internal/infra/persistence/dictionary"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
@@ -61,7 +63,8 @@ func run(ctx context.Context) error {
 	}
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
-	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
+	corpus := applicationcorpus.New(infracorpus.New(pool))
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus)
 	server := &http.Server{
 		Addr: ":" + cfg.Port, Handler: router,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,

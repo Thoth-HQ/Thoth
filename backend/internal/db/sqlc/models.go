@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CorpusSentence struct {
+	ID           int64
+	Nl           string
+	EN           string
+	Source       string
+	Register     string
+	WordCount    int16
+	QualityScore int16
+	NlTsv        interface{}
+}
+
 type DailyCheckin struct {
 	UserID        int64
 	CheckinDate   pgtype.Date
