@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
+import { recordStudyMutation } from '../session/cache'
 import { usePreferences } from '../session/preferences'
 import type { ReviewRating, Word, WordExample } from '../types/api'
 import { ExampleSentence, type Lookup } from './ExampleSentence'
@@ -53,10 +54,22 @@ export function useStudy(word: Word | undefined, revealed: boolean) {
       isFavorite: current.is_favorite,
       onFavorite: () => save(async () => {
         const result = await updateWordFlags(current.id, { is_favorite: !current.is_favorite })
+        recordStudyMutation({
+          word_id: result.word_id ?? current.id,
+          status: result.status,
+          is_favorite: result.is_favorite,
+          sync_seq: result.sync_seq,
+        })
         favorite(result.is_favorite)
       }),
       onMastered: () => save(async () => {
-        await updateWordFlags(current.id, { mastered: true })
+        const result = await updateWordFlags(current.id, { mastered: true })
+        recordStudyMutation({
+          word_id: result.word_id ?? current.id,
+          status: result.status ?? 'mastered',
+          is_favorite: result.is_favorite,
+          sync_seq: result.sync_seq,
+        })
         mastered()
       }),
     }

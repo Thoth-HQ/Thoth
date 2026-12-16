@@ -52,11 +52,12 @@ describe('Thoth PWA', () => {
     })
   })
 
-  it('limits the app shell fallback to frontend navigation', () => {
+  it('limits the app shell fallback to frontend navigation and keeps static packs out of Workbox', () => {
     const excluded = (path: string) => workbox.navigateFallbackDenylist.some(rule => rule.test(path))
-    for (const path of ['/api', '/api/home', '/audio', '/audio/words/test.mp3']) {
+    for (const path of ['/api', '/api/home', '/audio', '/audio/words/test.mp3', '/packs', '/packs/manifest.json', '/packs/dutch-general.v1.json']) {
       expect(excluded(path)).toBe(true)
     }
+    expect(routeFor('/packs/dutch-general.v1.json')).toBeUndefined()
     expect(excluded('/learn')).toBe(false)
   })
 })

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { audioPlayer } from '../audio/player'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
-import { getHomeCached, prefetchLearnSession, prefetchReviewSession } from '../session/cache'
+import { getHomeCached, prefetchLearnSession, prefetchReviewSession, syncHomePacks } from '../session/cache'
 
 const actions = [
   ['Learn', '/learn', 'learn_remaining', prefetchLearnSession],
@@ -14,6 +14,7 @@ export function HomePage() {
   const { data, failed, retry } = useLoad(getHomeCached)
   useEffect(() => {
     if (!data) return
+    void syncHomePacks(data)
     for (const [, , key, prefetch] of actions) {
       if (data[key] > 0) prefetch()
     }

@@ -1,11 +1,12 @@
 import { useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { getStats, updateDeckSettings } from '../api/client'
-import { DeckProgress } from '../components/DeckProgress'
+import { createDeck, deleteDeck, getStats, removeDeckFromShelf, updateDeckSettings } from '../api/client'
+import { DeckLibrary } from '../components/DeckLibrary'
 import { LoadState, useLoad } from '../components/LoadState'
 import { invalidateStudyCache } from '../session/cache'
+import { evictPrivateDeckPack } from '../session/packStore'
 import { updatePreferences, usePreferences } from '../session/preferences'
-import type { DeckSettingsPatch, DeckSummary, StatsResult, User } from '../types/api'
+import type { CreateDeckInput, DeckSettingsPatch, DeckSummary, StatsResult, User } from '../types/api'
 
 const tabs = [['study', 'My Study'], ['preferences', 'Preferences']] as const
 const limits = [
@@ -47,11 +48,16 @@ type StudyProps = {
   saving: boolean
   deckError: boolean
   onSaveDeck: (id: number, patch: DeckSettingsPatch) => Promise<boolean>
+  onRemoveFromShelf: (id: number) => Promise<void>
+  onCreateDeck: (input: CreateDeckInput) => Promise<boolean>
+  onDeleteDeck: (id: number) => Promise<boolean>
   onEdit: () => void
   onLogout: () => void
 }
 
-function MyStudy({ stats, user, saving, deckError, onSaveDeck, onEdit, onLogout }: StudyProps) {
+function MyStudy({
+  stats, user, saving, deckError, onSaveDeck, onRemoveFromShelf, onCreateDeck, onDeleteDeck, onEdit, onLogout,
+}: StudyProps) {
   const [pickingDeck, setPickingDeck] = useState(false)
   const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
   const history = new Map(stats.checkins.map(entry => [entry.date, entry]))
@@ -108,17 +114,17 @@ function MyStudy({ stats, user, saving, deckError, onSaveDeck, onEdit, onLogout 
               </button>
             </div>
           </div>
-          {deckError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not switch deck. Try again.</p>}
+          {deckError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update deck. Try again.</p>}
           {pickingDeck && (
-            <div className="paper-card divide-y divide-[var(--border-subtle)] rounded-md px-4">
-              {stats.decks.map(deck => (
-                <button key={deck.id} type="button" disabled={saving || deck.is_active}
-                  className="block w-full py-4 text-left disabled:opacity-90"
-                  onClick={() => void selectDeck(deck)}>
-                  <DeckProgress deck={deck} current={deck.is_active} />
-                </button>
-              ))}
-            </div>
+            <DeckLibrary
+              decks={stats.decks}
+              saving={saving}
+              onSelectDeck={selectDeck}
+              onAddToShelf={async id => { await onSaveDeck(id, { is_active: false }) }}
+              onRemoveFromShelf={onRemoveFromShelf}
+              onCreateDeck={onCreateDeck}
+              onDeleteDeck={onDeleteDeck}
+            />
           )}
         </section>
       )}
@@ -264,7 +270,8 @@ export function StatsPage({ user, onLogout }: { user: User; onLogout: () => void
     setSaving(true)
     setDeckError(false)
     const previous = data
-    const updatedDecks = data.decks.map(deck => deck.id === id ? { ...deck, ...patch }
+    const updatedDecks = data.decks.map(deck => deck.id === id
+      ? { ...deck, ...patch, ...(patch.is_active !== undefined ? { in_shelf: true } : {}) }
       : patch.is_active ? { ...deck, is_active: false } : deck)
     setData({ ...data, decks: updatedDecks })
     try {
@@ -277,6 +284,61 @@ export function StatsPage({ user, onLogout }: { user: User; onLogout: () => void
       return true
     } catch {
       setData(previous)
+      setDeckError(true)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleRemoveFromShelf(id: number) {
+    if (saving || !data) return
+    setSaving(true)
+    setDeckError(false)
+    const previous = data
+    setData({
+      ...data,
+      decks: data.decks.map(deck => deck.id === id ? { ...deck, in_shelf: false } : deck),
+    })
+    try {
+      await removeDeckFromShelf(id)
+      invalidateStudyCache()
+    } catch {
+      setData(previous)
+      setDeckError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleCreateDeck(input: CreateDeckInput) {
+    if (saving || !data) return false
+    setSaving(true)
+    setDeckError(false)
+    try {
+      const created = await createDeck(input)
+      invalidateStudyCache()
+      setData(current => current ? { ...current, decks: [...current.decks, created] } : current)
+      return true
+    } catch {
+      setDeckError(true)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDeleteDeck(id: number) {
+    if (saving || !data) return false
+    setSaving(true)
+    setDeckError(false)
+    try {
+      await deleteDeck(id)
+      await evictPrivateDeckPack(user.id, id)
+      invalidateStudyCache()
+      setData(await getStats())
+      return true
+    } catch {
       setDeckError(true)
       return false
     } finally {
@@ -300,7 +362,9 @@ export function StatsPage({ user, onLogout }: { user: User; onLogout: () => void
       <div role="tabpanel" id="study-panel" aria-labelledby={tab} className="flex flex-col gap-4">
         {tab === 'study'
           ? (data ? <MyStudy stats={data} user={user} saving={saving} deckError={deckError}
-              onSaveDeck={saveDeck} onEdit={() => setParams({ tab: 'preferences' })} onLogout={onLogout} />
+              onSaveDeck={saveDeck} onRemoveFromShelf={handleRemoveFromShelf}
+              onCreateDeck={handleCreateDeck} onDeleteDeck={handleDeleteDeck}
+              onEdit={() => setParams({ tab: 'preferences' })} onLogout={onLogout} />
             : <LoadState failed={failed} retry={retry} />)
           : <Preferences decks={data?.decks} failed={failed} retry={retry} saving={saving}
               deckError={deckError} onSaveDeck={saveDeck} />}
