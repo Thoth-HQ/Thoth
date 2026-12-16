@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   getHomeCached, getLearnSessionCached, getReviewSessionCached, invalidateStudyCache,
-  peekLearnSession, peekReviewSession, prefetchLearnSession, prefetchReviewSession, setCacheUser, warmAudio,
+  peekLearnSession, peekReviewSession, prefetchLearnSession, prefetchReviewSession, recordStudyMutation, setCacheUser, syncHomePacks, warmAudio,
 } from './cache'
+import { getCachedProgress, getCachedWord, isUserProgressSynced, setIDBFactoryForTest } from './packStore'
 
 const request = vi.fn<typeof fetch>()
 
@@ -21,6 +22,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setIDBFactoryForTest(undefined)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -137,4 +139,129 @@ it('skips audio entirely while data saver is enabled', () => {
   connection.saveData = false
   warmAudio(['/a'])
   expect(request).toHaveBeenCalledWith('/a')
+})
+
+// Empty backing store for exercising the real sync and session paths in one login.
+function emptyIDB() {
+  const store = {
+    get: () => ({ result: undefined }), getAll: () => ({ result: [] }),
+    index: () => store, put: () => {},
+  }
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { objectStore: () => store, oncomplete: () => {} }
+      queueMicrotask(() => tx.oncomplete())
+      return tx
+    },
+  }
+  return {
+    open() {
+      const req = { result: db, onsuccess: () => {} }
+      queueMicrotask(() => req.onsuccess())
+      return req
+    },
+  } as unknown as IDBFactory
+}
+
+async function warmPack(count = 5) {
+  setCacheUser(null)
+  setIDBFactoryForTest(emptyIDB())
+  setCacheUser(1)
+  const deck = { id: 8, is_public: false, content_version: 1, daily_new_limit: 2, hide_article_before_answer: true }
+  const words = Array.from({ length: count }, (_, i) => ({
+    id: i + 1, lemma: 'word' + i, pos: 'noun', senses: [{ en: 'meaning' + i }], examples: [],
+  }))
+  const pack = { deck_id: 8, content_version: 1, words, word_ids: words.map(w => w.id) }
+  request.mockImplementation(async url => {
+    switch (url) {
+      case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 2 })
+      case '/api/packs/manifest': return Response.json({ packs: [] })
+      case '/api/decks/8/pack': return Response.json(pack)
+      case '/api/sync/pull?since_seq=0&limit=500':
+        return Response.json({ items: [{ word_id: 1, status: 'learned', sync_seq: 5 }], next_seq: 5, has_more: false })
+      case '/api/sync/pull?since_seq=5&limit=500':
+        return Response.json({ items: [], next_seq: 5, has_more: false })
+      case '/api/review/queue?deck_id=8':
+        return Response.json({ items: [{ word_id: 1, intervals: { good: { label: '2d' } } }] })
+      case '/api/review/queue': return Response.json({ items: [{ word_id: 99 }] })
+      default: return Response.json({ items: [] })
+    }
+  })
+  const summary = await getHomeCached()
+  await syncHomePacks(summary)
+  return summary
+}
+
+const requestedPaths = () => request.mock.calls.map(([url]) => url)
+
+it('serves a stable synchronous Learn read from synced progress without fetching the session', async () => {
+  await warmPack()
+  const session = peekLearnSession()!
+  expect(session.items.map(item => item.word.id)).toEqual([2, 3])
+  expect(session.items[0].choices).toHaveLength(4)
+  expect(await getLearnSessionCached()).toBe(session)
+  invalidateStudyCache()
+  await getHomeCached()
+  const fresh = peekLearnSession()
+  expect(fresh).toBeDefined()
+  expect(peekLearnSession()).toBe(fresh)
+  expect(await getLearnSessionCached()).toBe(fresh)
+  expect(requestedPaths()).not.toContain('/api/learn/session')
+})
+
+it.each(['version', 'missing', 'small'])('uses the full Learn session when the pack is %s', async reason => {
+  const home = await warmPack(reason === 'small' ? 3 : 5)
+  if (reason !== 'small') {
+    invalidateStudyCache()
+    const changed = reason === 'version' ? { content_version: 2 } : { id: 9 }
+    request.mockResolvedValueOnce(Response.json({ ...home, active_deck: { ...home.active_deck, ...changed } }))
+    await getHomeCached()
+    expect(peekLearnSession()).toBeUndefined()
+  }
+  expect((await getLearnSessionCached()).items).toEqual([])
+  expect(requestedPaths().filter(path => path === '/api/learn/session')).toHaveLength(1)
+})
+
+it('shares a compact Review queue and falls back to the full session only for missing words', async () => {
+  await warmPack()
+  request.mockClear()
+  const pending = getReviewSessionCached(8)
+  expect(getReviewSessionCached(8)).toBe(pending)
+  const session = await pending
+  expect(session.items[0]).toMatchObject({ word: { id: 1, status: 'learned' }, intervals: { good: { label: '2d' } } })
+  expect(peekReviewSession(8)).toBe(session)
+  await getReviewSessionCached()
+  expect(requestedPaths()).toEqual(['/api/review/queue?deck_id=8', '/api/review/queue', '/api/review/session'])
+})
+
+it('propagates compact queue errors and prevents late queues from requesting another user’s session', async () => {
+  await warmPack()
+  request.mockClear().mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await expect(getReviewSessionCached()).rejects.toMatchObject({ status: 404 })
+  const finish = deferredResponse()
+  const late = getReviewSessionCached()
+  setCacheUser(2)
+  finish(Response.json({ items: [{ word_id: 99 }] }))
+  await expect(late).rejects.toMatchObject({ name: 'AbortError' })
+  expect(peekReviewSession()).toBeUndefined()
+  expect(requestedPaths()).toEqual(['/api/review/queue', '/api/review/queue'])
+})
+
+it('applies mutations synchronously, preserves the pull cursor and drops private data on account switch', async () => {
+  await warmPack()
+  await getReviewSessionCached(8)
+  recordStudyMutation({ word_id: 2, status: 'mastered', sync_seq: 20 })
+  expect(peekLearnSession()).toBeUndefined()
+  expect(peekReviewSession(8)).toBeUndefined()
+  expect(getCachedProgress(1, 2)?.status).toBe('mastered')
+  await syncHomePacks(await getHomeCached())
+  expect(requestedPaths()).toContain('/api/sync/pull?since_seq=5&limit=500')
+  expect(peekLearnSession()?.items.map(item => item.word.id)).toEqual([3, 4])
+  setCacheUser(2)
+  expect(peekLearnSession()).toBeUndefined()
+  expect(isUserProgressSynced(2)).toBe(false)
+  expect(getCachedProgress(2, 2)).toBeUndefined()
+  expect(getCachedWord(2, 2)).toBeUndefined()
+  expect(getCachedWord(1, 2)).toBeUndefined()
 })

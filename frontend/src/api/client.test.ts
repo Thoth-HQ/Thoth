@@ -47,6 +47,17 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
   ['GET', '/home', client.getHome],
   ['GET', '/decks', client.getDecks],
+  ['POST', '/decks', () => client.createDeck({ name: 'Test', level: 'a2' }), { name: 'Test', level: 'a2' }],
+  ['DELETE', '/decks/7', () => client.deleteDeck(7)],
+  ['DELETE', '/decks/7/shelf', () => client.removeDeckFromShelf(7)],
+  ['POST', '/decks/7/words', () => client.addDeckWord(7, 9), { word_id: 9, section: '' }],
+  ['POST', '/decks/7/words', () => client.addDeckWord(7, 9, 'A'), { word_id: 9, section: 'A' }],
+  ['DELETE', '/decks/7/words/9', () => client.deleteDeckWord(7, 9)],
+  ['GET', '/packs/manifest', client.getPacksManifest],
+  ['GET', '/sync/pull?since_seq=0&limit=500', client.pullProgress],
+  ['GET', '/sync/pull?since_seq=8&limit=12', () => client.pullProgress(8, 12)],
+  ['GET', '/review/queue', client.getReviewQueue],
+  ['GET', '/review/queue?deck_id=7', () => client.getReviewQueue(7)],
   ['PATCH', '/decks/2/settings', () => client.updateDeckSettings(2, { is_active: true }), { is_active: true }],
   ['GET', '/learn/session', client.getLearnSession],
   ['POST', '/learn/graduate', () => client.graduateLearn(7, false), { word_id: 7, had_errors: false }],
@@ -138,4 +149,52 @@ it('distinguishes malformed responses from network failures', async () => {
   fetchMock.mockResolvedValueOnce(new Response('invalid')).mockRejectedValueOnce(new TypeError())
   await expect(client.getReviewSession()).rejects.toMatchObject({ name: 'ApiError', status: 200, isNetwork: false })
   await expect(client.listWords('mastered')).rejects.toMatchObject({ name: 'ApiError', status: 0, isNetwork: true })
+})
+
+it.each([
+  ['/packs/core.v1.json', null],
+  ['/api/decks/1/pack', 'Bearer session'],
+])('fetches %s directly with the appropriate credentials', async (url, authorization) => {
+  const pack = { deck_id: 1 }
+  fetchMock.mockResolvedValueOnce(Response.json(pack, { headers: { ETag: '"v1"' } }))
+  expect(await client.fetchDeckPack(url!)).toEqual({ status: 200, pack, etag: '"v1"' })
+  const [path, init] = fetchMock.mock.calls[0]
+  expect(path).toBe(url)
+  const headers = new Headers(init?.headers)
+  expect(headers.get('Authorization')).toBe(authorization)
+  expect(headers.has('If-None-Match')).toBe(false)
+})
+
+it('revalidates packs without trying to parse a 304 body', async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 304 }))
+    .mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: '"new"' } }))
+  const fetchPack = () => client.fetchDeckPack('/api/decks/2/pack', '"old"')
+  expect(await fetchPack()).toEqual({ status: 304, etag: '"old"' })
+  expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('If-None-Match')).toBe('"old"')
+  expect(await fetchPack()).toEqual({ status: 304, etag: '"new"' })
+})
+
+it('logs out only for a current authenticated pack 401', async () => {
+  const listener = vi.fn()
+  const unsubscribe = client.onUnauthorized(listener)
+  fetchMock.mockImplementation(async () => Response.json({ error: 'expired' }, { status: 401 }))
+  await expect(client.fetchDeckPack('/packs/a.json')).rejects.toMatchObject({ status: 401, message: 'expired' })
+  expect(client.getToken()).toBe('session')
+  const stale = client.fetchDeckPack('/api/decks/2/pack')
+  client.setToken('next')
+  await expect(stale).rejects.toMatchObject({ status: 401 })
+  expect(client.getToken()).toBe('next')
+  expect(listener).not.toHaveBeenCalled()
+  await expect(client.fetchDeckPack('/api/decks/2/pack')).rejects.toMatchObject({ status: 401 })
+  expect(client.getToken()).toBeNull()
+  expect(listener).toHaveBeenCalledOnce()
+  unsubscribe()
+})
+
+it.each([
+  'https://other/packs/a.json', '//other/api/decks/1/pack', '/api/home', '/packs/../a',
+  '/api/decks/%2e%2e/home', '/packs/..%2fother', '/packs/https://other', '/api/decks/\\other',
+])('rejects unsafe pack URL %s before sending a request', async url => {
+  await expect(client.fetchDeckPack(url)).rejects.toMatchObject({ status: 0, message: 'Invalid pack URL' })
+  expect(fetchMock).not.toHaveBeenCalled()
 })
