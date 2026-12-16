@@ -33,7 +33,7 @@ type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: bo
 export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadProps) {
   const { syllableBreaks } = usePreferences()
   const url = word.audio_word_url
-  const headword = syllableBreaks && word.syllables ? word.syllables : word.lemma
+  const headword = detail && syllableBreaks && word.syllables ? word.syllables : word.lemma
   return (
     <div className="px-2 py-3">
       <div className="flex items-center gap-3">

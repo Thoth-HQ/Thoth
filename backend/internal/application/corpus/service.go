@@ -114,6 +114,7 @@ func (s *Service) search(ctx context.Context, query string, forms []string, filt
 		}
 		merge(rows)
 	}
+
 	if len(items) == 0 || (len(items) < filter.Limit && (literal || strings.Contains(query, " "))) {
 		// Short stop words such as "er" would also match fragments of "dokter".
 		if shortWord.MatchString(query) {

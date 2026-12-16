@@ -82,7 +82,8 @@ it('renders a prefetched Learn word synchronously with a single session request'
   prefetchLearnSession()
   await waitFor(() => expect(peekLearnSession()).toBeDefined())
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  expect(screen.getByText('wa·gen')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'wagen' })).toBeVisible()
+  expect(screen.queryByText('wa·gen')).toBeNull()
   expect(screen.queryByText('Loading')).toBeNull()
   expect(request).toHaveBeenCalledOnce()
   expect(request.mock.calls[0][0]).toBe('/api/learn/session')
@@ -93,18 +94,21 @@ it('honors syllable breaks, article color, and auto-play user preferences', asyn
   updatePreferences({ autoPlay: 'off', articleColors: false, syllableBreaks: false })
   reply({ ...learn, hide_article_before_answer: false })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wagen')
+  await screen.findByRole('heading', { name: 'wagen' })
   expect(screen.queryByText('wa·gen')).toBeNull()
   expect(screen.getByText('de')).toHaveClass('text-[var(--ink-muted)]')
   expect(audioPlayer.play).not.toHaveBeenCalled()
   fireEvent.click(screen.getByLabelText('Play wagen'))
   expect(audioPlayer.play).toHaveBeenCalledWith('/wagen.mp3')
+  click('Show answer')
+  expect(screen.getByRole('heading', { name: 'wagen' })).toBeVisible()
+  expect(screen.queryByText('wa·gen')).toBeNull()
 })
 
 it('shows inline Delft-blue de pill beside headword when article hiding is off', async () => {
   reply({ ...learn, hide_article_before_answer: false })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  const headword = await screen.findByRole('heading', { name: 'wa·gen' })
+  const headword = await screen.findByRole('heading', { name: 'wagen' })
   const pill = screen.getByText('de')
   expect(pill).toHaveClass('text-[var(--accent-noun)]')
   expect(headword.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -117,7 +121,7 @@ it.each(['learn', 'review'])('warms the current and next two %s words and exampl
   reply({ deck: learn.deck, items })
   if (mode === 'review') reply({})
   render(<MemoryRouter>{mode === 'learn' ? <LearnPage userId={1} /> : <ReviewPage />}</MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   await waitFor(() => expect(audio.mock.calls.map(([url]) => url)).toEqual([
     '/wagen.mp3', '/call.mp3', '/eten.mp3', '/huis.mp3',
   ]))
@@ -148,7 +152,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   reply({}, 503)
   reply({})
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   expect(screen.queryByText('de')).toBeNull()
   expect(screen.queryByText('een voertuig')).toBeNull()
   for (const { en } of choices) expect(screen.getByText(en).closest('button')?.textContent).toBe('noun' + en)
@@ -190,7 +194,7 @@ it('resumes one and two dots after reload and clears the checkpoint on graduatio
     return render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   }
   let page = open()
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   for (const stage of [1, 2]) {
     click(stage === 1 ? 'vehicle' : 'Know')
     click('Next')
@@ -214,7 +218,7 @@ it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s
   reply({}, 409)
   reply({ ...learn, items: [other] })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   for (const answer of ['vehicle', 'door', 'Know', "Don't know"]) {
     click(answer)
     click('Next')
@@ -242,7 +246,7 @@ it('does not transfer green dots to an overlapping word in a different deck', as
   reply({}, 409)
   reply({ ...learn, deck: { id: 8 } })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   click('vehicle')
   click('Next')
   fireEvent.click(screen.getByLabelText('Mark as known'))
@@ -258,7 +262,7 @@ it('clears local undo after graduation with another word still in the queue', as
   reply({ ...learn, items: [...learn.items, { word: { ...word, id: 2, lemma: 'deur', syllables: null }, choices }] })
   reply({})
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   for (let stage = 0; stage < 3; stage++) {
     click(stage ? 'Know' : 'vehicle')
     click('Next')
@@ -389,7 +393,7 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   let resolve!: (response: Response) => void
   request.mockReturnValueOnce(new Promise<Response>(done => { resolve = done }))
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  await screen.findByText('wa·gen')
+  await screen.findByRole('heading', { name: 'wagen' })
   for (const answer of ['vehicle', 'Know', 'Know']) {
     click(answer)
     click('Next')
@@ -506,7 +510,8 @@ it('renders warm local Learn synchronously from IndexedDB pack without requestin
   const summary = await getHomeCached()
   await syncHomePacks(summary)
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
-  expect(screen.getByText('wa·gen')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'wagen' })).toBeVisible()
+  expect(screen.queryByText('wa·gen')).toBeNull()
   expect(screen.queryByText('Loading')).toBeNull()
   await waitFor(() => expect(audio).toHaveBeenCalledWith('/wagen.mp3'))
   expect(request.mock.calls.map(([url]) => url)).not.toContain('/api/learn/session')
@@ -616,4 +621,37 @@ it('cycles ReviewPage front examples lazily into corpus sentences without reveal
   click('New example')
   expect(screen.getByText('bel')).toBeVisible()
   expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('hides syllable breaks on prompt cards and shows them only inside WordDetail', async () => {
+  reply(learn)
+  const { unmount } = render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'wagen' })
+  expect(screen.queryByText('wa·gen')).toBeNull()
+
+  click('vehicle')
+  expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
+
+  click('Next')
+  expect(screen.getByRole('heading', { name: 'wagen' })).toBeVisible()
+  expect(screen.queryByText('wa·gen')).toBeNull()
+
+  click('Know')
+  expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
+
+  click('Next')
+  expect(screen.getByRole('heading', { name: 'wagen' })).toBeVisible()
+  expect(screen.queryByText('wa·gen')).toBeNull()
+
+  click("Don't know")
+  expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
+  unmount()
+
+  reply({ items: [{ word, intervals }] })
+  render(<MemoryRouter><ReviewPage /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'wagen' })
+  expect(screen.queryByText('wa·gen')).toBeNull()
+
+  click('Show answer')
+  expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
 })
