@@ -96,6 +96,14 @@ func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, er
 	return in, nil
 }
 
+type SpellingPracticeWord struct {
+	WordID                int64
+	Lemma                 string
+	Variants              []string
+	Syllables, Article    *string
+	POS, EN, AudioWordURL string
+}
+
 type ArticlePracticeWord struct {
 	WordID             int64
 	Lemma              string

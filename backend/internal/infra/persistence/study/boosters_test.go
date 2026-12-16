@@ -378,3 +378,50 @@ func TestSprintAndReviewTimeExactlyOnce(t *testing.T) {
 		t.Fatal(r, stats)
 	}
 }
+
+func TestSpellingPracticeVisibility(t *testing.T) {
+	s := testService(t)
+	ctx, a, b := t.Context(), user(t, s), user(t, s)
+	deck, err := s.CreateDeck(ctx, a, domainstudy.CustomDeck{Name: "Spelling"})
+	check(t, err)
+	private := idFor(t, s, "fiets")
+	_, err = s.SetDeckWord(ctx, a, deck.ID, private, new(""))
+	check(t, err)
+	for _, lemma := range []string{"eten", "leven"} {
+		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
+		check(t, err)
+	}
+	_, err = s.pool.Exec(ctx, "UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2", a, idFor(t, s, "leven"))
+	check(t, err)
+	cfg := s.pool.Config()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TEMP VIEW deck_words AS
+ SELECT * FROM deck_words WHERE word_id <> %d OR deck_id = %d;
+ CREATE TEMP VIEW words AS SELECT id, lemma, syllables, article, pos, senses,
+ CASE lemma WHEN 'leven' THEN '["levens"]'::jsonb ELSE 'null'::jsonb END AS variants,
+ CASE lemma WHEN 'wagen' THEN NULL WHEN 'opbellen' THEN '' ELSE audio_word_url END AS audio_word_url
+ FROM words WHERE lemma IN ('fiets','eten','leven','wagen','opbellen','uitspraak')`, private, deck.ID))
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	check(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewCatalog(pool, "")
+	for _, uid := range []int64{a, b} {
+		items, err := repo.SpellingPractice(ctx, uid, 50)
+		check(t, err)
+		seen := map[string]bool{}
+		for _, w := range items {
+			if w.AudioWordURL == "" || w.Variants == nil || seen[w.Lemma] {
+				t.Fatal(w)
+			}
+			seen[w.Lemma] = true
+		}
+		if seen["fiets"] != (uid == a) || seen["wagen"] || seen["opbellen"] || !seen["uitspraak"] || !seen["eten"] || !seen["leven"] {
+			t.Fatal(uid, seen)
+		}
+		if uid == a && (items[0].Lemma != "leven" || items[1].Lemma != "eten" || !reflect.DeepEqual(items[0].Variants, []string{"levens"}) || len(items[1].Variants) != 0) {
+			t.Fatal(items)
+		}
+	}
+}

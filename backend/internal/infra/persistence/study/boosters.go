@@ -2,6 +2,7 @@ package infrastudy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -9,6 +10,33 @@ import (
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/study"
 )
+
+func (r *CatalogRepository) SpellingPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.SpellingPracticeWord, error) {
+	rows, err := r.queries.ListSpellingPracticeWords(ctx, sqlcdb.ListSpellingPracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]domainstudy.SpellingPracticeWord, len(rows))
+	for i, row := range rows {
+		item := &items[i]
+		*item = domainstudy.SpellingPracticeWord{
+			WordID: row.WordID, Lemma: row.Lemma, Syllables: row.Syllables,
+			Article: row.Article, POS: row.POS, EN: row.EN,
+		}
+		if row.AudioWordURL != nil {
+			item.AudioWordURL = *row.AudioWordURL
+		}
+		if len(row.Variants) > 0 {
+			if err := json.Unmarshal(row.Variants, &item.Variants); err != nil {
+				return nil, err
+			}
+		}
+		if item.Variants == nil {
+			item.Variants = []string{}
+		}
+	}
+	return items, nil
+}
 
 func (r *CatalogRepository) ArticlePractice(ctx context.Context, uid int64, limit int) ([]domainstudy.ArticlePracticeWord, error) {
 	rows, err := r.queries.ListArticlePracticeWords(ctx, sqlcdb.ListArticlePracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})

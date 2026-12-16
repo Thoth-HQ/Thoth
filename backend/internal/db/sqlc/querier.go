@@ -63,6 +63,7 @@ type Querier interface {
 	ListPacks(ctx context.Context, userID int64) ([]ListPacksRow, error)
 	ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error)
 	ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error)
+	ListSpellingPracticeWords(ctx context.Context, arg ListSpellingPracticeWordsParams) ([]ListSpellingPracticeWordsRow, error)
 	ListWeakReviewQueue(ctx context.Context, arg ListWeakReviewQueueParams) ([]ListWeakReviewQueueRow, error)
 	ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([]ListWeakWordsRow, error)
 	ListWordFormsForLemma(ctx context.Context, lemma string) ([]string, error)

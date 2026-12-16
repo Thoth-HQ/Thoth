@@ -572,6 +572,70 @@ func (q *Queries) ListReviewWords(ctx context.Context, wordIds []int64) ([]Word,
 	return items, nil
 }
 
+const listSpellingPracticeWords = `-- name: ListSpellingPracticeWords :many
+SELECT w.id AS word_id, w.lemma,
+       COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
+       w.syllables, w.article, COALESCE(w.pos, '') AS pos,
+       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+FROM words w
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
+WHERE w.audio_word_url IS NOT NULL AND w.audio_word_url <> '' AND EXISTS (
+    SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+    WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
+)
+ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
+         (p.word_id IS NOT NULL) DESC,
+         EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
+                 WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
+         random()
+LIMIT $2
+`
+
+type ListSpellingPracticeWordsParams struct {
+	UserID      int64
+	SampleLimit int32
+}
+
+type ListSpellingPracticeWordsRow struct {
+	WordID       int64
+	Lemma        string
+	Variants     json.RawMessage
+	Syllables    *string
+	Article      *string
+	POS          string
+	EN           string
+	AudioWordURL *string
+}
+
+func (q *Queries) ListSpellingPracticeWords(ctx context.Context, arg ListSpellingPracticeWordsParams) ([]ListSpellingPracticeWordsRow, error) {
+	rows, err := q.db.Query(ctx, listSpellingPracticeWords, arg.UserID, arg.SampleLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpellingPracticeWordsRow{}
+	for rows.Next() {
+		var i ListSpellingPracticeWordsRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Variants,
+			&i.Syllables,
+			&i.Article,
+			&i.POS,
+			&i.EN,
+			&i.AudioWordURL,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const wordExists = `-- name: WordExists :one
 SELECT EXISTS (SELECT 1 FROM words WHERE id = $1)
 `

@@ -107,6 +107,22 @@ func (h Handler) DeleteFavoriteExample(_ http.ResponseWriter, r *http.Request, u
 	return map[string]bool{"deleted": true}, h.service.DeleteFavoriteExample(r.Context(), uid, id)
 }
 
+func (h Handler) SpellingPractice(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	limit, valid := interfaceshttprespond.QueryInt(q, "limit", 15)
+	q.Del("limit")
+	if err != nil || !valid || len(q) != 0 {
+		return nil, interfaceshttprespond.ErrBadRequest
+	}
+	items, err := h.service.SpellingPractice(r.Context(), uid, limit)
+	return SpellingPracticeResult{Items: mapSlice(items, func(w domainstudy.SpellingPracticeWord) SpellingPracticeWord {
+		if w.Variants == nil {
+			w.Variants = []string{}
+		}
+		return SpellingPracticeWord(w)
+	})}, err
+}
+
 func (h Handler) ArticlePractice(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	limit, valid := interfaceshttprespond.QueryInt(q, "limit", 20)

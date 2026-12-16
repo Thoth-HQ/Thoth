@@ -244,3 +244,22 @@ func TestReviewOptionsAndTiming(t *testing.T) {
 		t.Fatal(p.op, err)
 	}
 }
+
+func (c *catalogStub) SpellingPractice(_ context.Context, uid int64, limit int) ([]domainstudy.SpellingPracticeWord, error) {
+	return []domainstudy.SpellingPracticeWord{{WordID: uid, Lemma: "eten"}}, nil
+}
+
+func TestSpellingPracticeLimits(t *testing.T) {
+	s := New(&catalogStub{}, nil, domainsrs.New(), time.UTC)
+	for _, limit := range []int{0, 51} {
+		if _, err := s.SpellingPractice(t.Context(), 7, limit); err != domainstudy.ErrInvalidInput {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
+	}
+	for _, limit := range []int{1, 15, 50} {
+		items, err := s.SpellingPractice(t.Context(), 7, limit)
+		if err != nil || len(items) != 1 || items[0].WordID != 7 {
+			t.Fatal(limit, items, err)
+		}
+	}
+}
