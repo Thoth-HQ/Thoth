@@ -88,3 +88,19 @@ ORDER BY dw.sort_order, w.id;
 
 -- name: ListReviewWords :many
 SELECT * FROM words WHERE id = ANY(sqlc.arg(word_ids)::bigint[]);
+
+-- name: ListArticlePracticeWords :many
+SELECT w.id AS word_id, w.lemma, w.syllables, w.article,
+       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+FROM words w
+LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
+WHERE w.article IN ('de', 'het') AND EXISTS (
+    SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+    WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id))
+)
+ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
+         (p.word_id IS NOT NULL) DESC,
+         EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
+                 WHERE dw.word_id = w.id AND u.user_id = sqlc.arg(user_id) AND u.is_active) DESC,
+         random()
+LIMIT sqlc.arg(sample_limit);

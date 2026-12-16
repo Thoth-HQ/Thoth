@@ -8,6 +8,7 @@ import (
 )
 
 type CatalogRepository interface {
+	ArticlePractice(ctx context.Context, userID int64, limit int) ([]ArticlePracticeWord, error)
 	ListDecks(ctx context.Context, userID int64) ([]DeckSummary, error)
 	DeckAccessible(ctx context.Context, userID, deckID int64) (bool, error)
 	PacksManifest(ctx context.Context, userID int64) ([]PackInfo, error)
@@ -21,10 +22,15 @@ type Operation struct {
 	OccurredAt     time.Time
 	Day            DayWindow
 	OperationKey   string
+	DurationMS     *int
+	StudySeconds   int
+	AllowEarly     bool
 }
 
 type ReviewQueueQuery struct {
 	Compact                     bool
+	Mode                        string
+	Limit                       int
 	UserID                      int64
 	DeckID                      *int64
 	OccurredAt                  time.Time
@@ -49,5 +55,14 @@ type ProgressRepository interface {
 	StreakDays(ctx context.Context, userID int64, date string) (int, error)
 	CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap, reviewCap int) (learnRemaining, reviewDue int, err error)
 	Checkins(ctx context.Context, userID int64, date string, days int) ([]Checkin, error)
-	Totals(ctx context.Context, userID int64) (Totals, error)
+	Totals(ctx context.Context, userID int64, date string) (Totals, error)
+	Preferences(ctx context.Context, userID int64) (Preferences, error)
+	UpdatePreferences(ctx context.Context, userID int64, patch PreferencesPatch) (Preferences, error)
+	WordNote(ctx context.Context, userID, wordID int64) (WordNote, error)
+	SetWordNote(ctx context.Context, userID, wordID int64, note string) (WordNote, error)
+	ListWordNotes(ctx context.Context, userID int64, page, limit int) ([]WordNoteItem, int, error)
+	ListFavoriteExamples(ctx context.Context, userID int64, page, limit int) ([]FavoriteExample, int, error)
+	SaveFavoriteExample(ctx context.Context, userID int64, in FavoriteExampleInput) (FavoriteExample, bool, error)
+	DeleteFavoriteExample(ctx context.Context, userID, id int64) error
+	FinishSprint(ctx context.Context, op Operation, total, correct int) (alreadyRecorded bool, err error)
 }

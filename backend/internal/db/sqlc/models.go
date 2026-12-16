@@ -16,6 +16,7 @@ type DailyCheckin struct {
 	CheckinDate   pgtype.Date
 	LearnedCount  int32
 	ReviewedCount int32
+	StudySeconds  int32
 }
 
 type Deck struct {
@@ -54,12 +55,23 @@ type DictForm struct {
 }
 
 type ReviewLog struct {
-	ID         int64
-	UserID     int64
-	WordID     int64
-	Mode       string
-	Rating     string
-	ReviewedAt time.Time
+	ID               int64
+	UserID           int64
+	WordID           int64
+	Mode             string
+	Rating           string
+	ReviewedAt       time.Time
+	ClientReviewedAt *time.Time
+	DurationMs       *int32
+}
+
+type SprintSession struct {
+	UserID       int64
+	OperationKey string
+	Total        int32
+	Correct      int32
+	DurationMs   int32
+	CreatedAt    time.Time
 }
 
 type StudyOperation struct {
@@ -90,6 +102,26 @@ type UserDeckSetting struct {
 	UpdatedAt               time.Time
 }
 
+type UserFavoriteExample struct {
+	ID         int64
+	UserID     int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	AudioURL   *string
+	SourceType string
+	CreatedAt  time.Time
+}
+
+type UserPreference struct {
+	UserID          int64
+	AutoPlay        string
+	ArticleColors   bool
+	SyllableBreaks  bool
+	ReviewBatchSize int32
+	UpdatedAt       time.Time
+}
+
 type UserProgress struct {
 	UserID            int64
 	WordID            int64
@@ -103,6 +135,13 @@ type UserProgress struct {
 	UpdatedAt         time.Time
 	ConsecutiveLapses int32
 	SyncSeq           int64
+}
+
+type UserWordNote struct {
+	UserID    int64
+	WordID    int64
+	Note      string
+	UpdatedAt time.Time
 }
 
 type Word struct {

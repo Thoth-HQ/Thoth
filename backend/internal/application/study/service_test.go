@@ -194,3 +194,53 @@ func TestDeckScopeAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func (p *progressStub) Preferences(context.Context, int64) (domainstudy.Preferences, error) {
+	return domainstudy.Preferences{AutoPlay: "off"}, nil
+}
+
+func TestBoosterValidationBeforePersistence(t *testing.T) {
+	s := New(nil, nil, domainsrs.New(), time.UTC)
+	ctx := t.Context()
+	_, prefs := s.UpdatePreferences(ctx, 1, domainstudy.PreferencesPatch{})
+	_, note := s.SetWordNote(ctx, 1, 1, "\x00")
+	_, missing := s.WordNote(ctx, 1, 0)
+	_, _, notes := s.ListWordNotes(ctx, 1, 1, 101)
+	_, _, examples := s.ListFavoriteExamples(ctx, 1, -1, 20)
+	_, _, example := s.SaveFavoriteExample(ctx, 1, domainstudy.FavoriteExampleInput{})
+	_, article := s.ArticlePractice(ctx, 1, 61)
+	_, key := s.FinishSprint(ctx, SprintInput{UserID: 1, OperationKey: " "})
+	_, score := s.FinishSprint(ctx, SprintInput{UserID: 1, OperationKey: "key", Total: 1, Correct: 2})
+	_, session := s.Review(ctx, 1, ReviewOptions{Mode: "bad"})
+	_, queue := s.Review(ctx, 1, ReviewOptions{Limit: 301, Compact: true})
+	_, learn := s.GraduateLearn(ctx, GraduateInput{DurationMS: new(-1)})
+	_, review := s.SubmitReview(ctx, ReviewInput{Rating: domainsrs.RatingGood, DurationMS: new(600001)})
+	for _, err := range []error{prefs, note, missing, notes, examples, example, article, key, score, session, queue, learn, review, s.DeleteFavoriteExample(ctx, 1, 0)} {
+		if err != domainstudy.ErrInvalidInput {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReviewOptionsAndTiming(t *testing.T) {
+	p := &progressStub{today: domainstudy.Checkin{ReviewedCount: 2}}
+	s := New(restrictedCatalog{}, p, domainsrs.New(), time.UTC)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		mode        string
+		limit, want int
+	}{{"weak", 0, 3}, {"weak", 50, 50}, {"due", 2, 2}, {"due", 0, 0}} {
+		_, err := s.Review(ctx, 10, ReviewOptions{DeckID: new(int64(9)), Mode: tc.mode, Limit: tc.limit, Compact: true})
+		if err != nil || p.queue.Mode != tc.mode || p.queue.Limit != tc.want || p.queue.Remaining != 1 || !p.queue.Compact {
+			t.Fatal(p.queue, err)
+		}
+	}
+	_, err := s.GraduateLearn(ctx, GraduateInput{UserID: 10, WordID: 7, DurationMS: new(1500)})
+	if err != nil || p.op.StudySeconds != 2 || *p.op.DurationMS != 1500 {
+		t.Fatal(p.op, err)
+	}
+	_, err = s.SubmitReview(ctx, ReviewInput{UserID: 10, WordID: 7, Rating: domainsrs.RatingGood, AllowEarly: true, DurationMS: new(499)})
+	if err != nil || p.op.StudySeconds != 0 || *p.op.DurationMS != 499 || !p.op.AllowEarly {
+		t.Fatal(p.op, err)
+	}
+}

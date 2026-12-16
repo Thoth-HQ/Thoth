@@ -73,6 +73,17 @@ func (q *Queries) BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams
 	return content_version, err
 }
 
+const countFavoriteExamples = `-- name: CountFavoriteExamples :one
+SELECT count(*) FROM user_favorite_examples WHERE user_id = $1
+`
+
+func (q *Queries) CountFavoriteExamples(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countFavoriteExamples, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countFavoriteWords = `-- name: CountFavoriteWords :one
 SELECT count(*)
 FROM user_progress p JOIN words w ON w.id = p.word_id
@@ -180,6 +191,39 @@ func (q *Queries) CountMasteredWords(ctx context.Context, arg CountMasteredWords
 	return count, err
 }
 
+const countWeakWords = `-- name: CountWeakWords :one
+SELECT count(*)
+FROM user_progress p JOIN words w ON w.id = p.word_id
+WHERE p.user_id = $1 AND p.status = 'learned' AND p.consecutive_lapses >= 2
+  AND ($2::bigint IS NULL OR EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
+  ))
+`
+
+type CountWeakWordsParams struct {
+	UserID int64
+	DeckID *int64
+}
+
+func (q *Queries) CountWeakWords(ctx context.Context, arg CountWeakWordsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWeakWords, arg.UserID, arg.DeckID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWordNotes = `-- name: CountWordNotes :one
+SELECT count(*) FROM user_word_notes WHERE user_id = $1
+`
+
+func (q *Queries) CountWordNotes(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countWordNotes, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCustomDeck = `-- name: CreateCustomDeck :one
 INSERT INTO decks (slug, name, description, level, is_public, owner_user_id, series, source_type)
 VALUES ($1, $2, $3, $4, FALSE,
@@ -254,6 +298,41 @@ func (q *Queries) DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) 
 	return word_id, err
 }
 
+const deleteFavoriteExample = `-- name: DeleteFavoriteExample :one
+DELETE FROM user_favorite_examples WHERE id = $1 AND user_id = $2 RETURNING id
+`
+
+type DeleteFavoriteExampleParams struct {
+	ID     int64
+	UserID int64
+}
+
+func (q *Queries) DeleteFavoriteExample(ctx context.Context, arg DeleteFavoriteExampleParams) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteFavoriteExample, arg.ID, arg.UserID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deleteWordNote = `-- name: DeleteWordNote :one
+WITH deleted AS (
+    DELETE FROM user_word_notes WHERE user_id = $2 AND word_id = $1
+)
+SELECT id FROM words WHERE id = $1
+`
+
+type DeleteWordNoteParams struct {
+	WordID int64
+	UserID int64
+}
+
+func (q *Queries) DeleteWordNote(ctx context.Context, arg DeleteWordNoteParams) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteWordNote, arg.WordID, arg.UserID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const ensureUserProgress = `-- name: EnsureUserProgress :exec
 INSERT INTO user_progress (user_id, word_id, status)
 VALUES ($1, $2, 'new')
@@ -292,6 +371,28 @@ func (q *Queries) FindDeckMembership(ctx context.Context, arg FindDeckMembership
 	row := q.db.QueryRow(ctx, findDeckMembership, arg.UserID, arg.DeckID)
 	var i FindDeckMembershipRow
 	err := row.Scan(&i.OwnerUserID, &i.ContentVersion, &i.IsActive)
+	return i, err
+}
+
+const findSprintSession = `-- name: FindSprintSession :one
+SELECT total, correct, duration_ms FROM sprint_sessions WHERE user_id = $1 AND operation_key = $2
+`
+
+type FindSprintSessionParams struct {
+	UserID       int64
+	OperationKey string
+}
+
+type FindSprintSessionRow struct {
+	Total      int32
+	Correct    int32
+	DurationMs int32
+}
+
+func (q *Queries) FindSprintSession(ctx context.Context, arg FindSprintSessionParams) (FindSprintSessionRow, error) {
+	row := q.db.QueryRow(ctx, findSprintSession, arg.UserID, arg.OperationKey)
+	var i FindSprintSessionRow
+	err := row.Scan(&i.Total, &i.Correct, &i.DurationMs)
 	return i, err
 }
 
@@ -349,21 +450,43 @@ func (q *Queries) GetLatestSameDayReviewRating(ctx context.Context, arg GetLates
 const getProgressTotals = `-- name: GetProgressTotals :one
 SELECT count(*) FILTER (WHERE status = 'learned') AS learned,
        count(*) FILTER (WHERE status = 'mastered') AS mastered,
-       count(*) FILTER (WHERE is_favorite) AS favorites
-FROM user_progress
-WHERE user_id = $1
+       count(*) FILTER (WHERE is_favorite) AS favorites,
+       count(*) FILTER (WHERE status = 'learned' AND consecutive_lapses >= 2) AS weak,
+       (SELECT count(*) FROM user_word_notes n WHERE n.user_id = $1) AS notes,
+       (SELECT count(*) FROM user_favorite_examples f WHERE f.user_id = $1) AS sentences,
+       COALESCE((SELECT c.study_seconds FROM daily_checkins c
+                 WHERE c.user_id = $1 AND c.checkin_date = $2), 0)::int AS today_study_seconds
+FROM user_progress p
+WHERE p.user_id = $1
 `
 
-type GetProgressTotalsRow struct {
-	Learned   int64
-	Mastered  int64
-	Favorites int64
+type GetProgressTotalsParams struct {
+	UserID int64
+	Today  pgtype.Date
 }
 
-func (q *Queries) GetProgressTotals(ctx context.Context, userID int64) (GetProgressTotalsRow, error) {
-	row := q.db.QueryRow(ctx, getProgressTotals, userID)
+type GetProgressTotalsRow struct {
+	Learned           int64
+	Mastered          int64
+	Favorites         int64
+	Weak              int64
+	Notes             int64
+	Sentences         int64
+	TodayStudySeconds int32
+}
+
+func (q *Queries) GetProgressTotals(ctx context.Context, arg GetProgressTotalsParams) (GetProgressTotalsRow, error) {
+	row := q.db.QueryRow(ctx, getProgressTotals, arg.UserID, arg.Today)
 	var i GetProgressTotalsRow
-	err := row.Scan(&i.Learned, &i.Mastered, &i.Favorites)
+	err := row.Scan(
+		&i.Learned,
+		&i.Mastered,
+		&i.Favorites,
+		&i.Weak,
+		&i.Notes,
+		&i.Sentences,
+		&i.TodayStudySeconds,
+	)
 	return i, err
 }
 
@@ -393,7 +516,8 @@ func (q *Queries) GetStreakDays(ctx context.Context, arg GetStreakDaysParams) (i
 
 const getTodayCheckin = `-- name: GetTodayCheckin :one
 SELECT COALESCE(max(learned_count), 0)::int AS learned_count,
-       COALESCE(max(reviewed_count), 0)::int AS reviewed_count
+       COALESCE(max(reviewed_count), 0)::int AS reviewed_count,
+       COALESCE(max(study_seconds), 0)::int AS study_seconds
 FROM daily_checkins
 WHERE user_id = $1 AND checkin_date = $2
 `
@@ -406,12 +530,61 @@ type GetTodayCheckinParams struct {
 type GetTodayCheckinRow struct {
 	LearnedCount  int32
 	ReviewedCount int32
+	StudySeconds  int32
 }
 
 func (q *Queries) GetTodayCheckin(ctx context.Context, arg GetTodayCheckinParams) (GetTodayCheckinRow, error) {
 	row := q.db.QueryRow(ctx, getTodayCheckin, arg.UserID, arg.CheckinDate)
 	var i GetTodayCheckinRow
-	err := row.Scan(&i.LearnedCount, &i.ReviewedCount)
+	err := row.Scan(&i.LearnedCount, &i.ReviewedCount, &i.StudySeconds)
+	return i, err
+}
+
+const getUserPreferences = `-- name: GetUserPreferences :one
+SELECT auto_play, article_colors, syllable_breaks, review_batch_size
+FROM user_preferences WHERE user_id = $1
+`
+
+type GetUserPreferencesRow struct {
+	AutoPlay        string
+	ArticleColors   bool
+	SyllableBreaks  bool
+	ReviewBatchSize int32
+}
+
+func (q *Queries) GetUserPreferences(ctx context.Context, userID int64) (GetUserPreferencesRow, error) {
+	row := q.db.QueryRow(ctx, getUserPreferences, userID)
+	var i GetUserPreferencesRow
+	err := row.Scan(
+		&i.AutoPlay,
+		&i.ArticleColors,
+		&i.SyllableBreaks,
+		&i.ReviewBatchSize,
+	)
+	return i, err
+}
+
+const getWordNote = `-- name: GetWordNote :one
+SELECT w.id AS word_id, COALESCE(n.note, '') AS note, n.updated_at
+FROM words w LEFT JOIN user_word_notes n ON n.word_id = w.id AND n.user_id = $1
+WHERE w.id = $2
+`
+
+type GetWordNoteParams struct {
+	UserID int64
+	WordID int64
+}
+
+type GetWordNoteRow struct {
+	WordID    int64
+	Note      string
+	UpdatedAt *time.Time
+}
+
+func (q *Queries) GetWordNote(ctx context.Context, arg GetWordNoteParams) (GetWordNoteRow, error) {
+	row := q.db.QueryRow(ctx, getWordNote, arg.UserID, arg.WordID)
+	var i GetWordNoteRow
+	err := row.Scan(&i.WordID, &i.Note, &i.UpdatedAt)
 	return i, err
 }
 
@@ -458,8 +631,8 @@ func (q *Queries) InsertDefaultActiveDeck(ctx context.Context, userID int64) err
 }
 
 const insertReviewLog = `-- name: InsertReviewLog :exec
-INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
+VALUES ($1, $2, $3, $4, $5, $6::int)
 `
 
 type InsertReviewLogParams struct {
@@ -468,6 +641,7 @@ type InsertReviewLogParams struct {
 	Mode       string
 	Rating     string
 	ReviewedAt time.Time
+	DurationMs *int32
 }
 
 func (q *Queries) InsertReviewLog(ctx context.Context, arg InsertReviewLogParams) error {
@@ -477,8 +651,39 @@ func (q *Queries) InsertReviewLog(ctx context.Context, arg InsertReviewLogParams
 		arg.Mode,
 		arg.Rating,
 		arg.ReviewedAt,
+		arg.DurationMs,
 	)
 	return err
+}
+
+const insertSprintSession = `-- name: InsertSprintSession :execrows
+INSERT INTO sprint_sessions (user_id, operation_key, total, correct, duration_ms, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id, operation_key) DO NOTHING
+`
+
+type InsertSprintSessionParams struct {
+	UserID       int64
+	OperationKey string
+	Total        int32
+	Correct      int32
+	DurationMs   int32
+	CreatedAt    time.Time
+}
+
+func (q *Queries) InsertSprintSession(ctx context.Context, arg InsertSprintSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSprintSession,
+		arg.UserID,
+		arg.OperationKey,
+		arg.Total,
+		arg.Correct,
+		arg.DurationMs,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertStudyOperation = `-- name: InsertStudyOperation :exec
@@ -506,7 +711,7 @@ func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOpera
 }
 
 const listCheckinsWindow = `-- name: ListCheckinsWindow :many
-SELECT to_char(checkin_date, 'YYYY-MM-DD') AS date, learned_count, reviewed_count
+SELECT to_char(checkin_date, 'YYYY-MM-DD') AS date, learned_count, reviewed_count, study_seconds
 FROM daily_checkins
 WHERE user_id = $1
   AND checkin_date > $2::date - $3::int
@@ -524,6 +729,7 @@ type ListCheckinsWindowRow struct {
 	Date          string
 	LearnedCount  int32
 	ReviewedCount int32
+	StudySeconds  int32
 }
 
 func (q *Queries) ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindowParams) ([]ListCheckinsWindowRow, error) {
@@ -535,7 +741,63 @@ func (q *Queries) ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindow
 	items := []ListCheckinsWindowRow{}
 	for rows.Next() {
 		var i ListCheckinsWindowRow
-		if err := rows.Scan(&i.Date, &i.LearnedCount, &i.ReviewedCount); err != nil {
+		if err := rows.Scan(
+			&i.Date,
+			&i.LearnedCount,
+			&i.ReviewedCount,
+			&i.StudySeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFavoriteExamples = `-- name: ListFavoriteExamples :many
+SELECT id, word_id, nl, en, audio_url, source_type, created_at
+FROM user_favorite_examples WHERE user_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT $3 OFFSET $2::bigint
+`
+
+type ListFavoriteExamplesParams struct {
+	UserID     int64
+	PageOffset int64
+	PageSize   int32
+}
+
+type ListFavoriteExamplesRow struct {
+	ID         int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	AudioURL   *string
+	SourceType string
+	CreatedAt  time.Time
+}
+
+func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExamplesParams) ([]ListFavoriteExamplesRow, error) {
+	rows, err := q.db.Query(ctx, listFavoriteExamples, arg.UserID, arg.PageOffset, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFavoriteExamplesRow{}
+	for rows.Next() {
+		var i ListFavoriteExamplesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WordID,
+			&i.Nl,
+			&i.EN,
+			&i.AudioURL,
+			&i.SourceType,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -854,30 +1116,32 @@ WITH latest AS (
     SELECT DISTINCT ON (l.word_id) l.word_id, l.rating
     FROM review_logs l
     WHERE l.user_id = $1 AND l.mode = 'review'
-      AND l.reviewed_at >= $3 AND l.reviewed_at < $4
+      AND l.reviewed_at >= $4 AND l.reviewed_at < $5
     ORDER BY l.word_id, l.reviewed_at DESC, l.id DESC
 ), eligible AS (
     SELECT p.word_id, p.due_at, COALESCE(l.rating = 'again', FALSE) AS retest
     FROM user_progress p LEFT JOIN latest l ON l.word_id = p.word_id
     WHERE p.user_id = $1 AND p.status = 'learned'
-      AND (p.due_at <= $5::timestamptz OR l.rating = 'again')
-      AND ($6::bigint IS NULL OR EXISTS (
+      AND (p.due_at <= $6::timestamptz OR l.rating = 'again')
+      AND ($7::bigint IS NULL OR EXISTS (
           SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
-          WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = p.word_id AND dw.deck_id = $6
+          WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = p.word_id AND dw.deck_id = $7
       ))
 ), queue AS (
-    (SELECT word_id FROM eligible WHERE NOT retest ORDER BY due_at, word_id LIMIT $7)
+    (SELECT word_id FROM eligible WHERE NOT retest ORDER BY due_at, word_id
+     LIMIT LEAST($8::int, $2::int))
     UNION ALL
     SELECT word_id FROM eligible WHERE retest
 )
 SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
 FROM queue q JOIN user_progress p ON p.user_id = $1 AND p.word_id = q.word_id
 ORDER BY p.due_at, p.word_id
-LIMIT $2
+LIMIT COALESCE($2::int, $3::int)
 `
 
 type ListReviewQueueParams struct {
 	UserID           int64
+	BatchLimit       *int32
 	DailyReviewLimit int32
 	DayStart         time.Time
 	DayEnd           time.Time
@@ -899,6 +1163,7 @@ type ListReviewQueueRow struct {
 func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error) {
 	rows, err := q.db.Query(ctx, listReviewQueue,
 		arg.UserID,
+		arg.BatchLimit,
 		arg.DailyReviewLimit,
 		arg.DayStart,
 		arg.DayEnd,
@@ -921,6 +1186,216 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 			&i.DueAt,
 			&i.Reps,
 			&i.Lapses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWeakReviewQueue = `-- name: ListWeakReviewQueue :many
+SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
+FROM user_progress p
+WHERE p.user_id = $1 AND p.status = 'learned' AND p.consecutive_lapses >= 2
+  AND ($2::bigint IS NULL OR EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = p.word_id AND dw.deck_id = $2
+  ))
+ORDER BY p.consecutive_lapses DESC, p.updated_at DESC, p.word_id
+LIMIT $3
+`
+
+type ListWeakReviewQueueParams struct {
+	UserID     int64
+	DeckID     *int64
+	QueueLimit int32
+}
+
+type ListWeakReviewQueueRow struct {
+	WordID     int64
+	FSRSCard   json.RawMessage
+	Status     string
+	IsFavorite bool
+	DueAt      *time.Time
+	Reps       int32
+	Lapses     int32
+}
+
+func (q *Queries) ListWeakReviewQueue(ctx context.Context, arg ListWeakReviewQueueParams) ([]ListWeakReviewQueueRow, error) {
+	rows, err := q.db.Query(ctx, listWeakReviewQueue, arg.UserID, arg.DeckID, arg.QueueLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWeakReviewQueueRow{}
+	for rows.Next() {
+		var i ListWeakReviewQueueRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.FSRSCard,
+			&i.Status,
+			&i.IsFavorite,
+			&i.DueAt,
+			&i.Reps,
+			&i.Lapses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWeakWords = `-- name: ListWeakWords :many
+SELECT w.id, w.lemma, w.syllables,
+       COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
+       w.is_reflexive, w.ipa, COALESCE(w.pos, '') AS pos,
+       COALESCE(NULLIF(w.poses, 'null'::jsonb), '[]'::jsonb)::jsonb AS poses,
+       w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations,
+       w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
+       COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
+       p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses
+FROM user_progress p JOIN words w ON w.id = p.word_id
+WHERE p.user_id = $1 AND p.status = 'learned' AND p.consecutive_lapses >= 2
+  AND ($2::bigint IS NULL OR EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = $1) AND dw.word_id = w.id AND dw.deck_id = $2
+  ))
+ORDER BY p.consecutive_lapses DESC, p.updated_at DESC, w.id
+LIMIT $4 OFFSET $3::bigint
+`
+
+type ListWeakWordsParams struct {
+	UserID     int64
+	DeckID     *int64
+	PageOffset int64
+	PageSize   int32
+}
+
+type ListWeakWordsRow struct {
+	ID           int64
+	Lemma        string
+	Syllables    *string
+	Variants     json.RawMessage
+	IsReflexive  bool
+	IPA          *string
+	POS          string
+	Poses        json.RawMessage
+	Article      *string
+	Plural       *string
+	Conjugations json.RawMessage
+	Senses       json.RawMessage
+	Examples     json.RawMessage
+	Collocations json.RawMessage
+	Derivatives  json.RawMessage
+	Morphology   json.RawMessage
+	Synonyms     json.RawMessage
+	AudioWordURL *string
+	Status       string
+	IsFavorite   bool
+	DueAt        *time.Time
+	Reps         int32
+	Lapses       int32
+}
+
+func (q *Queries) ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([]ListWeakWordsRow, error) {
+	rows, err := q.db.Query(ctx, listWeakWords,
+		arg.UserID,
+		arg.DeckID,
+		arg.PageOffset,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWeakWordsRow{}
+	for rows.Next() {
+		var i ListWeakWordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Lemma,
+			&i.Syllables,
+			&i.Variants,
+			&i.IsReflexive,
+			&i.IPA,
+			&i.POS,
+			&i.Poses,
+			&i.Article,
+			&i.Plural,
+			&i.Conjugations,
+			&i.Senses,
+			&i.Examples,
+			&i.Collocations,
+			&i.Derivatives,
+			&i.Morphology,
+			&i.Synonyms,
+			&i.AudioWordURL,
+			&i.Status,
+			&i.IsFavorite,
+			&i.DueAt,
+			&i.Reps,
+			&i.Lapses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWordNotes = `-- name: ListWordNotes :many
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+       w.audio_word_url, n.note, n.updated_at
+FROM user_word_notes n JOIN words w ON w.id = n.word_id
+WHERE n.user_id = $1
+ORDER BY n.updated_at DESC, w.id
+LIMIT $3 OFFSET $2::bigint
+`
+
+type ListWordNotesParams struct {
+	UserID     int64
+	PageOffset int64
+	PageSize   int32
+}
+
+type ListWordNotesRow struct {
+	WordID       int64
+	Lemma        string
+	Article      *string
+	EN           string
+	AudioWordURL *string
+	Note         string
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([]ListWordNotesRow, error) {
+	rows, err := q.db.Query(ctx, listWordNotes, arg.UserID, arg.PageOffset, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWordNotesRow{}
+	for rows.Next() {
+		var i ListWordNotesRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Article,
+			&i.EN,
+			&i.AudioWordURL,
+			&i.Note,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1013,7 +1488,7 @@ func (q *Queries) LockUserProgressForGraduate(ctx context.Context, arg LockUserP
 }
 
 const lockUserProgressForReview = `-- name: LockUserProgressForReview :one
-SELECT status, fsrs_card, due_at, reps, lapses, sync_seq
+SELECT status, fsrs_card, due_at, reps, lapses, consecutive_lapses, sync_seq
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE
@@ -1025,12 +1500,13 @@ type LockUserProgressForReviewParams struct {
 }
 
 type LockUserProgressForReviewRow struct {
-	Status   string
-	FSRSCard json.RawMessage
-	DueAt    *time.Time
-	Reps     int32
-	Lapses   int32
-	SyncSeq  int64
+	Status            string
+	FSRSCard          json.RawMessage
+	DueAt             *time.Time
+	Reps              int32
+	Lapses            int32
+	ConsecutiveLapses int32
+	SyncSeq           int64
 }
 
 func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserProgressForReviewParams) (LockUserProgressForReviewRow, error) {
@@ -1042,6 +1518,7 @@ func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserPro
 		&i.DueAt,
 		&i.Reps,
 		&i.Lapses,
+		&i.ConsecutiveLapses,
 		&i.SyncSeq,
 	)
 	return i, err
@@ -1191,11 +1668,12 @@ func (q *Queries) UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams
 }
 
 const upsertDailyCheckin = `-- name: UpsertDailyCheckin :exec
-INSERT INTO daily_checkins AS c (user_id, checkin_date, learned_count, reviewed_count)
-VALUES ($1, $2, $3, $4)
+INSERT INTO daily_checkins AS c (user_id, checkin_date, learned_count, reviewed_count, study_seconds)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (user_id, checkin_date) DO UPDATE SET
     learned_count = c.learned_count + excluded.learned_count,
-    reviewed_count = c.reviewed_count + excluded.reviewed_count
+    reviewed_count = c.reviewed_count + excluded.reviewed_count,
+    study_seconds = c.study_seconds + excluded.study_seconds
 WHERE c.user_id = $1
 `
 
@@ -1204,6 +1682,7 @@ type UpsertDailyCheckinParams struct {
 	CheckinDate   pgtype.Date
 	LearnedCount  int32
 	ReviewedCount int32
+	StudySeconds  int32
 }
 
 func (q *Queries) UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error {
@@ -1212,6 +1691,7 @@ func (q *Queries) UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckin
 		arg.CheckinDate,
 		arg.LearnedCount,
 		arg.ReviewedCount,
+		arg.StudySeconds,
 	)
 	return err
 }
@@ -1237,6 +1717,60 @@ func (q *Queries) UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertFavoriteExample = `-- name: UpsertFavoriteExample :one
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type)
+SELECT $1::bigint, $2::bigint, $3::text,
+       $4::text, $5::text, $6::text
+WHERE $2::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = $2)
+ON CONFLICT (user_id, nl) DO UPDATE SET
+    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type
+WHERE f.user_id = $1
+RETURNING id, word_id, nl, en, audio_url, source_type, created_at, (xmax = 0)::boolean AS created
+`
+
+type UpsertFavoriteExampleParams struct {
+	UserID     int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	AudioURL   *string
+	SourceType string
+}
+
+type UpsertFavoriteExampleRow struct {
+	ID         int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	AudioURL   *string
+	SourceType string
+	CreatedAt  time.Time
+	Created    bool
+}
+
+func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteExampleParams) (UpsertFavoriteExampleRow, error) {
+	row := q.db.QueryRow(ctx, upsertFavoriteExample,
+		arg.UserID,
+		arg.WordID,
+		arg.Nl,
+		arg.EN,
+		arg.AudioURL,
+		arg.SourceType,
+	)
+	var i UpsertFavoriteExampleRow
+	err := row.Scan(
+		&i.ID,
+		&i.WordID,
+		&i.Nl,
+		&i.EN,
+		&i.AudioURL,
+		&i.SourceType,
+		&i.CreatedAt,
+		&i.Created,
+	)
+	return i, err
 }
 
 const upsertUserDeckSettings = `-- name: UpsertUserDeckSettings :exec
@@ -1277,4 +1811,79 @@ func (q *Queries) UpsertUserDeckSettings(ctx context.Context, arg UpsertUserDeck
 		arg.IsActive,
 	)
 	return err
+}
+
+const upsertUserPreferences = `-- name: UpsertUserPreferences :one
+INSERT INTO user_preferences AS p (user_id, auto_play, article_colors, syllable_breaks, review_batch_size)
+VALUES ($1, COALESCE($2::text, 'all'),
+        COALESCE($3::boolean, TRUE), COALESCE($4::boolean, TRUE),
+        COALESCE($5::int, 0))
+ON CONFLICT (user_id) DO UPDATE SET
+    auto_play = COALESCE($2, p.auto_play),
+    article_colors = COALESCE($3, p.article_colors),
+    syllable_breaks = COALESCE($4, p.syllable_breaks),
+    review_batch_size = COALESCE($5, p.review_batch_size),
+    updated_at = now()
+WHERE p.user_id = $1
+RETURNING auto_play, article_colors, syllable_breaks, review_batch_size
+`
+
+type UpsertUserPreferencesParams struct {
+	UserID          int64
+	AutoPlay        *string
+	ArticleColors   *bool
+	SyllableBreaks  *bool
+	ReviewBatchSize *int32
+}
+
+type UpsertUserPreferencesRow struct {
+	AutoPlay        string
+	ArticleColors   bool
+	SyllableBreaks  bool
+	ReviewBatchSize int32
+}
+
+func (q *Queries) UpsertUserPreferences(ctx context.Context, arg UpsertUserPreferencesParams) (UpsertUserPreferencesRow, error) {
+	row := q.db.QueryRow(ctx, upsertUserPreferences,
+		arg.UserID,
+		arg.AutoPlay,
+		arg.ArticleColors,
+		arg.SyllableBreaks,
+		arg.ReviewBatchSize,
+	)
+	var i UpsertUserPreferencesRow
+	err := row.Scan(
+		&i.AutoPlay,
+		&i.ArticleColors,
+		&i.SyllableBreaks,
+		&i.ReviewBatchSize,
+	)
+	return i, err
+}
+
+const upsertWordNote = `-- name: UpsertWordNote :one
+INSERT INTO user_word_notes AS n (user_id, word_id, note)
+SELECT $1::bigint, w.id, $2::text FROM words w WHERE w.id = $3
+ON CONFLICT (user_id, word_id) DO UPDATE SET note = excluded.note, updated_at = now()
+WHERE n.user_id = $1
+RETURNING word_id, note, updated_at
+`
+
+type UpsertWordNoteParams struct {
+	UserID int64
+	Note   string
+	WordID int64
+}
+
+type UpsertWordNoteRow struct {
+	WordID    int64
+	Note      string
+	UpdatedAt time.Time
+}
+
+func (q *Queries) UpsertWordNote(ctx context.Context, arg UpsertWordNoteParams) (UpsertWordNoteRow, error) {
+	row := q.db.QueryRow(ctx, upsertWordNote, arg.UserID, arg.Note, arg.WordID)
+	var i UpsertWordNoteRow
+	err := row.Scan(&i.WordID, &i.Note, &i.UpdatedAt)
+	return i, err
 }

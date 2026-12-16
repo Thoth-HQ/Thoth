@@ -1,0 +1,133 @@
+package domainstudy
+
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+type Preferences struct {
+	AutoPlay                      string
+	ArticleColors, SyllableBreaks bool
+	ReviewBatchSize               int
+}
+
+type PreferencesPatch struct {
+	AutoPlay                      *string
+	ArticleColors, SyllableBreaks *bool
+	ReviewBatchSize               *int
+}
+
+func ValidatePreferencesPatch(p PreferencesPatch) error {
+	if p == (PreferencesPatch{}) || (p.AutoPlay != nil && *p.AutoPlay != "all" && *p.AutoPlay != "off") {
+		return ErrInvalidInput
+	}
+	if p.ReviewBatchSize != nil {
+		switch *p.ReviewBatchSize {
+		case 0, 10, 20, 50:
+		default:
+			return ErrInvalidInput
+		}
+	}
+	return nil
+}
+
+type WordNote struct {
+	WordID    int64
+	Note      string
+	UpdatedAt *time.Time
+}
+
+type WordNoteItem struct {
+	WordID       int64
+	Lemma        string
+	Article      *string
+	EN           string
+	AudioWordURL *string
+	Note         string
+	UpdatedAt    time.Time
+}
+
+func NormalizeWordNote(raw string) (string, error) {
+	note := strings.TrimSpace(raw)
+	if !validText(note, 1000) {
+		return "", ErrInvalidInput
+	}
+	return note, nil
+}
+
+type FavoriteExampleInput struct {
+	WordID     *int64
+	NL, EN     string
+	AudioURL   *string
+	SourceType string
+}
+
+type FavoriteExample struct {
+	ID int64
+	FavoriteExampleInput
+	CreatedAt time.Time
+}
+
+func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, error) {
+	in.NL, in.EN = strings.TrimSpace(in.NL), strings.TrimSpace(in.EN)
+	if in.NL == "" || !validText(in.NL, 500) || !validText(in.EN, 500) || (in.WordID != nil && *in.WordID <= 0) {
+		return FavoriteExampleInput{}, ErrInvalidInput
+	}
+	switch in.SourceType {
+	case "":
+		in.SourceType = "word_example"
+	case "word_example", "corpus", "manual":
+	default:
+		return FavoriteExampleInput{}, ErrInvalidInput
+	}
+	if in.AudioURL != nil {
+		path := strings.TrimSpace(*in.AudioURL)
+		switch {
+		case path == "":
+			in.AudioURL = nil
+		case !utf8.ValidString(path) || !strings.HasPrefix(path, "/audio/") || strings.Contains(path, "..") || strings.IndexFunc(path, unicode.IsControl) >= 0:
+			return FavoriteExampleInput{}, ErrInvalidInput
+		default:
+			in.AudioURL = &path
+		}
+	}
+	return in, nil
+}
+
+type ArticlePracticeWord struct {
+	WordID             int64
+	Lemma              string
+	Syllables, Article *string
+	EN                 string
+	AudioWordURL       *string
+}
+
+func ValidateDurationMS(ms *int) (*int, int, error) {
+	if ms == nil {
+		return nil, 0, nil
+	}
+	if *ms < 0 || *ms > 600000 {
+		return nil, 0, ErrInvalidInput
+	}
+	return ms, (*ms + 500) / 1000, nil
+}
+
+func ValidateSprintFinish(total, correct, durationMS int) error {
+	if total < 0 || total > 500 || correct < 0 || correct > total {
+		return ErrInvalidInput
+	}
+	_, _, err := ValidateDurationMS(&durationMS)
+	return err
+}
+
+func ValidateReviewOptions(mode string, limit int) (string, int, error) {
+	if mode == "" {
+		mode = "due"
+	}
+	if (mode != "due" && mode != "weak") || limit < 0 || limit > 300 {
+		return "", 0, ErrInvalidInput
+	}
+	return mode, limit, nil
+}

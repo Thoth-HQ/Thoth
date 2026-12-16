@@ -7,13 +7,14 @@ import (
 )
 
 type ProgressSnapshot struct {
-	SyncSeq  int64
-	WordID   int64
-	Status   string
-	DueAt    *time.Time
-	Reps     int
-	Lapses   int
-	CardJSON []byte
+	SyncSeq           int64
+	WordID            int64
+	Status            string
+	DueAt             *time.Time
+	Reps              int
+	Lapses            int
+	ConsecutiveLapses int
+	CardJSON          []byte
 }
 
 type WordFlagsPatch struct {

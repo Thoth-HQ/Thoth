@@ -129,16 +129,29 @@ func (h Handler) PullProgress(_ http.ResponseWriter, r *http.Request, uid int64)
 		Items: mapSlice(result.Items, func(item domainstudy.ProgressItem) ProgressItem { return ProgressItem(item) })}, err
 }
 
-func (h Handler) ReviewQueue(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
+func (h Handler) review(r *http.Request, uid int64, compact bool) (applicationstudy.ReviewSessionResult, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, interfaceshttprespond.ErrBadRequest
+	limit, valid := interfaceshttprespond.QueryInt(q, "limit", 0)
+	for key, values := range q {
+		// Legacy clients may send user_id. Only the authenticated uid is used.
+		if len(values) != 1 || (key != "mode" && key != "deck_id" && key != "limit" && key != "user_id") {
+			return applicationstudy.ReviewSessionResult{}, interfaceshttprespond.ErrBadRequest
+		}
+	}
+	if err != nil || !valid || (q.Has("mode") && q.Get("mode") == "") {
+		return applicationstudy.ReviewSessionResult{}, interfaceshttprespond.ErrBadRequest
 	}
 	id, err := interfaceshttprespond.OptionalDeckID(q)
 	if err != nil {
-		return nil, err
+		return applicationstudy.ReviewSessionResult{}, err
 	}
-	result, err := h.service.ReviewQueue(r.Context(), uid, id)
+	return h.service.Review(r.Context(), uid, applicationstudy.ReviewOptions{
+		DeckID: id, Mode: q.Get("mode"), Limit: limit, Compact: compact,
+	})
+}
+
+func (h Handler) ReviewQueue(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
+	result, err := h.review(r, uid, true)
 	return ReviewQueueResult{TodayReviewed: result.TodayReviewed, DailyReviewLimit: result.DailyReviewLimit,
 		Items: mapSlice(result.Items, func(item applicationstudy.ReviewItem) QueueItem {
 			return QueueItem{WordID: item.Word.ID, Intervals: preview(item.Intervals)}

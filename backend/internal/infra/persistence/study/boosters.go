@@ -1,0 +1,147 @@
+package infrastudy
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"thoth/backend/internal/db/sqlc"
+	"thoth/backend/internal/domain/study"
+)
+
+func (r *CatalogRepository) ArticlePractice(ctx context.Context, uid int64, limit int) ([]domainstudy.ArticlePracticeWord, error) {
+	rows, err := r.queries.ListArticlePracticeWords(ctx, sqlcdb.ListArticlePracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]domainstudy.ArticlePracticeWord, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.ArticlePracticeWord(row)
+	}
+	return items, nil
+}
+
+func preferences(row sqlcdb.GetUserPreferencesRow) domainstudy.Preferences {
+	return domainstudy.Preferences{AutoPlay: row.AutoPlay, ArticleColors: row.ArticleColors,
+		SyllableBreaks: row.SyllableBreaks, ReviewBatchSize: int(row.ReviewBatchSize)}
+}
+
+func (r *ProgressRepository) Preferences(ctx context.Context, uid int64) (domainstudy.Preferences, error) {
+	row, err := r.queries.GetUserPreferences(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainstudy.Preferences{AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}, nil
+	}
+	return preferences(row), err
+}
+
+func (r *ProgressRepository) UpdatePreferences(ctx context.Context, uid int64, p domainstudy.PreferencesPatch) (domainstudy.Preferences, error) {
+	row, err := r.queries.UpsertUserPreferences(ctx, sqlcdb.UpsertUserPreferencesParams{
+		UserID: uid, AutoPlay: p.AutoPlay, ArticleColors: p.ArticleColors,
+		SyllableBreaks: p.SyllableBreaks, ReviewBatchSize: optionalInt32(p.ReviewBatchSize),
+	})
+	return preferences(sqlcdb.GetUserPreferencesRow(row)), err
+}
+
+func notFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainstudy.ErrNotFound
+	}
+	return err
+}
+
+func (r *ProgressRepository) WordNote(ctx context.Context, uid, wordID int64) (domainstudy.WordNote, error) {
+	row, err := r.queries.GetWordNote(ctx, sqlcdb.GetWordNoteParams{UserID: uid, WordID: wordID})
+	return domainstudy.WordNote(row), notFound(err)
+}
+
+func (r *ProgressRepository) SetWordNote(ctx context.Context, uid, wordID int64, note string) (domainstudy.WordNote, error) {
+	if note == "" {
+		id, err := r.queries.DeleteWordNote(ctx, sqlcdb.DeleteWordNoteParams{UserID: uid, WordID: wordID})
+		return domainstudy.WordNote{WordID: id}, notFound(err)
+	}
+	row, err := r.queries.UpsertWordNote(ctx, sqlcdb.UpsertWordNoteParams{UserID: uid, WordID: wordID, Note: note})
+	return domainstudy.WordNote{WordID: row.WordID, Note: row.Note, UpdatedAt: &row.UpdatedAt}, notFound(err)
+}
+
+func (r *ProgressRepository) ListWordNotes(ctx context.Context, uid int64, page, limit int) ([]domainstudy.WordNoteItem, int, error) {
+	total, err := r.queries.CountWordNotes(ctx, uid)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListWordNotes(ctx, sqlcdb.ListWordNotesParams{
+		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: int32(limit),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]domainstudy.WordNoteItem, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.WordNoteItem(row)
+	}
+	return items, int(total), nil
+}
+
+func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64, page, limit int) ([]domainstudy.FavoriteExample, int, error) {
+	total, err := r.queries.CountFavoriteExamples(ctx, uid)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListFavoriteExamples(ctx, sqlcdb.ListFavoriteExamplesParams{
+		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: int32(limit),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]domainstudy.FavoriteExample, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
+			FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
+				EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+	}
+	return items, int(total), nil
+}
+
+func (r *ProgressRepository) SaveFavoriteExample(ctx context.Context, uid int64, in domainstudy.FavoriteExampleInput) (domainstudy.FavoriteExample, bool, error) {
+	row, err := r.queries.UpsertFavoriteExample(ctx, sqlcdb.UpsertFavoriteExampleParams{
+		UserID: uid, WordID: in.WordID, Nl: in.NL, EN: in.EN, AudioURL: in.AudioURL, SourceType: in.SourceType,
+	})
+	if err != nil {
+		return domainstudy.FavoriteExample{}, false, notFound(err)
+	}
+	return domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt, FavoriteExampleInput: in}, row.Created, nil
+}
+
+func (r *ProgressRepository) DeleteFavoriteExample(ctx context.Context, uid, id int64) error {
+	_, err := r.queries.DeleteFavoriteExample(ctx, sqlcdb.DeleteFavoriteExampleParams{ID: id, UserID: uid})
+	return notFound(err)
+}
+
+func (r *ProgressRepository) FinishSprint(ctx context.Context, op domainstudy.Operation, total, correct int) (bool, error) {
+	if op.DurationMS == nil || op.OperationKey == "" {
+		return false, domainstudy.ErrInvalidInput
+	}
+	input := sqlcdb.InsertSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey, CreatedAt: op.OccurredAt,
+		Total: int32(total), Correct: int32(correct), DurationMs: int32(*op.DurationMS)}
+	var replay bool
+	err := r.transaction(ctx, func(q *sqlcdb.Queries) error {
+		// The unique key serializes concurrent finishes before the checkin is incremented.
+		inserted, err := q.InsertSprintSession(ctx, input)
+		if err != nil {
+			return err
+		}
+		if inserted == 1 {
+			return addCheckin(ctx, q, op, 0, 0)
+		}
+		saved, err := q.FindSprintSession(ctx, sqlcdb.FindSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey})
+		if err != nil {
+			return err
+		}
+		if saved.Total != input.Total || saved.Correct != input.Correct || saved.DurationMs != input.DurationMs {
+			return domainstudy.ErrConflict
+		}
+		replay = true
+		return nil
+	})
+	return replay, err
+}
