@@ -1,12 +1,16 @@
 package interfaceshttprouter_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"thoth/backend/internal/interfaces/http/study"
 )
@@ -196,5 +200,38 @@ func TestBoosterHTTPPracticeAndReview(t *testing.T) {
 	stats := get[interfaceshttpstudy.StatsResult](t, c, "stats?days=1")
 	if stats.Totals.Weak != 0 || stats.Totals.TodayStudySeconds != 8 || len(stats.Checkins) != 1 || stats.Checkins[0].StudySeconds != 8 || stats.Checkins[0].LearnedCount != 1 || stats.Checkins[0].ReviewedCount != 1 {
 		t.Fatal(stats)
+	}
+}
+
+func TestSpellingPracticeHTTP(t *testing.T) {
+	cfg := testPool(t).Config()
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `CREATE TEMP VIEW words AS SELECT n::bigint AS id, 'eten'::text AS lemma,
+ 'e·ten'::text AS syllables, 'het'::text AS article, 'verb'::text AS pos,
+ '[{"en":"to eat"}]'::jsonb AS senses, '[]'::jsonb AS variants, '/audio/words/eten.mp3'::text AS audio_word_url
+ FROM generate_series(1,16) n;
+ CREATE TEMP VIEW deck_words AS SELECT id AS word_id, (SELECT id FROM decks WHERE is_public LIMIT 1) AS deck_id FROM words`)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	check(t, err)
+	t.Cleanup(pool.Close)
+	c := startWithPool(t, true, pool).register(t, rand.Text())
+	for _, q := range []string{"limit=0", "limit=51", "limit=abc", "limit=1&limit=2", "unknown=1"} {
+		c.request(t, "GET", "practice/spelling?"+q, "", 400, nil)
+	}
+	for q, want := range map[string]int{"": 15, "?limit=2": 2} {
+		result := get[struct {
+			Items []map[string]any `json:"items"`
+		}](t, c, "practice/spelling"+q)
+		if len(result.Items) != want {
+			t.Fatal(q, len(result.Items))
+		}
+		for _, w := range result.Items {
+			id, ok := w["word_id"].(float64)
+			if !ok || id <= 0 || w["lemma"] != "eten" || w["syllables"] != "e·ten" || w["article"] != "het" || w["pos"] != "verb" || w["en"] != "to eat" || w["audio_word_url"] != "/audio/words/eten.mp3" || !reflect.DeepEqual(w["variants"], []any{}) {
+				t.Fatal(w)
+			}
+		}
 	}
 }

@@ -138,6 +138,11 @@ function MyStudy({
           <span>de/het Sprint</span>
           <span className="text-[var(--accent-noun)]"><Icon name="bolt" size={18} /></span>
         </Link>
+        <Link to="/practice/spelling" onClick={audioPlayer.unlock}
+          className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--ink)]">
+          <span>Spelling</span>
+          <span className="text-[var(--accent-teal-ink)]"><Icon name="pen" size={18} /></span>
+        </Link>
         {(stats.totals.weak ?? 0) > 0 && (
           <Link to="/review?mode=weak" onClick={audioPlayer.unlock}
             className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--ink)]">

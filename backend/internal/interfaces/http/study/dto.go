@@ -463,6 +463,21 @@ func favoriteExample(e domainstudy.FavoriteExample) FavoriteExample {
 	return FavoriteExample{ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
 }
 
+type SpellingPracticeWord struct {
+	WordID       int64    `json:"word_id"`
+	Lemma        string   `json:"lemma"`
+	Variants     []string `json:"variants"`
+	Syllables    *string  `json:"syllables"`
+	Article      *string  `json:"article"`
+	POS          string   `json:"pos"`
+	EN           string   `json:"en"`
+	AudioWordURL string   `json:"audio_word_url"`
+}
+
+type SpellingPracticeResult struct {
+	Items []SpellingPracticeWord `json:"items"`
+}
+
 type ArticlePracticeWord struct {
 	WordID       int64   `json:"word_id"`
 	Lemma        string  `json:"lemma"`
