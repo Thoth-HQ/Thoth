@@ -20,6 +20,7 @@ const limit = 20
 const emptyMessages: Record<WordListFilter, string> = {
   favorites: 'No favorite words yet',
   learned: 'No learned words yet',
+  weak: 'No weak words yet',
   mastered: 'No mastered words yet',
 }
 

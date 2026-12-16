@@ -1,8 +1,10 @@
 import type {
-  AuthResult, CreateDeckInput, DeckPack, DeckSettingsPatch, DeckSummary, DeckWordResult,
-  GraduateResult, HealthResponse, HomeSummary, LearnSessionResult, LookupAudioResult,
-  LookupResult, PacksManifest, PullResult, ReviewQueueResult, ReviewRating, ReviewResult,
-  ReviewSessionResult, StatsResult, WordFlagsPatch, WordFlagsResult, WordListFilter, WordListResult,
+  ArticlePracticeResult, AuthResult, CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
+  DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
+  LookupAudioResult, LookupResult, PacksManifest, PreferencesPatch, PullResult, ReviewMode,
+  ReviewQueueResult, ReviewRating, ReviewResult, ReviewSessionResult, SavedSentence, SavedSentenceListResult,
+  ServerPreferences, SprintFinishInput, SprintFinishResult, StatsResult, WordFlagsPatch, WordFlagsResult,
+  WordListFilter, WordListResult, WordNote, WordNoteListResult,
 } from '../types/api'
 
 const tokenKey = 'thoth.token'
@@ -134,17 +136,57 @@ export const deleteDeckWord = (deckId: number, wordId: number) =>
 export const getPacksManifest = () => request<PacksManifest>('/packs/manifest')
 export const pullProgress = (sinceSeq = 0, limit = 500) =>
   request<PullResult>(`/sync/pull?since_seq=${sinceSeq}&limit=${limit}`)
-export const getReviewQueue = (deckId?: number) =>
-  request<ReviewQueueResult>('/review/queue' + (deckId === undefined ? '' : '?deck_id=' + deckId))
 export const updateDeckSettings = (id: number, patch: DeckSettingsPatch) =>
   request<DeckSummary>(`/decks/${id}/settings`, 'PATCH', patch)
 export const getLearnSession = () => request<LearnSessionResult>('/learn/session')
-export const graduateLearn = (wordId: number, hadErrors: boolean, idempotencyKey?: string) =>
-  request<GraduateResult>('/learn/graduate', 'POST', { word_id: wordId, had_errors: hadErrors }, idempotencyKey)
-export const getReviewSession = (deckId?: number) =>
-  request<ReviewSessionResult>('/review/session' + (deckId === undefined ? '' : '?deck_id=' + deckId))
-export const submitReview = (wordId: number, rating: ReviewRating, idempotencyKey?: string) =>
-  request<ReviewResult>('/review/submit', 'POST', { word_id: wordId, rating }, idempotencyKey)
+export const graduateLearn = (wordId: number, hadErrors: boolean, idempotencyKey?: string, durationMs?: number) =>
+  request<GraduateResult>('/learn/graduate', 'POST', {
+    word_id: wordId, had_errors: hadErrors, duration_ms: durationMs,
+  }, idempotencyKey)
+
+export type ReviewRequestOptions = { deckId?: number; mode?: ReviewMode; limit?: number }
+
+function reviewQuery(options?: number | ReviewRequestOptions) {
+  const { deckId, mode, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
+  const params = new URLSearchParams()
+  if (deckId !== undefined) params.set('deck_id', String(deckId))
+  if (mode === 'weak') params.set('mode', mode)
+  if (limit !== undefined && limit > 0) params.set('limit', String(limit))
+  return params.size ? '?' + params : ''
+}
+
+export const getReviewQueue = (options?: number | ReviewRequestOptions) =>
+  request<ReviewQueueResult>('/review/queue' + reviewQuery(options))
+export const getReviewSession = (options?: number | ReviewRequestOptions) =>
+  request<ReviewSessionResult>('/review/session' + reviewQuery(options))
+export const submitReview = (
+  wordId: number, rating: ReviewRating, idempotencyKey?: string, options?: { durationMs?: number; allowEarly?: boolean },
+) => request<ReviewResult>('/review/submit', 'POST', {
+  word_id: wordId, rating, duration_ms: options?.durationMs, allow_early: options?.allowEarly === true || undefined,
+}, idempotencyKey)
+
+function definedFields(fields: object) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null))
+}
+
+export const getPreferences = () => request<ServerPreferences>('/preferences')
+export const updatePreferencesApi = ({ auto_play, article_colors, syllable_breaks, review_batch_size }: PreferencesPatch) =>
+  request<ServerPreferences>('/preferences', 'PATCH', definedFields({
+    auto_play, article_colors, syllable_breaks, review_batch_size,
+  }))
+export const getWordNote = (wordId: number) => request<WordNote>(`/words/${wordId}/note`)
+export const saveWordNote = (wordId: number, note: string) =>
+  request<WordNote>(`/words/${wordId}/note`, 'PUT', { note })
+export const listWordNotes = (page = 1, limit = 20) =>
+  request<WordNoteListResult>(`/notes?page=${page}&limit=${limit}`)
+export const listSentences = (page = 1, limit = 20) =>
+  request<SavedSentenceListResult>(`/sentences?page=${page}&limit=${limit}`)
+export const saveSentence = ({ nl, word_id, en, audio_url, source_type }: CreateSentenceInput) =>
+  request<SavedSentence>('/sentences', 'POST', definedFields({ nl, word_id, en, audio_url, source_type }))
+export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')
+export const getArticlePractice = (limit = 20) => request<ArticlePracticeResult>(`/practice/articles?limit=${limit}`)
+export const finishArticleSprint = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
+  request<SprintFinishResult>('/practice/sprint/finish', 'POST', { total, correct, duration_ms }, idempotencyKey)
 
 export function listWords(filter: WordListFilter, options: { deckId?: number; page?: number; limit?: number } = {}) {
   const params = new URLSearchParams({ filter })

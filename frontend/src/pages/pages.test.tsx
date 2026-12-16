@@ -221,7 +221,7 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
   expect(autoPlay).toHaveTextContent('Off')
   fireEvent.click(screen.getByRole('switch', { name: 'Article colors' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Syllable breaks' }))
-  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false })
+  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false, reviewBatchSize: 0 })
 
   expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method, JSON.parse(String(options?.body))])).toEqual([
     ['/api/decks/2/settings', 'PATCH', { is_active: true }],

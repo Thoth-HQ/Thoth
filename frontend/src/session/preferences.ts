@@ -1,15 +1,19 @@
 import { useSyncExternalStore } from 'react'
+import { updatePreferencesApi } from '../api/client'
+import type { PreferencesPatch, ReviewBatchSize, ServerPreferences } from '../types/api'
 
 export interface UserPreferences {
   autoPlay: 'all' | 'off'
   articleColors: boolean
   syllableBreaks: boolean
+  reviewBatchSize: ReviewBatchSize
 }
 
 const defaults: UserPreferences = Object.freeze({
   autoPlay: 'all',
   articleColors: true,
   syllableBreaks: true,
+  reviewBatchSize: 0,
 })
 
 let currentUserId: number | null = null
@@ -23,7 +27,8 @@ function storageKey(userId: number) {
 function same(a: UserPreferences, b: UserPreferences) {
   return a.autoPlay === b.autoPlay &&
     a.articleColors === b.articleColors &&
-    a.syllableBreaks === b.syllableBreaks
+    a.syllableBreaks === b.syllableBreaks &&
+    a.reviewBatchSize === b.reviewBatchSize
 }
 
 function normalize(raw: unknown): UserPreferences {
@@ -32,12 +37,30 @@ function normalize(raw: unknown): UserPreferences {
   const autoPlay = record.autoPlay === 'off' ? 'off' : 'all'
   const articleColors = typeof record.articleColors === 'boolean' ? record.articleColors : defaults.articleColors
   const syllableBreaks = typeof record.syllableBreaks === 'boolean' ? record.syllableBreaks : defaults.syllableBreaks
-  if (autoPlay === defaults.autoPlay &&
-      articleColors === defaults.articleColors &&
-      syllableBreaks === defaults.syllableBreaks) {
-    return defaults
-  }
-  return Object.freeze({ autoPlay, articleColors, syllableBreaks })
+  const size = record.reviewBatchSize
+  const reviewBatchSize = size === 10 || size === 20 || size === 50 ? size : 0
+  const prefs: UserPreferences = { autoPlay, articleColors, syllableBreaks, reviewBatchSize }
+  return same(prefs, defaults) ? defaults : Object.freeze(prefs)
+}
+
+export function toServerPreferences(prefs: UserPreferences): ServerPreferences
+export function toServerPreferences(prefs: Partial<UserPreferences>): PreferencesPatch
+export function toServerPreferences(prefs: Partial<UserPreferences>): PreferencesPatch {
+  const patch: PreferencesPatch = {}
+  if (prefs.autoPlay != null) patch.auto_play = prefs.autoPlay
+  if (prefs.articleColors != null) patch.article_colors = prefs.articleColors
+  if (prefs.syllableBreaks != null) patch.syllable_breaks = prefs.syllableBreaks
+  if (prefs.reviewBatchSize != null) patch.review_batch_size = prefs.reviewBatchSize
+  return patch
+}
+
+export function fromServerPreferences(server: ServerPreferences): UserPreferences {
+  return normalize({
+    autoPlay: server.auto_play,
+    articleColors: server.article_colors,
+    syllableBreaks: server.syllable_breaks,
+    reviewBatchSize: server.review_batch_size,
+  })
 }
 
 function readUserPreferences(userId: number): UserPreferences {
@@ -77,6 +100,25 @@ export function updatePreferences(patch: Partial<UserPreferences>): UserPreferen
   if (!same(currentPrefs, next)) {
     currentPrefs = next
     emit()
+  }
+  return next
+}
+
+export function hydratePreferencesFromServer(userId: number | null | undefined, server: ServerPreferences | undefined) {
+  if (userId == null || userId !== currentUserId || !server) return
+  updatePreferences(fromServerPreferences(server))
+}
+
+export async function savePreferences(patch: Partial<UserPreferences>): Promise<UserPreferences> {
+  const owner = currentUserId
+  const next = updatePreferences(patch)
+  const serverPatch = toServerPreferences(patch)
+  if (owner !== null && owner === currentUserId && Object.keys(serverPatch).length) {
+    try {
+      await updatePreferencesApi(serverPatch)
+    } catch {
+      // Keep local changes available offline.
+    }
   }
   return next
 }
