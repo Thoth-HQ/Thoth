@@ -345,3 +345,61 @@ it('leaves protected content when another tab signs out', async () => {
   await screen.findByRole('button', { name: 'Sign in' })
   expect(screen.queryByText('Check in')).toBeNull()
 })
+
+it('manages My Shelf, Catalog filtering, custom deck creation and deletion in My Study', async () => {
+  const pubActive = { ...deck, slug: 'dutch-general', level: 'b1-b2', is_public: true, in_shelf: true, content_version: 1 }
+  const pubSecond = { ...second, slug: 'dutch-core', level: 'a1', is_public: true, in_shelf: true, content_version: 1 }
+  const pubThird = { ...second, id: 3, slug: 'dutch-news', name: 'Newspapers', level: 'c1', is_public: true, in_shelf: false, content_version: 1 }
+  const createdCustom = { ...second, id: 9, slug: 'user-1-abc', name: 'My Exam', level: 'b1', is_public: false, in_shelf: true, source_type: 'user', total_words: 0, learned_words: 0, mastered_words: 0, content_version: 1 }
+  reply({ checkins: [], streak_days: 0, totals: { learned: 0, mastered: 0, favorites: 0 }, decks: [pubActive, pubSecond, pubThird] })
+  reply({ removed: true })
+  reply({ ...pubThird, in_shelf: true })
+  reply(createdCustom, 201)
+  reply({ deleted: true })
+  reply({ checkins: [], streak_days: 0, totals: { learned: 0, mastered: 0, favorites: 0 }, decks: [pubActive, pubSecond, { ...pubThird, in_shelf: true }] })
+
+  open('/stats')
+  fireEvent.click(await screen.findByRole('button', { name: 'Change deck' }))
+  expect(screen.queryByLabelText('Remove General Dutch from shelf')).toBeNull()
+  fireEvent.click(screen.getByLabelText('Remove Core Vocabulary from shelf'))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Core Vocabulary/ })).toBeNull())
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Catalog' }))
+  expect(screen.getByRole('button', { name: 'B1–B2' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'C1' }))
+  expect(screen.queryByRole('button', { name: /^General Dutch/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /^Newspapers/ })).toBeVisible()
+  fireEvent.click(screen.getByLabelText('Add Newspapers to shelf'))
+  await waitFor(() => expect(screen.queryByLabelText('Add Newspapers to shelf')).toBeNull())
+
+  fireEvent.click(screen.getByRole('button', { name: 'New deck' }))
+  fireEvent.change(screen.getByLabelText('Deck name'), { target: { value: 'My Exam' } })
+  fireEvent.click(screen.getByRole('button', { name: 'B1' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  expect(await screen.findByRole('button', { name: /^My Exam/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /^Newspapers/ })).toBeVisible()
+
+  fireEvent.click(screen.getByLabelText('Delete My Exam'))
+  fireEvent.click(screen.getByLabelText('Confirm delete My Exam'))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^My Exam/ })).toBeNull())
+
+  expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method ?? 'GET'])).toEqual([
+    ['/api/decks/2/shelf', 'DELETE'],
+    ['/api/decks/3/settings', 'PATCH'],
+    ['/api/decks', 'POST'],
+    ['/api/decks/9', 'DELETE'],
+    ['/api/stats?days=30', 'GET'],
+  ])
+})
+
+it('opens AddToDeckSheet from Content without extra mount fetches and shows empty prompt', async () => {
+  reply({ items: [word], total: 1 })
+  reply({ decks: [deck] })
+  open('/decks?tab=favorites')
+  await screen.findByText('house')
+  expect(request).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByLabelText('Add huis to deck'))
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('No custom decks yet')
+  expect(dialog.getByRole('link', { name: 'Create in My Study' })).toHaveAttribute('href', '/stats')
+})

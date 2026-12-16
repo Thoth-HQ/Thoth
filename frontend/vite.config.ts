@@ -5,8 +5,10 @@ import type { PreviewServer, ViteDevServer } from 'vite'
 import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
 import { serveAudio } from './dev/audio.ts'
+import { servePacks } from './dev/packs.ts'
 
-function configureAudio(server: ViteDevServer | PreviewServer) {
+function configureStaticData(server: ViteDevServer | PreviewServer) {
+  server.middlewares.use('/packs', servePacks(path.resolve(import.meta.dirname, '../data/packs')))
   server.middlewares.use('/audio', serveAudio(path.resolve(import.meta.dirname, '../data/audio')))
 }
 
@@ -35,7 +37,7 @@ export const pwaOptions = {
     skipWaiting: true,
     globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
     navigateFallback: '/index.html',
-    navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/audio(?:\/|$)/],
+    navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/audio(?:\/|$)/, /^\/packs(?:\/|$)/],
     runtimeCaching: [
       {
         urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api/'),
@@ -63,9 +65,9 @@ export default defineConfig({
     tailwindcss(),
     VitePWA(pwaOptions),
     {
-      name: 'thoth-audio',
-      configureServer: configureAudio,
-      configurePreviewServer: configureAudio,
+      name: 'thoth-static-data',
+      configureServer: configureStaticData,
+      configurePreviewServer: configureStaticData,
     },
   ],
   server: {

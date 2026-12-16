@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { graduateLearn, newIdempotencyKey, updateWordFlags } from '../api/client'
+import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { Icon } from '../components/Icons'
 import { useLoad } from '../components/LoadState'
 import type { Mastery } from '../components/MasteryDots'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
-import { collectItemAudioUrls, getLearnSessionCached, invalidateStudyCache, peekLearnSession, warmAudio } from '../session/cache'
+import { collectItemAudioUrls, getLearnSessionCached, invalidateStudyCache, peekLearnSession, recordStudyMutation, warmAudio } from '../session/cache'
 import { learnDate, loadLearnCheckpoint, saveLearnCheckpoint } from '../session/learnCheckpoint'
 import {
   advanceDetail, canUndo, chooseOption, commitGraduation, commitMastered, exportLearnCheckpointQueue,
   markKnown, markMisremembered, markUnknown, reconcileLearnSession, revealStage0, showHint, undo, updateFavorite, type LearnState,
 } from '../session/learnMachine'
+import type { Word } from '../types/api'
 
 export function LearnPage({ userId }: { userId: number }) {
   const { data: session = peekLearnSession(), setData, failed, retry } = useLoad(getLearnSessionCached)
@@ -31,6 +33,7 @@ export function LearnPage({ userId }: { userId: number }) {
   const correct = attempt?.outcome === 'correct'
   const study = useStudy(word, detail)
   const graduationKey = useRef<string | null>(null)
+  const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
 
   useEffect(() => {
     if (!state || deckId == null) return
@@ -77,8 +80,15 @@ export function LearnPage({ userId }: { userId: number }) {
     if (!graduate) return change(result.state)
     void study.save(async () => {
       graduationKey.current ??= newIdempotencyKey()
-      await graduateLearn(graduate.wordId, graduate.hadErrors, graduationKey.current)
-      invalidateStudyCache()
+      const res = await graduateLearn(graduate.wordId, graduate.hadErrors, graduationKey.current)
+      recordStudyMutation({
+        word_id: res.word_id ?? graduate.wordId,
+        status: res.status ?? 'learned',
+        due_at: res.due_at ?? null,
+        reps: res.reps,
+        lapses: res.lapses,
+        sync_seq: res.sync_seq,
+      })
       change(commitGraduation(state, graduate.wordId))
     }, resync)
   }
@@ -92,7 +102,7 @@ export function LearnPage({ userId }: { userId: number }) {
   const next = detail ? advance : stage0 ? () => change(revealStage0(state)) : undefined
   const mistake = correct && state ? () => change(markMisremembered(state)) : undefined
   const choices = stage0 ? entry!.item.choices : []
-  useShortcuts(study.blocked || !word, {
+  useShortcuts(study.blocked || !!deckSheetWord || !word, {
     ...Object.fromEntries(choices.map((choice, i) => [i + 1, () => change(chooseOption(state!, choice.word_id))])),
     ' ': next, enter: next, h: state?.phase === 'stage1_2' ? hint : undefined,
     backspace: mistake, e: mistake, r: study.replay,
@@ -108,15 +118,26 @@ export function LearnPage({ userId }: { userId: number }) {
         busy={study.busy} isFavorite={word.is_favorite}
         onFavorite={() => study.save(async () => {
           const result = await updateWordFlags(word.id, { is_favorite: !word.is_favorite })
-          invalidateStudyCache()
+          recordStudyMutation({
+            word_id: result.word_id ?? word.id,
+            status: result.status,
+            is_favorite: result.is_favorite,
+            sync_seq: result.sync_seq,
+          })
           change(updateFavorite(state, word.id, result.is_favorite))
         }, resync)}
         onMastered={() => study.save(async () => {
-          await updateWordFlags(word.id, { mastered: true })
-          invalidateStudyCache()
+          const result = await updateWordFlags(word.id, { mastered: true })
+          recordStudyMutation({
+            word_id: result.word_id ?? word.id,
+            status: result.status ?? 'mastered',
+            is_favorite: result.is_favorite,
+            sync_seq: result.sync_seq,
+          })
           change(commitMastered(state, word.id))
         }, resync)} />
       {detail ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
+        onAddToDeck={() => setDeckSheetWord(word)}
         lit={(correct ? entry.stage + 1 : entry.stage) as Mastery} /> :
         <div key={word.id} className={scrollArea}>
           <WordHead word={word} lit={entry.stage} showArticle={!session.hide_article_before_answer} />
@@ -138,6 +159,7 @@ export function LearnPage({ userId }: { userId: number }) {
           </>}
         </div>}
       {study.feedback}
+      {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
       <footer className="shrink-0 py-2">
         {detail ? <div className={mistake ? 'flex items-center gap-3' : undefined}>
           <button disabled={study.busy} className={primary + (mistake ? ' flex-1' : ' w-full')} onClick={advance}>Next</button>

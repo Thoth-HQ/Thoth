@@ -7,9 +7,13 @@ export function DeckProgress({ deck, current }: { deck: DeckSummary; current?: b
     <>
       <span className="flex items-center gap-2">
         <span className="min-w-0 font-medium wrap-anywhere">{deck.name}</span>
-        {current && (
+        {current ? (
           <span className="shrink-0 rounded-pill bg-[var(--surface-teal-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-teal-ink)]">
             Active
+          </span>
+        ) : deck.is_public === false && (
+          <span className="shrink-0 rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+            Custom
           </span>
         )}
         <span className="ml-auto shrink-0 text-sm text-[var(--ink-muted)] tabular-nums">{done} / {deck.total_words}</span>

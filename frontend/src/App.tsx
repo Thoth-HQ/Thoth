@@ -11,6 +11,7 @@ import { LoginPage } from './pages/LoginPage'
 import { StatsPage } from './pages/StatsPage'
 import { setCacheUser } from './session/cache'
 import { clearLearnCheckpoint } from './session/learnCheckpoint'
+import { clearUserPackData } from './session/packStore'
 import { setPreferencesUser } from './session/preferences'
 import type { AuthResult, User } from './types/api'
 
@@ -56,6 +57,7 @@ export default function App() {
   }
 
   function signOut() {
+    const prevUserId = user?.id ?? null
     audioPlayer.stop()
     clearLearnCheckpoint()
     clearToken()
@@ -63,6 +65,7 @@ export default function App() {
     setCacheUser(null)
     setPreferencesUser(null)
     setUser(null)
+    if (prevUserId !== null) void clearUserPackData(prevUserId)
   }
 
   useEffect(() => {
@@ -86,10 +89,10 @@ export default function App() {
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onLogin={signIn} />} />
       <Route element={user ? <AppShell key={user.id} /> : <Navigate to="/login" replace />}>
         <Route index element={<HomePage />} />
-        <Route path="decks" element={<DecksPage />} />
+        <Route path="decks" element={user && <DecksPage userId={user.id} />} />
         <Route path="stats" element={user && <StatsPage user={user} onLogout={signOut} />} />
         <Route path="learn" element={user && <LearnPage userId={user.id} />} />
-        <Route path="review" element={<ReviewPage />} />
+        <Route path="review" element={user && <ReviewPage userId={user.id} />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

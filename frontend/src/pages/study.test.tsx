@@ -4,8 +4,9 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { audioPlayer } from '../audio/player'
 import { WordDetail } from '../components/WordDetail'
-import { invalidateStudyCache, peekLearnSession, peekReviewSession, prefetchLearnSession, setCacheUser } from '../session/cache'
+import { getHomeCached, invalidateStudyCache, peekLearnSession, peekReviewSession, prefetchLearnSession, setCacheUser, syncHomePacks } from '../session/cache'
 import { loadLearnCheckpoint } from '../session/learnCheckpoint'
+import { setIDBFactoryForTest } from '../session/packStore'
 import { setPreferencesUser, updatePreferences } from '../session/preferences'
 import type { Word } from '../types/api'
 import { LearnPage } from './LearnPage'
@@ -70,6 +71,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  setIDBFactoryForTest(undefined)
   setPreferencesUser(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -203,7 +205,7 @@ it('resumes one and two dots after reload and clears the checkpoint on graduatio
   click('Know')
   click('Next')
   await screen.findByText('All new words done for today')
-  expect(localStorage.getItem('thoth.learn.checkpoint.v1')).toBeNull()
+  await waitFor(() => expect(localStorage.getItem('thoth.learn.checkpoint.v1')).toBeNull())
 })
 
 it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s progress on a %s conflict', async action => {
@@ -230,9 +232,9 @@ it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s
   expect(screen.getByText('deur')).toBeVisible()
   expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
   expect(screen.getByLabelText('Undo')).toBeDisabled()
-  expect(loadLearnCheckpoint(1, learn.deck.id)?.queue).toEqual([
+  await waitFor(() => expect(loadLearnCheckpoint(1, learn.deck.id)?.queue).toEqual([
     { wordId: 2, stage: 1, sessionErrors: 1, lastExampleIndex: 0 },
-  ])
+  ]))
 })
 
 it('does not transfer green dots to an overlapping word in a different deck', async () => {
@@ -246,8 +248,10 @@ it('does not transfer green dots to an overlapping word in a different deck', as
   fireEvent.click(screen.getByLabelText('Mark as known'))
   await screen.findByText('Queue synced')
   expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
-  expect(loadLearnCheckpoint(1, learn.deck.id)).toBeNull()
-  expect(loadLearnCheckpoint(1, 8)?.queue[0].stage).toBe(0)
+  await waitFor(() => {
+    expect(loadLearnCheckpoint(1, learn.deck.id)).toBeNull()
+    expect(loadLearnCheckpoint(1, 8)?.queue[0].stage).toBe(0)
+  })
 })
 
 it('clears local undo after graduation with another word still in the queue', async () => {
@@ -438,4 +442,72 @@ it('keeps expansion tabs usable when enrichment fields are null', () => {
     fireEvent.click(tab)
     expect(screen.getByRole('tabpanel')).toHaveTextContent('No entries')
   }
+})
+
+it('opens AddToDeckSheet from WordDetail, blocks shortcuts while open, and adds to custom decks', async () => {
+  reply({ ...learn, hide_article_before_answer: false })
+  reply({ decks: [{ id: 1, name: 'General', is_public: true, total_words: 10 }, { id: 9, name: 'Exam B1', is_public: false, total_words: 4 }] })
+  reply({ deck_id: 9, word_id: 1, content_version: 2 })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  click('Show answer')
+  fireEvent.click(screen.getByRole('button', { name: 'Add to deck' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('Exam B1')
+  expect(dialog.queryByText('General')).toBeNull()
+  key('r')
+  expect(audioPlayer.play).toHaveBeenCalledTimes(2)
+  fireEvent.click(dialog.getByText('Exam B1'))
+  expect(await dialog.findByRole('status')).toHaveTextContent('Added')
+  expect(request).toHaveBeenLastCalledWith('/api/decks/9/words', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ word_id: 1, section: '' }),
+  }))
+  key('Escape')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('renders warm local Learn synchronously from IndexedDB pack without requesting /api/learn/session', async () => {
+  const store = { get: () => ({ result: undefined }), getAll: () => ({ result: [] }), index: () => store, put: () => {} }
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { objectStore: () => store, oncomplete: () => {} }
+      queueMicrotask(() => tx.oncomplete())
+      return tx
+    },
+  }
+  setCacheUser(null)
+  setIDBFactoryForTest({
+    open() {
+      const req = { result: db, onsuccess: () => {} }
+      queueMicrotask(() => req.onsuccess())
+      return req
+    },
+  } as unknown as IDBFactory)
+  setCacheUser(1)
+  const deck = { id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1, daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false }
+  const packWords = [
+    word,
+    ...[2, 3, 4].map(id => ({ ...word, id, lemma: 'woord' + id, syllables: null, senses: [{ pos: 'noun', en: 'sense' + id, nl: 'uitleg' + id }] })),
+  ]
+  request.mockImplementation(async url => {
+    switch (url) {
+      case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 4 })
+      case '/api/packs/manifest': return Response.json({ packs: [{ deck_id: 7, is_public: true, pack_url: '/packs/dutch-core.v1.json' }] })
+      case '/api/sync/pull?since_seq=0&limit=500': return Response.json({ items: [], next_seq: 1, has_more: false })
+      case '/api/sync/pull?since_seq=1&limit=500': return Response.json({ items: [], next_seq: 1, has_more: false })
+      default: return Response.json({})
+    }
+  })
+  audio.mockImplementation(async url => url === '/packs/dutch-core.v1.json'
+    ? Response.json({ schema_version: 1, deck_id: 7, slug: 'dutch-core', content_version: 1, word_ids: packWords.map(w => w.id), sections: {}, words: packWords })
+    : new Response())
+  const summary = await getHomeCached()
+  await syncHomePacks(summary)
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  expect(screen.getByText('wa·gen')).toBeVisible()
+  expect(screen.queryByText('Loading')).toBeNull()
+  await waitFor(() => expect(audio).toHaveBeenCalledWith('/wagen.mp3'))
+  expect(request.mock.calls.map(([url]) => url)).not.toContain('/api/learn/session')
 })

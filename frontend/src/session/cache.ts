@@ -1,16 +1,30 @@
-import { getHome, getLearnSession, getReviewSession } from '../api/client'
-import type { ReviewSessionResult, Word } from '../types/api'
+import { getHome, getLearnSession, getReviewQueue, getReviewSession } from '../api/client'
+import type { HomeSummary, ReviewSessionResult, Word } from '../types/api'
+import { buildLocalLearnSession, hydrateReviewQueueLocally } from './localStudy'
+import {
+  applyLocalProgressMutation, hasAnyCachedPack, isPackStoreSupported, isUserProgressSynced,
+  setPackStoreUser, syncActiveDeckAndProgress, type ProgressMutation,
+} from './packStore'
 
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam' })
 const today = (now = Date.now) => calendar.format(now())
 let userId: number | null = null
 let epoch = 0
 
-function slot<T>(load: () => Promise<T>) {
+function slot<T>(load: () => Promise<T>, local?: () => T | null) {
   let entry: { day: string; request: Promise<T>; value?: T } | undefined
+
+  function peek(day = today()) {
+    if (entry?.day === day) return entry.value
+    const value = local?.()
+    if (value == null) return
+    entry = { day, request: Promise.resolve(value), value }
+    return value
+  }
 
   function get() {
     const day = today()
+    peek(day)
     if (entry?.day === day) return entry.request
     const generation = epoch
     const request = load().then(value => {
@@ -26,13 +40,17 @@ function slot<T>(load: () => Promise<T>) {
 
   return {
     get,
-    peek: () => entry?.day === today() ? entry.value : undefined,
+    peek: () => peek(),
     clear: () => { entry = undefined },
   }
 }
 
 const home = slot(getHome)
-const learn = slot(getLearnSession)
+const learn = slot(getLearnSession, () => {
+  if (userId === null || !isPackStoreSupported()) return null
+  const summary = home.peek()
+  return summary ? buildLocalLearnSession(userId, summary) : null
+})
 const reviews = new Map<number | 'all', ReturnType<typeof slot<ReviewSessionResult>>>()
 
 export const getHomeCached = home.get
@@ -43,7 +61,17 @@ export function getReviewSessionCached(deckId?: number) {
   const key = deckId ?? 'all'
   let review = reviews.get(key)
   if (!review) {
-    review = slot(() => getReviewSession(deckId))
+    review = slot(async () => {
+      const owner = userId
+      const generation = epoch
+      if (owner !== null && isPackStoreSupported() && isUserProgressSynced(owner) && hasAnyCachedPack(owner)) {
+        const queue = await getReviewQueue(deckId)
+        if (generation !== epoch || userId !== owner) throw new DOMException('Session changed', 'AbortError')
+        const session = hydrateReviewQueueLocally(owner, queue)
+        if (session) return session
+      }
+      return getReviewSession(deckId)
+    })
     reviews.set(key, review)
   }
   return review.get()
@@ -61,9 +89,30 @@ export function invalidateStudyCache() {
 export function setCacheUser(id: number | null) {
   if (id !== null && id === userId) return
   userId = id
+  setPackStoreUser(id)
   invalidateStudyCache()
   warmed.clear()
   pending.clear()
+}
+
+export async function syncHomePacks(homeData: HomeSummary): Promise<void> {
+  const owner = userId
+  const generation = epoch
+  if (owner === null || !homeData.active_deck?.id || !isPackStoreSupported()) return
+  try {
+    const result = await syncActiveDeckAndProgress(owner, homeData.active_deck)
+    if (generation !== epoch || owner !== userId || !(result.packUpdated || result.progressChanged)) return
+    learn.clear()
+    reviews.clear()
+    if (homeData.learn_remaining > 0) prefetchLearnSession()
+  } catch {
+    // Session endpoints remain available when background synchronization fails.
+  }
+}
+
+export function recordStudyMutation(mutation: ProgressMutation) {
+  if (userId !== null) void applyLocalProgressMutation(userId, mutation)
+  invalidateStudyCache()
 }
 
 export function collectItemAudioUrls(words: readonly Word[]) {

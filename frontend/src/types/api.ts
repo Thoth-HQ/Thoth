@@ -17,21 +17,70 @@ export interface AuthResult {
   user: User
 }
 
+export type DeckLevel = 'a0' | 'a1' | 'a2' | 'b1' | 'b2' | 'c1' | 'c2' | 'a0-a1' | 'b1-b2' | 'c1-c2' | 'mixed'
+export type DeckSourceType = 'anki' | 'csv' | 'curated' | 'user'
+
 export interface ActiveDeck {
   id: number
   slug: string
   name: string
+  series?: string
+  level?: DeckLevel
+  is_public?: boolean
+  content_version?: number
   daily_new_limit: number
   daily_review_limit: number
   hide_article_before_answer: boolean
 }
 
 export interface DeckSummary extends ActiveDeck {
+  in_shelf?: boolean
+  source_type?: DeckSourceType
   description: string
   total_words: number
   learned_words: number
   mastered_words: number
   is_active: boolean
+}
+
+export interface CreateDeckInput {
+  name: string
+  description?: string
+  level?: DeckLevel
+}
+
+export interface DeckWordResult {
+  deck_id: number
+  word_id: number
+  content_version: number
+}
+
+export interface PackInfo {
+  deck_id: number
+  slug: string
+  name: string
+  series: string
+  level: DeckLevel
+  is_public: boolean
+  content_version: number
+  word_count: number
+  pack_url: string
+  sha256?: string
+  bytes?: number
+}
+
+export interface PacksManifest {
+  packs: PackInfo[]
+}
+
+export interface DeckPack {
+  schema_version: number
+  deck_id: number
+  slug: string
+  content_version: number
+  word_ids: number[]
+  sections: Record<string, string>
+  words: LexicalWord[]
 }
 
 export type DeckSettingsPatch = Partial<Pick<DeckSummary,
@@ -95,7 +144,7 @@ export interface Synonym extends Derivative {
 
 export type WordStatus = 'new' | 'learned' | 'mastered'
 
-export interface Word {
+export interface LexicalWord {
   id: number
   lemma: string
   syllables: string | null
@@ -114,6 +163,9 @@ export interface Word {
   morphology: Morphology | null
   synonyms: Synonym[] | null
   audio_word_url: string | null
+}
+
+export interface Word extends LexicalWord {
   status: WordStatus
   is_favorite: boolean
   due_at: string | null
@@ -141,11 +193,31 @@ export interface LearnSessionResult {
 }
 
 interface ProgressResult {
+  sync_seq?: number
   word_id: number
   status: WordStatus
   due_at: string
   reps: number
   lapses: number
+}
+
+export interface ProgressItem {
+  word_id: number
+  status: WordStatus
+  is_favorite: boolean
+  due_at: string | null
+  reps: number
+  lapses: number
+  consecutive_lapses: number
+  sync_seq: number
+  updated_at: string
+}
+
+export interface PullResult {
+  items: ProgressItem[]
+  next_seq: number
+  has_more: boolean
+  server_time: string
 }
 
 export interface GraduateResult extends ProgressResult {
@@ -161,6 +233,17 @@ export interface IntervalPreview {
 export type ReviewRating = 'good' | 'hard' | 'again'
 export type IntervalsPreview = Record<ReviewRating, IntervalPreview>
 export type ReviewIntervals = IntervalsPreview
+
+export interface ReviewQueueItem {
+  word_id: number
+  intervals: IntervalsPreview
+}
+
+export interface ReviewQueueResult {
+  daily_review_limit: number
+  today_reviewed: number
+  items: ReviewQueueItem[]
+}
 
 export interface ReviewItem {
   word: Word
@@ -193,6 +276,7 @@ export interface WordFlagsPatch {
 }
 
 export interface WordFlagsResult {
+  sync_seq?: number
   word_id: number
   status: WordStatus
   is_favorite: boolean

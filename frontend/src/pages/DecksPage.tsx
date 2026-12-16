@@ -2,11 +2,12 @@ import { useCallback, useState, type KeyboardEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { listWords, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
+import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { AudioStatus } from '../components/AudioStatus'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { ArticlePill } from '../components/WordDetail'
-import { invalidateStudyCache } from '../session/cache'
+import { recordStudyMutation } from '../session/cache'
 import type { Word, WordListFilter } from '../types/api'
 
 const tabs = [
@@ -22,7 +23,7 @@ const emptyMessages: Record<WordListFilter, string> = {
   mastered: 'No mastered words yet',
 }
 
-export function DecksPage() {
+export function DecksPage({ userId }: { userId?: number } = {}) {
   const [params, setParams] = useSearchParams()
   if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
   const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
@@ -53,7 +54,7 @@ export function DecksPage() {
         </div>
       </div>
       <div role="tabpanel" id="content-panel" aria-labelledby={tab} className="flex flex-col gap-3">
-        <Words key={tab + page} filter={tab} page={page}
+        <Words key={tab + page} filter={tab} page={page} userId={userId}
           changePage={value => setParams({ tab, page: String(value) })} />
       </div>
     </>
@@ -63,14 +64,16 @@ export function DecksPage() {
 type WordsProps = {
   filter: WordListFilter
   page: number
+  userId?: number
   changePage: (value: number) => void
 }
 
-function Words({ filter, page, changePage }: WordsProps) {
+function Words({ filter, page, userId, changePage }: WordsProps) {
   const load = useCallback(() => listWords(filter, { page, limit }), [filter, page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
+  const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { items, total } = data
 
@@ -78,8 +81,13 @@ function Words({ filter, page, changePage }: WordsProps) {
     setBusy(true)
     setError(false)
     try {
-      await updateWordFlags(id, filter === 'favorites' ? { is_favorite: false } : { mastered: false })
-      invalidateStudyCache()
+      const result = await updateWordFlags(id, filter === 'favorites' ? { is_favorite: false } : { mastered: false })
+      recordStudyMutation({
+        word_id: result.word_id ?? id,
+        status: result.status,
+        is_favorite: result.is_favorite,
+        sync_seq: result.sync_seq,
+      })
       if (items.length === 1 && page > 1) changePage(page - 1)
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.id !== id), total: total - 1, page, limit })
@@ -95,7 +103,12 @@ function Words({ filter, page, changePage }: WordsProps) {
     setError(false)
     try {
       const result = await updateWordFlags(word.id, { is_favorite: !word.is_favorite })
-      invalidateStudyCache()
+      recordStudyMutation({
+        word_id: result.word_id ?? word.id,
+        status: result.status,
+        is_favorite: result.is_favorite,
+        sync_seq: result.sync_seq,
+      })
       setData({
         ...data!,
         items: items.map(item => item.id === word.id ? { ...item, is_favorite: result.is_favorite } : item),
@@ -108,7 +121,8 @@ function Words({ filter, page, changePage }: WordsProps) {
   }
 
   return (
-    <section className="paper-card rounded-md px-4">
+    <>
+      <section className="paper-card rounded-md px-4">
       {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update word. Try again.</p>}
       {!items.length && (
         <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
@@ -134,6 +148,10 @@ function Words({ filter, page, changePage }: WordsProps) {
                   <Icon name="sound" size={20} />
                 </button>
               )}
+              <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                aria-label={'Add ' + word.lemma + ' to deck'} onClick={() => setDeckSheetWord(word)}>
+                <Icon name="plus" size={20} />
+              </button>
               {filter === 'learned' ? (
                 <button type="button" aria-label={word.is_favorite ? 'Remove favorite' : 'Add favorite'}
                   aria-pressed={word.is_favorite} disabled={busy} onClick={() => void toggleFavorite(word)}
@@ -161,5 +179,7 @@ function Words({ filter, page, changePage }: WordsProps) {
         </div>
       )}
     </section>
+      {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
+    </>
   )
 }

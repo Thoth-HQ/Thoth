@@ -25,9 +25,9 @@ export function ArticlePill({ article }: { article: string }) {
   )
 }
 
-type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean }
+type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void }
 
-export function WordHead({ word, lit, detail, showArticle }: HeadProps) {
+export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadProps) {
   const { syllableBreaks } = usePreferences()
   const url = word.audio_word_url
   const headword = syllableBreaks && word.syllables ? word.syllables : word.lemma
@@ -43,6 +43,10 @@ export function WordHead({ word, lit, detail, showArticle }: HeadProps) {
         {url && <button aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url)}
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-[var(--ink)]">
           <Icon name="sound" size={16} /> NL
+        </button>}
+        {detail && onAddToDeck && <button type="button" aria-label="Add to deck" onClick={onAddToDeck}
+          className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
+          <Icon name="plus" size={16} /> Deck
         </button>}
         {word.ipa && <span className="text-sm text-[var(--ink-muted)]">{word.ipa}</span>}
         <AudioStatus url={url} />
@@ -137,10 +141,10 @@ function InfoCard({ word }: { word: Word }) {
   )
 }
 
-export function WordDetail({ word, lit, onLookup }: HeadProps & { onLookup: Lookup }) {
+export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { onLookup: Lookup }) {
   return (
     <div className={scrollArea}>
-      <WordHead word={word} lit={lit} detail showArticle />
+      <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} />
       <Grammar word={word} />
       <section className="frost frost-strong rounded-md p-4"><Senses senses={word.senses} /></section>
       {!!word.examples.length && <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">
