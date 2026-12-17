@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ApiError, lookupAudio, lookupWord, searchCorpus } from '../api/client'
+import { ApiError, lookupAudio, lookupWord, searchCorpus, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
+import { recordStudyMutation } from '../session/cache'
+import { getCachedProgress } from '../session/packStore'
 import type { LookupResult } from '../types/api'
+import { AddToDeckSheet } from './AddToDeckSheet'
 import { AudioStatus } from './AudioStatus'
 import { CorpusExamples, useCorpusFeed } from './CorpusExamples'
 import { Icon } from './Icons'
 import { useLoad } from './LoadState'
 import { ArticlePill, Senses } from './WordDetail'
 
-type Props = { token: string; onClose: () => void }
+type Props = { token: string; userId?: number; onClose: () => void; onWordChanged?: () => void }
 
-export function LookupSheet({ token, onClose }: Props) {
-  return <Dialog key={token} token={token} onClose={onClose} />
+export function LookupSheet({ token, userId, onClose, onWordChanged }: Props) {
+  return <Dialog key={token} token={token} userId={userId} onClose={onClose} onWordChanged={onWordChanged} />
 }
 
-function Dialog({ token, onClose }: Props) {
+function Dialog({ token, userId, onClose, onWordChanged }: Props) {
   const [query, setQuery] = useState(token)
+  const [deckWord, setDeckWord] = useState<{ id: number; lemma: string } | null>(null)
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
@@ -37,6 +41,7 @@ function Dialog({ token, onClose }: Props) {
   }, [])
   useEffect(() => {
     function escape(event: KeyboardEvent) {
+      if (deckWord) return
       if (event.key === 'Escape') {
         event.preventDefault()
         close()
@@ -44,25 +49,28 @@ function Dialog({ token, onClose }: Props) {
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [close])
+  }, [close, deckWord])
 
   return (
-    <dialog role="dialog" aria-modal="true" aria-labelledby={title} ref={ref} onCancel={event => {
-      event.preventDefault()
-      close()
-    }} onClick={event => {
-      if (event.target === event.currentTarget) close()
-    }}
-      className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none bg-transparent text-[var(--ink)] backdrop:bg-black/25">
-      <section className="frost frost-strong absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[72dvh] max-w-2xl flex-col rounded-t-lg p-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        <div aria-hidden="true" className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
-        <header className="flex items-center justify-between gap-3">
-          <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">Lookup {query}</h2>
-          <button type="button" aria-label="Close" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
-        </header>
-        <Result key={query} query={query} select={setQuery} />
-      </section>
-    </dialog>
+    <>
+      <dialog role="dialog" aria-modal="true" aria-labelledby={title} ref={ref} onCancel={event => {
+        event.preventDefault()
+        if (!deckWord) close()
+      }} onClick={event => {
+        if (event.target === event.currentTarget) close()
+      }}
+        className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none bg-transparent text-[var(--ink)] backdrop:bg-black/25">
+        <section className="frost frost-strong absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[72dvh] max-w-2xl flex-col rounded-t-lg p-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <div aria-hidden="true" className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
+          <header className="flex items-center justify-between gap-3">
+            <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">Lookup {query}</h2>
+            <button type="button" aria-label="Close" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
+          </header>
+          <Result key={query} query={query} userId={userId} select={setQuery} onWordChanged={onWordChanged} onAddToDeck={setDeckWord} />
+        </section>
+      </dialog>
+      {deckWord && <AddToDeckSheet word={deckWord} userId={userId} onClose={() => setDeckWord(null)} />}
+    </>
   )
 }
 
@@ -90,7 +98,13 @@ function LookupCorpusPanel({ lemma, wordId, onSelect }: {
   )
 }
 
-function Result({ query, select }: { query: string; select: (query: string) => void }) {
+function Result({ query, userId, select, onWordChanged, onAddToDeck }: {
+  query: string
+  userId?: number
+  select: (query: string) => void
+  onWordChanged?: () => void
+  onAddToDeck: (word: { id: number; lemma: string }) => void
+}) {
   const load = useCallback(async () => {
     try {
       return await lookupWord(query)
@@ -100,9 +114,39 @@ function Result({ query, select }: { query: string; select: (query: string) => v
     }
   }, [query])
   const { data, failed, retry } = useLoad(load)
+  const [favOverride, setFavOverride] = useState<boolean | null>(null)
+  const [favBusy, setFavBusy] = useState(false)
+  const [favError, setFavError] = useState(false)
   if (failed) return <p role="alert" className="text-[var(--accent-danger)]">Lookup failed <button type="button" className="underline" onClick={retry}>Retry</button></p>
   if (data === undefined) return <p role="status">Looking up</p>
   if (!data) return <p role="status">Word not found</p>
+
+  const curatedWordId = data.in_words && data.word_id != null ? data.word_id : null
+  const isFavorite = favOverride ?? data.is_favorite ?? (userId !== undefined && curatedWordId !== null
+    ? getCachedProgress(userId, curatedWordId)?.is_favorite
+    : undefined) ?? false
+
+  async function toggleFavorite() {
+    if (curatedWordId === null || favBusy) return
+    setFavBusy(true)
+    setFavError(false)
+    try {
+      const result = await updateWordFlags(curatedWordId, { is_favorite: !isFavorite })
+      recordStudyMutation({
+        word_id: result.word_id ?? curatedWordId,
+        status: result.status,
+        is_favorite: result.is_favorite,
+        sync_seq: result.sync_seq,
+      })
+      setFavOverride(result.is_favorite)
+      onWordChanged?.()
+    } catch {
+      setFavError(true)
+    } finally {
+      setFavBusy(false)
+    }
+  }
+
   return (
     <div className="space-y-3 overflow-y-auto overscroll-contain wrap-anywhere">
       <div className="flex flex-wrap items-center gap-2">
@@ -111,6 +155,24 @@ function Result({ query, select }: { query: string; select: (query: string) => v
         {data.ipa && <span className="text-sm text-[var(--ink-muted)]">{data.ipa}</span>}
         <Pronunciation result={data} />
       </div>
+      {curatedWordId !== null && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" aria-pressed={isFavorite} disabled={favBusy} onClick={() => void toggleFavorite()}
+            className={'inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border px-3.5 text-sm font-medium disabled:opacity-60 ' +
+              (isFavorite
+                ? 'border-[var(--accent-amber)]/30 bg-[var(--accent-amber)]/10 text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]'
+                : 'border-black/10 bg-white/75 text-[var(--ink)]')}>
+            <Icon name="star" size={16} />
+            <span>{isFavorite ? 'Favorited' : 'Favorite'}</span>
+          </button>
+          <button type="button" onClick={() => onAddToDeck({ id: curatedWordId, lemma: data.lemma })}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-black/10 bg-white/75 px-3.5 text-sm font-medium text-[var(--ink)]">
+            <Icon name="plus" size={16} />
+            <span>Add to deck</span>
+          </button>
+        </div>
+      )}
+      {favError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update word.</p>}
       {data.in_words && data.senses && <Senses senses={data.senses} />}
       {data.entries?.map((entry, i) => <div key={i} lang="en">
         <p className="text-sm font-semibold text-[var(--ink-muted)]">{entry.pos} {entry.article} {entry.ipa}</p>

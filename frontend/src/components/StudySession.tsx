@@ -9,7 +9,7 @@ import { ExampleSentence, type Lookup } from './ExampleSentence'
 import { LoadState } from './LoadState'
 import { LookupSheet } from './LookupSheet'
 
-export function useStudy(word: Word | undefined, revealed: boolean) {
+export function useStudy(word: Word | undefined, revealed: boolean, userId?: number) {
   const { autoPlay } = usePreferences()
   const [token, setToken] = useState('')
   const [error, setError] = useState(false)
@@ -81,7 +81,7 @@ export function useStudy(word: Word | undefined, revealed: boolean) {
     feedback: <>
       {notice && <p role="status" className="text-center">{notice}</p>}
       {error && <p className="py-2 text-center text-[var(--accent-danger)]" role="alert">Could not save. Try again.</p>}
-      {token && <LookupSheet token={token} onClose={() => setToken('')} />}
+      {token && <LookupSheet token={token} userId={userId} onClose={() => setToken('')} />}
     </>,
   }
 }

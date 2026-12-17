@@ -34,7 +34,7 @@ export function LearnPage({ userId }: { userId: number }) {
   const detail = state?.phase === 'detail'
   const stage0 = state?.phase === 'stage0'
   const correct = attempt?.outcome === 'correct'
-  const study = useStudy(word, detail)
+  const study = useStudy(word, detail, userId)
   const graduationKey = useRef<{ key: string; durationMs: number } | null>(null)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)

@@ -1,17 +1,21 @@
-import { useCallback, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { deleteSentence, listSentences, listWordNotes, listWords, saveWordNote, searchCorpus, updateWordFlags } from '../api/client'
+import {
+  deleteSentence, listSentences, listWordNotes, listWords, saveWordNote,
+  searchCorpus, searchDictionary, updateWordFlags,
+} from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { AudioStatus } from '../components/AudioStatus'
 import { CorpusExamples, useCorpusFeed } from '../components/CorpusExamples'
+import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { LookupSheet } from '../components/LookupSheet'
 import { ArticlePill } from '../components/WordDetail'
 import { recordStudyMutation } from '../session/cache'
 import { removeSavedSentenceLocal, setWordNoteLocal } from '../session/extrasStore'
-import type { Word, WordListFilter } from '../types/api'
+import type { DictionarySearchItem, ExportScope, Word, WordListFilter } from '../types/api'
 
 const sections = [
   ['words', 'Words'],
@@ -35,12 +39,16 @@ const emptyMessages: Record<WordListFilter, string> = {
 
 export function DecksPage({ userId }: { userId?: number } = {}) {
   const [params, setParams] = useSearchParams()
+  const [exportOpen, setExportOpen] = useState(false)
+  const [lookupToken, setLookupToken] = useState('')
+  const [refreshTick, setRefreshTick] = useState(0)
   if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
   const rawView = params.get('view')
   const section = rawView === 'sentences' || rawView === 'notes' ? rawView : 'words'
   const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
   const rawPage = Number(params.get('page')) || 1
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
+  const defaultExportScope: ExportScope = section === 'sentences' ? 'sentences' : section === 'notes' ? 'notes' : tab
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }
@@ -59,8 +67,8 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
 
   return (
     <>
-      <div className="flex justify-center pt-1">
-        <div role="group" aria-label="Content sections" className="grid w-full max-w-sm grid-cols-3 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+      <div className="flex items-center justify-center gap-2 pt-1">
+        <div role="group" aria-label="Content sections" className="grid min-w-0 flex-1 max-w-sm grid-cols-3 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
           {sections.map(([key, label]) => (
             <button key={key} type="button" aria-pressed={section === key} onClick={() => changeSection(key)}
               className="rounded-pill px-3 text-sm text-[var(--ink-muted)] transition-colors aria-pressed:bg-[var(--surface-card)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-xs">
@@ -68,9 +76,14 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
             </button>
           ))}
         </div>
+        <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
+          className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--surface-muted)] text-[var(--ink)]">
+          <Icon name="download" size={18} />
+        </button>
       </div>
       {section === 'words' && (
         <>
+          <DictionarySearchBar onLookup={setLookupToken} />
           <div className="flex justify-center">
             <div role="tablist" aria-label="Word filters" className="grid w-full max-w-sm grid-cols-4 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
               {tabs.map(([key, label], index) => (
@@ -83,20 +96,120 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
             </div>
           </div>
           <div role="tabpanel" id="content-panel" aria-labelledby={tab} className="flex flex-col gap-3">
-            <Words key={tab + page} filter={tab} page={page} userId={userId}
-              changePage={value => setParams({ tab, page: String(value) })} />
+            <Words key={`${tab}:${page}:${refreshTick}`} filter={tab} page={page} userId={userId}
+              onLookup={setLookupToken} changePage={value => setParams({ tab, page: String(value) })} />
           </div>
         </>
       )}
       {section === 'sentences' && (
-        <SavedSentences key={page} page={page}
+        <SavedSentences key={page} page={page} userId={userId}
           changePage={value => setParams({ view: 'sentences', page: String(value) })} />
       )}
       {section === 'notes' && (
-        <WordNotes key={page} page={page}
+        <WordNotes key={page} page={page} onLookup={setLookupToken}
           changePage={value => setParams({ view: 'notes', page: String(value) })} />
       )}
+      {lookupToken && (
+        <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')}
+          onWordChanged={() => setRefreshTick(value => value + 1)} />
+      )}
+      {exportOpen && <ExportSheet defaultScope={defaultExportScope} onClose={() => setExportOpen(false)} />}
     </>
+  )
+}
+
+function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }) {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<DictionarySearchItem[] | null>(null)
+  const [searchError, setSearchError] = useState(false)
+  const trimmed = query.trim()
+
+  useEffect(() => {
+    if ([...trimmed].length < 2) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void searchDictionary(trimmed, 8, controller.signal)
+        .then(res => {
+          if (controller.signal.aborted) return
+          setSearchError(false)
+          setResults(res.items)
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          setSearchError(true)
+          setResults(null)
+        })
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [trimmed])
+
+  function handleInputChange(next: string) {
+    setQuery(next)
+    setSearchError(false)
+    if ([...next.trim()].length < 2) setResults(null)
+  }
+
+  function clear() {
+    setQuery('')
+    setResults(null)
+    setSearchError(false)
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (trimmed) onLookup(trimmed)
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <form onSubmit={submit} className="paper-card flex items-center gap-2 rounded-md p-2">
+        <input type="search" aria-label="Look up Dutch word" placeholder="Look up any Dutch word"
+          value={query} onChange={event => handleInputChange(event.target.value)}
+          className="min-w-0 flex-1 rounded-sm bg-transparent px-2 py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
+        {query && (
+          <button type="button" onClick={clear} className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
+            Clear
+          </button>
+        )}
+        <button type="submit" aria-label="Look up"
+          className="grid min-h-[44px] min-w-[44px] place-items-center rounded-sm bg-[var(--action-primary)] text-white">
+          <Icon name="search" size={18} />
+        </button>
+      </form>
+      {(searchError || results !== null) && (
+        <section className="paper-card rounded-md px-4">
+          {searchError ? (
+            <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Search failed. Try again.</p>
+          ) : results && results.length === 0 ? (
+            <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No dictionary matches</p>
+          ) : results ? (
+            <ul aria-label="Dictionary matches" className="divide-y divide-[var(--border-subtle)]">
+              {results.map(item => (
+                <li key={item.lemma}>
+                  <button type="button" onClick={() => onLookup(item.lemma)}
+                    className="flex min-h-[44px] w-full flex-col justify-center py-3 text-left">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span lang="nl" className="font-semibold text-[var(--ink)]">{item.lemma}</span>
+                      {item.article && <ArticlePill article={item.article} />}
+                      {item.pos && <span className="text-xs text-[var(--ink-soft)]">{item.pos}</span>}
+                      {item.matched_form && (
+                        <span className="rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
+                          from {item.matched_form}
+                        </span>
+                      )}
+                    </span>
+                    {item.en && <span lang="en" className="mt-0.5 line-clamp-1 text-sm text-[var(--ink-muted)]">{item.en}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      )}
+    </div>
   )
 }
 
@@ -117,10 +230,11 @@ type WordsProps = {
   filter: WordListFilter
   page: number
   userId?: number
+  onLookup: (token: string) => void
   changePage: (value: number) => void
 }
 
-function Words({ filter, page, userId, changePage }: WordsProps) {
+function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
   const load = useCallback(() => listWords(filter, { page, limit }), [filter, page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
@@ -195,8 +309,11 @@ function Words({ filter, page, userId, changePage }: WordsProps) {
             <li key={word.id} className="flex items-center gap-3 py-3.5">
               <div className="min-w-0 flex-1 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span lang="nl" className="text-lg font-semibold">{word.lemma}</span>
-                  {word.article && <ArticlePill article={word.article} />}
+                  <button type="button" onClick={() => onLookup(word.lemma)}
+                    className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-left">
+                    <span lang="nl" className="text-lg font-semibold">{word.lemma}</span>
+                    {word.article && <ArticlePill article={word.article} />}
+                  </button>
                 </div>
                 {word.senses[0]?.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{word.senses[0].en}</p>}
                 <AudioStatus url={url} />
@@ -235,7 +352,7 @@ function Words({ filter, page, userId, changePage }: WordsProps) {
   )
 }
 
-function SavedSentences({ page, changePage }: { page: number; changePage: (value: number) => void }) {
+function SavedSentences({ page, userId, changePage }: { page: number; userId?: number; changePage: (value: number) => void }) {
   const load = useCallback(() => listSentences(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
@@ -344,12 +461,12 @@ function SavedSentences({ page, changePage }: { page: number; changePage: (value
           <Pager page={page} total={data.total} busy={busy} onChange={changePage} />
         </section>
       )}
-      {lookupToken && <LookupSheet token={lookupToken} onClose={() => setLookupToken('')} />}
+      {lookupToken && <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')} />}
     </>
   )
 }
 
-function WordNotes({ page, changePage }: { page: number; changePage: (value: number) => void }) {
+function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (token: string) => void; changePage: (value: number) => void }) {
   const load = useCallback(() => listWordNotes(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
@@ -386,8 +503,11 @@ function WordNotes({ page, changePage }: { page: number; changePage: (value: num
           <li key={item.word_id} className="flex items-center gap-3 py-3.5">
             <div className="min-w-0 flex-1 wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2">
-                <span lang="nl" className="text-lg font-semibold">{item.lemma}</span>
-                {item.article && <ArticlePill article={item.article} />}
+                <button type="button" onClick={() => onLookup(item.lemma)}
+                  className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-left">
+                  <span lang="nl" className="text-lg font-semibold">{item.lemma}</span>
+                  {item.article && <ArticlePill article={item.article} />}
+                </button>
               </div>
               {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
               <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--ink)]">{item.note}</p>

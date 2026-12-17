@@ -49,7 +49,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
   const queue = remaining ?? session?.items
   const item = queue?.[0]
   const word = item?.word
-  const study = useStudy(word, revealed)
+  const study = useStudy(word, revealed, userId)
   const pending = useRef<{ rating: ReviewRating; key: string; durationMs: number } | null>(null)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { createDeck, deleteDeck, getStats, removeDeckFromShelf, updateDeckSettings } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { DeckLibrary } from '../components/DeckLibrary'
+import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { invalidateStudyCache } from '../session/cache'
@@ -62,6 +63,7 @@ function MyStudy({
   stats, user, saving, deckError, onSaveDeck, onRemoveFromShelf, onCreateDeck, onDeleteDeck, onEdit, onLogout,
 }: StudyProps) {
   const [pickingDeck, setPickingDeck] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
   const history = new Map(stats.checkins.map(entry => [entry.date, entry]))
   const today = history.get(date)
@@ -228,8 +230,16 @@ function MyStudy({
           {user.display_name && <h2 className="font-semibold">{user.display_name}</h2>}
           <p className="text-sm text-[var(--ink-muted)]">{user.email}</p>
         </div>
-        <button type="button" className="shrink-0 px-2 font-medium underline" onClick={onLogout}>Sign out</button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setExportOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill bg-[var(--surface-muted)] px-3.5 text-sm font-semibold text-[var(--ink)]">
+            <Icon name="download" size={16} />
+            <span>Export</span>
+          </button>
+          <button type="button" className="shrink-0 px-2 font-medium underline" onClick={onLogout}>Sign out</button>
+        </div>
       </section>
+      {exportOpen && <ExportSheet defaultScope="all" onClose={() => setExportOpen(false)} />}
     </>
   )
 }
