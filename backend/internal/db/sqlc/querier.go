@@ -29,6 +29,9 @@ type Querier interface {
 	DeleteWordNote(ctx context.Context, arg DeleteWordNoteParams) (int64, error)
 	EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams) error
 	EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error
+	ExportNotes(ctx context.Context, userID int64) ([]ExportNotesRow, error)
+	ExportSentences(ctx context.Context, userID int64) ([]ExportSentencesRow, error)
+	ExportWords(ctx context.Context, arg ExportWordsParams) ([]ExportWordsRow, error)
 	FindActiveDeck(ctx context.Context, userID int64) (FindActiveDeckRow, error)
 	FindCorpusLemmaContext(ctx context.Context, lemma string) (FindCorpusLemmaContextRow, error)
 	FindDeckMembership(ctx context.Context, arg FindDeckMembershipParams) (FindDeckMembershipRow, error)
@@ -36,6 +39,7 @@ type Querier interface {
 	FindSprintSession(ctx context.Context, arg FindSprintSessionParams) (FindSprintSessionRow, error)
 	FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error)
 	FindUserByEmail(ctx context.Context, email string) (User, error)
+	FindUserWordFavorite(ctx context.Context, arg FindUserWordFavoriteParams) (bool, error)
 	FindWordAudioByLemma(ctx context.Context, lemma string) (string, error)
 	FindWordCorpusContext(ctx context.Context, id int64) (FindWordCorpusContextRow, error)
 	GetLatestSameDayReviewRating(ctx context.Context, arg GetLatestSameDayReviewRatingParams) (string, error)
@@ -79,6 +83,7 @@ type Querier interface {
 	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error
 	SearchCorpusFTS(ctx context.Context, arg SearchCorpusFTSParams) ([]SearchCorpusFTSRow, error)
 	SearchCorpusTrigram(ctx context.Context, arg SearchCorpusTrigramParams) ([]SearchCorpusTrigramRow, error)
+	SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error)
 	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)
 	UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error

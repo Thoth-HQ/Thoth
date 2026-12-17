@@ -23,6 +23,7 @@ const paths = {
   prev: 'M6 5v14M18 6l-9 6 9 6Z',
   next: 'M18 5v14M6 6l9 6-9 6Z',
   repeat: 'M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3',
+  download: 'M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
 }
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {

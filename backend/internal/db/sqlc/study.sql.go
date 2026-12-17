@@ -349,6 +349,173 @@ func (q *Queries) EnsureUserProgress(ctx context.Context, arg EnsureUserProgress
 	return err
 }
 
+const exportNotes = `-- name: ExportNotes :many
+SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
+FROM user_word_notes n JOIN words w ON w.id = n.word_id
+WHERE n.user_id = $1
+ORDER BY n.updated_at DESC, n.word_id LIMIT 10000
+`
+
+type ExportNotesRow struct {
+	WordID    int64
+	Lemma     string
+	Article   *string
+	EN        string
+	Note      string
+	UpdatedAt time.Time
+}
+
+func (q *Queries) ExportNotes(ctx context.Context, userID int64) ([]ExportNotesRow, error) {
+	rows, err := q.db.Query(ctx, exportNotes, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExportNotesRow{}
+	for rows.Next() {
+		var i ExportNotesRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Article,
+			&i.EN,
+			&i.Note,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportSentences = `-- name: ExportSentences :many
+SELECT id, word_id, nl, en, source_type, created_at
+FROM user_favorite_examples WHERE user_id = $1
+ORDER BY created_at DESC, id DESC LIMIT 10000
+`
+
+type ExportSentencesRow struct {
+	ID         int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	SourceType string
+	CreatedAt  time.Time
+}
+
+func (q *Queries) ExportSentences(ctx context.Context, userID int64) ([]ExportSentencesRow, error) {
+	rows, err := q.db.Query(ctx, exportSentences, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExportSentencesRow{}
+	for rows.Next() {
+		var i ExportSentencesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WordID,
+			&i.Nl,
+			&i.EN,
+			&i.SourceType,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportWords = `-- name: ExportWords :many
+SELECT up.word_id, w.lemma, w.article, w.pos, w.plural,
+       COALESCE(w.senses->0->>'en','')::text AS en,
+       COALESCE(w.senses->0->>'nl','')::text AS nl,
+       COALESCE(w.examples->0->>'nl','')::text AS example_nl,
+       COALESCE(w.examples->0->>'en','')::text AS example_en,
+       up.status, up.is_favorite, up.reps, up.lapses, up.consecutive_lapses,
+       COALESCE(n.note,'')::text AS note, up.updated_at
+FROM user_progress up
+JOIN words w ON w.id = up.word_id
+LEFT JOIN user_word_notes n ON n.user_id = $1 AND n.word_id = up.word_id
+WHERE up.user_id = $1 AND CASE $2::text
+    WHEN 'all' THEN up.status IN ('learned','mastered') OR up.is_favorite
+    WHEN 'favorites' THEN up.is_favorite
+    WHEN 'learned' THEN up.status = 'learned'
+    WHEN 'mastered' THEN up.status = 'mastered'
+    WHEN 'weak' THEN up.status = 'learned' AND up.consecutive_lapses >= 2
+    ELSE false END
+ORDER BY up.updated_at DESC, up.word_id LIMIT 10000
+`
+
+type ExportWordsParams struct {
+	UserID int64
+	Scope  string
+}
+
+type ExportWordsRow struct {
+	WordID            int64
+	Lemma             string
+	Article           *string
+	POS               *string
+	Plural            *string
+	EN                string
+	Nl                string
+	ExampleNl         string
+	ExampleEN         string
+	Status            string
+	IsFavorite        bool
+	Reps              int32
+	Lapses            int32
+	ConsecutiveLapses int32
+	Note              string
+	UpdatedAt         time.Time
+}
+
+func (q *Queries) ExportWords(ctx context.Context, arg ExportWordsParams) ([]ExportWordsRow, error) {
+	rows, err := q.db.Query(ctx, exportWords, arg.UserID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExportWordsRow{}
+	for rows.Next() {
+		var i ExportWordsRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Article,
+			&i.POS,
+			&i.Plural,
+			&i.EN,
+			&i.Nl,
+			&i.ExampleNl,
+			&i.ExampleEN,
+			&i.Status,
+			&i.IsFavorite,
+			&i.Reps,
+			&i.Lapses,
+			&i.ConsecutiveLapses,
+			&i.Note,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findDeckMembership = `-- name: FindDeckMembership :one
 SELECT d.owner_user_id, d.content_version, COALESCE(u.is_active, FALSE) AS is_active
 FROM decks d LEFT JOIN user_deck_settings u ON u.deck_id = d.id AND u.user_id = $1

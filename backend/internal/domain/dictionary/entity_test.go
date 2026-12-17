@@ -44,3 +44,28 @@ func TestAudioLemma(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchInput(t *testing.T) {
+	q, p, err := NormalizeSearchQuery(" «cafe\u0301’s%_\\!» ")
+	if err != nil || q != `café's%_\` || p != `café's\%\_\\%` {
+		t.Fatal(q, p, err)
+	}
+	for _, raw := range []string{"", "   ", "\u00a0", " !! ", "a\x00", "\xff", "\na", "a\u007f", strings.Repeat("é", 65)} {
+		if _, _, err := NormalizeSearchQuery(raw); err != ErrInvalidInput {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	if _, _, err := NormalizeSearchQuery(strings.Repeat("é", 64)); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", "0", "31", "1.5", "-1", "+1", " 1", "1 ", "999999999999999999999"} {
+		if _, err := ValidateSearchLimit(raw); err != ErrInvalidInput {
+			t.Error(raw)
+		}
+	}
+	for _, raw := range []string{"1", "30"} {
+		if _, err := ValidateSearchLimit(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

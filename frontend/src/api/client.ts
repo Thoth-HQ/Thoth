@@ -1,4 +1,5 @@
 import type {
+  DictionarySearchResult, ExportResult, ExportScope,
   ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
   CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
@@ -64,14 +65,15 @@ function jsonHeaders(authenticated: boolean) {
   return headers
 }
 
-async function request<T>(path: string, method = 'GET', body?: object, idempotencyKey?: string): Promise<T> {
+async function request<T>(path: string, method = 'GET', body?: object, idempotencyKey?: string, signal?: AbortSignal): Promise<T> {
   const headers = jsonHeaders(!path.startsWith('/auth/') && path !== '/health')
   if (body) {
     headers.set('Content-Type', 'application/json')
     headers.set('Idempotency-Key', idempotencyKey ?? newIdempotencyKey())
   }
 
-  const init = { method, headers, body: JSON.stringify(body) }
+  const init: RequestInit = { method, headers, body: JSON.stringify(body) }
+  if (signal) init.signal = signal
   return readJSON<T>(await send('/api' + path, init, path !== '/auth/login'))
 }
 
@@ -80,7 +82,8 @@ async function send(url: string, init: RequestInit, logoutOnUnauthorized: boolea
   let response: Response
   try {
     response = await fetch(url, init)
-  } catch {
+  } catch (error) {
+    if (init.signal?.aborted) throw error
     throw new ApiError(0, 'Network request failed', true)
   }
   if (response.status === 401 && logoutOnUnauthorized && generation === authGeneration) {
@@ -224,3 +227,12 @@ export const updateWordFlags = (id: number, patch: WordFlagsPatch) =>
 export const getStats = (days = 30) => request<StatsResult>('/stats?days=' + days)
 export const lookupWord = (word: string) => request<LookupResult>('/lookup?' + new URLSearchParams({ word }))
 export const lookupAudio = (word: string) => request<LookupAudioResult>('/tts/lookup?' + new URLSearchParams({ word }))
+
+export function searchDictionary(q: string, limit = 15, signal?: AbortSignal): Promise<DictionarySearchResult> {
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  return request('/dictionary/search?' + params, 'GET', undefined, undefined, signal)
+}
+
+export function getUserExport(scope: ExportScope = 'all'): Promise<ExportResult> {
+  return request('/export?' + new URLSearchParams({ scope }))
+}

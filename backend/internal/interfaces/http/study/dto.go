@@ -525,3 +525,40 @@ type VerbPracticeWord struct {
 type VerbPracticeResult struct {
 	Items []VerbPracticeWord `json:"items"`
 }
+
+type ExportWord struct {
+	WordID            int64     `json:"word_id"`
+	Lemma             string    `json:"lemma"`
+	Article           *string   `json:"article"`
+	Pos               *string   `json:"pos"`
+	Plural            *string   `json:"plural"`
+	EN                string    `json:"en"`
+	NL                string    `json:"nl"`
+	ExampleNL         string    `json:"example_nl"`
+	ExampleEN         string    `json:"example_en"`
+	Status            string    `json:"status"`
+	IsFavorite        bool      `json:"is_favorite"`
+	Reps              int32     `json:"reps"`
+	Lapses            int32     `json:"lapses"`
+	ConsecutiveLapses int32     `json:"consecutive_lapses"`
+	Note              string    `json:"note"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+type ExportNote struct {
+	WordID    int64     `json:"word_id"`
+	Lemma     string    `json:"lemma"`
+	Article   *string   `json:"article"`
+	EN        string    `json:"en"`
+	Note      string    `json:"note"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ExportSentence struct {
+	ID         int64     `json:"id"`
+	WordID     *int64    `json:"word_id"`
+	NL         string    `json:"nl"`
+	EN         string    `json:"en"`
+	SourceType string    `json:"source_type"`
+	CreatedAt  time.Time `json:"created_at"`
+}

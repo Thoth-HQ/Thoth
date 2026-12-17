@@ -2,10 +2,12 @@ package infradictionary
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/domain/dictionary"
@@ -130,6 +132,103 @@ func TestWordAudio(t *testing.T) {
 func TestWordWithoutDictionaryEntry(t *testing.T) {
 	entry, err := testRepository(t).LookupToken(t.Context(), "leven", "leven")
 	if err != nil || !entry.InWords || len(entry.Entries) != 0 || len(entry.Senses) != 2 {
+		t.Fatal(entry, err)
+	}
+}
+
+func TestSearchRankingAndLiterals(t *testing.T) {
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL is unset")
+	}
+	ctx := t.Context()
+	pool, err := infradatabase.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO words(lemma,senses,examples) VALUES ('zzprefix','[{"en":"curated"}]','[]');
+ INSERT INTO dict_entries(lemma,en_meaning) VALUES ('zz','exact'),('zzprefix','other'),('zzother','other'),('zzx','plural of zz'),('zzlong','normal'),('zz%','percent'),('zz_','underscore'),('zz\','slash');
+ INSERT INTO dict_forms(form,lemma) VALUES ('ZZ','zzprefix'),('zz','zzother'),('zz','zz')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := applicationdictionary.New(New(tx), nil, nil)
+	_, items, err := s.Search(ctx, "zz", "30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range items {
+		got = append(got, item.Lemma)
+	}
+	if len(got) != 8 || !slices.Equal(got[:3], []string{"zz", "zzprefix", "zzother"}) || got[7] != "zzx" || items[0].MatchedForm != nil || items[1].EN != "curated" || items[1].MatchedForm == nil || *items[1].MatchedForm != "zz" || items[2].MatchedForm == nil {
+		t.Fatal(got, items)
+	}
+	for _, literal := range []string{"zz%", "zz_", `zz\`} {
+		_, items, err = s.Search(ctx, literal, "15")
+		if err != nil || len(items) != 1 || items[0].Lemma != literal {
+			t.Fatal(literal, items, err)
+		}
+	}
+}
+
+func TestFavoriteIsolationAndLookup(t *testing.T) {
+	if os.Getenv("DATABASE_URL") == "" {
+		t.Skip("DATABASE_URL is unset")
+	}
+	ctx := t.Context()
+	pool, err := infradatabase.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	suffix := time.Now().UnixNano()
+	var a, b, wordID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO users(email,password_hash) VALUES($1,'!') RETURNING id`,
+		fmt.Sprintf("dict-fav-%d-a@example.invalid", suffix)).Scan(&a); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO users(email,password_hash) VALUES($1,'!') RETURNING id`,
+		fmt.Sprintf("dict-fav-%d-b@example.invalid", suffix)).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT id FROM words WHERE lemma='eten'`).Scan(&wordID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO user_progress(user_id,word_id,is_favorite) VALUES($1,$2,true)`, a, wordID); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(tx)
+	if favorite, err := repo.FindUserWordFavorite(ctx, a, wordID); err != nil || !favorite {
+		t.Fatal(favorite, err)
+	}
+	if favorite, err := repo.FindUserWordFavorite(ctx, b, wordID); err != nil || favorite {
+		t.Fatal(favorite, err)
+	}
+	service := applicationdictionary.New(repo, infratts.NewLocalAudioStore(t.TempDir()), nil)
+	for _, tc := range []struct {
+		uid  int64
+		want bool
+	}{{a, true}, {b, false}} {
+		entry, err := service.LookupForUser(ctx, tc.uid, "eten")
+		if err != nil || entry.IsFavorite == nil || *entry.IsFavorite != tc.want {
+			t.Fatal(entry, err)
+		}
+	}
+	if entry, err := service.LookupForUser(ctx, a, "liepen"); err != nil || entry.InWords || entry.IsFavorite != nil {
+		t.Fatal(entry, err)
+	}
+	if entry, err := service.Lookup(ctx, "eten"); err != nil || entry.IsFavorite != nil {
 		t.Fatal(entry, err)
 	}
 }

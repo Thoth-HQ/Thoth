@@ -40,3 +40,36 @@ FROM words
 WHERE lemma IN (sqlc.arg(lemma)::text, lower(sqlc.arg(lemma))) AND audio_word_url <> ''
 ORDER BY (lemma = sqlc.arg(lemma)) DESC
 LIMIT 1;
+
+-- name: FindUserWordFavorite :one
+SELECT EXISTS (SELECT 1 FROM user_progress
+ WHERE user_id = sqlc.arg(user_id) AND word_id = sqlc.arg(word_id) AND is_favorite) AS favorite;
+
+-- name: SearchDictionary :many
+WITH hits AS (
+    SELECT f.lemma, true AS from_form FROM dict_forms f
+    WHERE lower(f.form) = lower(sqlc.arg(query)::text)
+    UNION ALL
+    (SELECT w.lemma, false FROM words w
+     WHERE lower(w.lemma) LIKE lower(sqlc.arg(prefix)::text) ESCAPE '\'
+     ORDER BY char_length(w.lemma), w.lemma LIMIT 40)
+    UNION ALL
+    (SELECT d.lemma, false FROM dict_entries d
+     WHERE lower(d.lemma) LIKE lower(sqlc.arg(prefix)::text) ESCAPE '\'
+     ORDER BY (lower(d.lemma) = lower(sqlc.arg(query))) DESC,
+        COALESCE(d.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of ',
+        char_length(d.lemma), d.lemma LIMIT 40)
+), candidates AS (
+    SELECT h.lemma, bool_or(h.from_form)::boolean AS from_form FROM hits h GROUP BY h.lemma
+)
+SELECT c.lemma, c.from_form, w.id AS word_id, COALESCE(w.article,d.article) AS article,
+       COALESCE(w.pos,d.pos) AS pos,
+       COALESCE(NULLIF(w.senses->0->>'en',''), d.entries->0->'senses'->>0, d.en_meaning, '')::text AS en
+FROM candidates c
+LEFT JOIN words w ON w.lemma = c.lemma
+LEFT JOIN dict_entries d ON d.lemma = c.lemma
+ORDER BY (lower(c.lemma) = lower(sqlc.arg(query))) DESC, c.from_form DESC,
+         (w.id IS NOT NULL) DESC,
+         (w.id IS NULL AND COALESCE(d.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of '),
+         char_length(c.lemma), c.lemma
+LIMIT sqlc.arg(max_results)::int;

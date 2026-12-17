@@ -10,6 +10,23 @@ import (
 	"encoding/json"
 )
 
+const findUserWordFavorite = `-- name: FindUserWordFavorite :one
+SELECT EXISTS (SELECT 1 FROM user_progress
+ WHERE user_id = $1 AND word_id = $2 AND is_favorite) AS favorite
+`
+
+type FindUserWordFavoriteParams struct {
+	UserID int64
+	WordID int64
+}
+
+func (q *Queries) FindUserWordFavorite(ctx context.Context, arg FindUserWordFavoriteParams) (bool, error) {
+	row := q.db.QueryRow(ctx, findUserWordFavorite, arg.UserID, arg.WordID)
+	var favorite bool
+	err := row.Scan(&favorite)
+	return favorite, err
+}
+
 const findWordAudioByLemma = `-- name: FindWordAudioByLemma :one
 SELECT COALESCE(audio_word_url, '') AS audio_word_url
 FROM words
@@ -98,4 +115,76 @@ func (q *Queries) LookupToken(ctx context.Context, arg LookupTokenParams) (Looku
 		&i.Alternatives,
 	)
 	return i, err
+}
+
+const searchDictionary = `-- name: SearchDictionary :many
+WITH hits AS (
+    SELECT f.lemma, true AS from_form FROM dict_forms f
+    WHERE lower(f.form) = lower($1::text)
+    UNION ALL
+    (SELECT w.lemma, false FROM words w
+     WHERE lower(w.lemma) LIKE lower($3::text) ESCAPE '\'
+     ORDER BY char_length(w.lemma), w.lemma LIMIT 40)
+    UNION ALL
+    (SELECT d.lemma, false FROM dict_entries d
+     WHERE lower(d.lemma) LIKE lower($3::text) ESCAPE '\'
+     ORDER BY (lower(d.lemma) = lower($1)) DESC,
+        COALESCE(d.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of ',
+        char_length(d.lemma), d.lemma LIMIT 40)
+), candidates AS (
+    SELECT h.lemma, bool_or(h.from_form)::boolean AS from_form FROM hits h GROUP BY h.lemma
+)
+SELECT c.lemma, c.from_form, w.id AS word_id, COALESCE(w.article,d.article) AS article,
+       COALESCE(w.pos,d.pos) AS pos,
+       COALESCE(NULLIF(w.senses->0->>'en',''), d.entries->0->'senses'->>0, d.en_meaning, '')::text AS en
+FROM candidates c
+LEFT JOIN words w ON w.lemma = c.lemma
+LEFT JOIN dict_entries d ON d.lemma = c.lemma
+ORDER BY (lower(c.lemma) = lower($1)) DESC, c.from_form DESC,
+         (w.id IS NOT NULL) DESC,
+         (w.id IS NULL AND COALESCE(d.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of '),
+         char_length(c.lemma), c.lemma
+LIMIT $2::int
+`
+
+type SearchDictionaryParams struct {
+	Query      string
+	MaxResults int32
+	Prefix     string
+}
+
+type SearchDictionaryRow struct {
+	Lemma    string
+	FromForm bool
+	WordID   *int64
+	Article  *string
+	POS      *string
+	EN       string
+}
+
+func (q *Queries) SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error) {
+	rows, err := q.db.Query(ctx, searchDictionary, arg.Query, arg.MaxResults, arg.Prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchDictionaryRow{}
+	for rows.Next() {
+		var i SearchDictionaryRow
+		if err := rows.Scan(
+			&i.Lemma,
+			&i.FromForm,
+			&i.WordID,
+			&i.Article,
+			&i.POS,
+			&i.EN,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

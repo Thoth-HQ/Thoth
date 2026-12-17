@@ -334,3 +334,65 @@ func TestCorpusMigration(t *testing.T) {
 		t.Fatal("generated vector did not track nl", err)
 	}
 }
+
+func TestDictionarySearchIndexes(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	ctx := t.Context()
+	for _, name := range []string{"001_init.sql", "006_dictionary_search_index.sql", "006_dictionary_search_index.sql"} {
+		ddl, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ table, index string }{
+		{"words", "idx_words_lemma_lower_prefix"},
+		{"dict_entries", "idx_dict_entries_lemma_lower_prefix"},
+		{"dict_forms", "idx_dict_forms_form_lower"},
+	} {
+		var valid bool
+		err := pool.QueryRow(ctx, `SELECT indisvalid FROM pg_index WHERE indrelid=$1::regclass AND indexrelid=$2::regclass`, tc.table, tc.index).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatal(tc.table, tc.index, valid, err)
+		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ index, query string }{
+		{"idx_words_lemma_lower_prefix", `SELECT lemma FROM words WHERE lower(lemma) LIKE 'a%' ESCAPE '\'`},
+		{"idx_dict_entries_lemma_lower_prefix", `SELECT lemma FROM dict_entries WHERE lower(lemma) LIKE 'a%' ESCAPE '\'`},
+		{"idx_dict_forms_form_lower", `SELECT lemma FROM dict_forms WHERE lower(form) = 'liepen'`},
+	} {
+		rows, err := tx.Query(ctx, "EXPLAIN (COSTS OFF) "+tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			lines = append(lines, line)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, tc.index) {
+			t.Fatalf("expected plan to use %s, got:\n%s", tc.index, plan)
+		}
+	}
+}

@@ -753,3 +753,48 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 		t.Fatal(items)
 	}
 }
+
+func TestDictionaryAndExport(t *testing.T) {
+	c := start(t, true)
+	for _, path := range []string{"dictionary/search?q=eten", "export", "lookup?word=eten"} {
+		c.request(t, "GET", path, "", 401, nil)
+	}
+	a, b := c.register(t, rand.Text()), c.register(t, rand.Text())
+	for _, args := range []string{"", "q=", "q=a&q=b", "q=a&limit=1&limit=2", "q=a&user_id=1", "q=%ff", "q=%00", "q=%09a", "q=" + strings.Repeat("x", 65), "q=a&limit=", "q=a&limit=0", "q=a&limit=31", "q=a&limit=x", "q=a&bad=%xx"} {
+		a.request(t, "GET", "dictionary/search?"+args, "", 400, nil)
+	}
+	for _, args := range []string{"scope=bad", "scope=all&scope=notes", "user_id=1", "scope=all&bad=%xx"} {
+		a.request(t, "GET", "export?"+args, "", 400, nil)
+	}
+	empty := get[interfaceshttpdictionary.SearchResult](t, a, "dictionary/search?q=zzzzzzzz")
+	if empty.Items == nil || len(empty.Items) != 0 {
+		t.Fatal(empty)
+	}
+	hits := get[interfaceshttpdictionary.SearchResult](t, a, "dictionary/search?q=Liepen!&limit=2")
+	if hits.Query != "Liepen" || len(hits.Items) != 2 || hits.Items[0].Lemma != "liepen" || hits.Items[0].MatchedForm != nil || hits.Items[1].Lemma != "lopen" || hits.Items[1].MatchedForm == nil || *hits.Items[1].MatchedForm != "Liepen" || hits.Items[1].EN != "to walk" {
+		t.Fatal(hits)
+	}
+	_, err := c.pool.Exec(t.Context(), `INSERT INTO user_progress(user_id,word_id,is_favorite) SELECT $1,id,true FROM words WHERE lemma='eten'`, a.id)
+	check(t, err)
+	for _, u := range []client{a, b} {
+		entry := get[interfaceshttpdictionary.Result](t, u, "lookup?word=eten")
+		if entry.IsFavorite == nil || *entry.IsFavorite != (u.id == a.id) {
+			t.Fatal(entry)
+		}
+		if get[interfaceshttpdictionary.Result](t, u, "lookup?word=liepen").IsFavorite != nil {
+			t.Fatal("dictionary-only favorite")
+		}
+	}
+	for _, scope := range []string{"", "all", "favorites", "learned", "mastered", "weak", "sentences", "notes"} {
+		data := get[interfaceshttpstudy.ExportResult](t, b, "export?scope="+scope)
+		if data.Words == nil || data.Notes == nil || data.Sentences == nil || len(data.Words)+len(data.Notes)+len(data.Sentences) != 0 || data.ExportedAt.IsZero() || data.ExportedAt.Location() != time.UTC {
+			t.Fatal(data)
+		}
+	}
+	raw := get[json.RawMessage](t, a, "export")
+	var data interfaceshttpstudy.ExportResult
+	check(t, json.Unmarshal(raw, &data))
+	if strings.Contains(string(raw), "user_id") || strings.Contains(string(raw), "email") || data.Scope != "all" || len(data.Words) != 1 || !data.Words[0].IsFavorite || data.Words[0].Lemma != "eten" {
+		t.Fatal(string(raw))
+	}
+}

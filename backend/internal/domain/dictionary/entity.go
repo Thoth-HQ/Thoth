@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +32,7 @@ type DictPOSEntry struct {
 }
 
 type Entry struct {
+	IsFavorite   *bool
 	Query        string
 	Lemma        string
 	InWords      bool
@@ -79,4 +81,34 @@ func AudioFilename(lemma string) string {
 	}
 	digest := sha256.Sum256([]byte(lemma))
 	return hex.EncodeToString(digest[:10]) + ".mp3"
+}
+
+type SearchMatch struct {
+	Lemma       string
+	InWords     bool
+	WordID      *int64
+	Article     *string
+	Pos         *string
+	EN          string
+	MatchedForm *string
+}
+
+func NormalizeSearchQuery(raw string) (string, string, error) {
+	if !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", "", ErrInvalidInput
+	}
+	q := strings.ReplaceAll(norm.NFC.String(raw), "’", "'")
+	q = strings.TrimFunc(q, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) && !strings.ContainsRune(`%_\'`, r) })
+	if strings.Trim(q, "' ") == "" || utf8.RuneCountInString(q) > 64 {
+		return "", "", ErrInvalidInput
+	}
+	return q, strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%", nil
+}
+
+func ValidateSearchLimit(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 30 || raw[0] == '+' {
+		return 0, ErrInvalidInput
+	}
+	return n, nil
 }

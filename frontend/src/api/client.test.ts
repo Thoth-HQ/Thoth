@@ -44,6 +44,9 @@ it('survives storage read, write and removal failures without reviving an old to
 const sprint = { total: 10, correct: 7, duration_ms: 22100 }
 const sentence = { nl: 'Ik lees.', word_id: 7, en: 'I read.', audio_url: '/audio/a.mp3', source_type: 'word_example' } as const
 const routes: [string, string, () => Promise<unknown>, object?][] = [
+  ['GET', '/dictionary/search?q=a+%26+b&limit=15', () => client.searchDictionary('a & b')],
+  ['GET', '/export?scope=all', client.getUserExport],
+  ['GET', '/export?scope=weak', () => client.getUserExport('weak')],
   ['GET', '/health', client.getHealth],
   ['POST', '/auth/login', () => client.login('a', 'b'), { email: 'a', password: 'b' }],
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
@@ -258,4 +261,46 @@ it.each([
 ])('rejects unsafe pack URL %s before sending a request', async url => {
   await expect(client.fetchDeckPack(url)).rejects.toMatchObject({ status: 0, message: 'Invalid pack URL' })
   expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it('passes the search signal through and preserves cancellation errors', async () => {
+  const controller = new AbortController()
+  const error = new DOMException('Cancelled', 'AbortError')
+  fetchMock.mockRejectedValueOnce(error)
+  const pending = client.searchDictionary('huis', 3, controller.signal)
+  controller.abort()
+  await expect(pending).rejects.toBe(error)
+  expect(fetchMock).toHaveBeenCalledWith('/api/dictionary/search?q=huis&limit=3',
+    expect.objectContaining({ signal: controller.signal }))
+})
+
+it('returns the favorite flag on a word lookup', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ query: 'huis', lemma: 'huis', in_words: true, is_favorite: true }))
+  expect((await client.lookupWord('huis')).is_favorite).toBe(true)
+})
+
+it('omits the signal field when no AbortSignal is supplied', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({}))
+  await client.getHealth()
+  const init = fetchMock.mock.calls[0][1]!
+  expect('signal' in init).toBe(false)
+  expect(Object.keys(init).sort()).toEqual(['body', 'headers', 'method'])
+})
+
+it('keeps network errors as ApiError when a signal is present but not aborted', async () => {
+  const controller = new AbortController()
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+  await expect(client.searchDictionary('huis', 5, controller.signal)).rejects.toMatchObject({
+    name: 'ApiError', status: 0, isNetwork: true,
+  })
+})
+
+it('rethrows an AbortError when the signal is already aborted', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const error = new DOMException('Aborted', 'AbortError')
+  fetchMock.mockRejectedValueOnce(error)
+  await expect(client.searchDictionary('huis', 5, controller.signal)).rejects.toBe(error)
+  expect(fetchMock).toHaveBeenCalledWith('/api/dictionary/search?q=huis&limit=5',
+    expect.objectContaining({ signal: controller.signal }))
 })

@@ -15,6 +15,7 @@ import (
 )
 
 type repository struct {
+	domaindictionary.Repository
 	entry domaindictionary.Entry
 	audio string
 	err   error
@@ -166,5 +167,27 @@ func TestLookupFailures(t *testing.T) {
 		if (tc.speechErr != nil || tc.writeErr != nil) && !errors.Is(err, failure) {
 			t.Error("lost provider or write error", err)
 		}
+	}
+}
+
+type favoriteRepository struct{ repository }
+
+func (r favoriteRepository) FindUserWordFavorite(_ context.Context, uid, wid int64) (bool, error) {
+	return uid == 7 && wid == 3, nil
+}
+
+func TestLookupFavoriteIsRequestScoped(t *testing.T) {
+	id := int64(3)
+	repo := favoriteRepository{repository{entry: domaindictionary.Entry{InWords: true, WordID: &id, AudioURL: "/audio/words/eten.mp3"}}}
+	s := New(repo, nil, nil)
+	for _, uid := range []int64{7, 8} {
+		entry, err := s.LookupForUser(t.Context(), uid, "eten.")
+		if err != nil || entry.IsFavorite == nil || *entry.IsFavorite != (uid == 7) {
+			t.Fatal(entry, err)
+		}
+	}
+	entry, err := s.Lookup(t.Context(), "eten.")
+	if err != nil || entry.IsFavorite != nil {
+		t.Fatal(entry, err)
 	}
 }
