@@ -17,6 +17,12 @@ const paths = {
   refresh: 'M20 11a8 8 0 0 0-14.5-4.5M4 4v5h5M4 13a8 8 0 0 0 14.5 4.5M20 20v-5h-5',
   pen: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   verb: 'M4 7h11a4 4 0 0 1 0 8H9m0 0 3-3m-3 3 3 3',
+  headphones: 'M4 18v-5a8 8 0 0 1 16 0v5M4 15h2a2 2 0 0 1 2 2v1a2 2 0 0 1-2 2H4Zm16 0h-2a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2h2Z',
+  play: 'M7 5l12 7-12 7Z',
+  pause: 'M7 5h3v14H7Zm7 0h3v14h-3Z',
+  prev: 'M6 5v14M18 6l-9 6 9 6Z',
+  next: 'M18 5v14M6 6l9 6-9 6Z',
+  repeat: 'M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3',
 }
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {
