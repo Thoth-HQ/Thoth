@@ -524,3 +524,75 @@ export interface ExportResult {
   notes: ExportNote[]
   sentences: ExportSentence[]
 }
+
+export type CaptureCategory = 'packaging' | 'street_sign' | 'menu' | 'document' | 'other'
+
+export type CaptureCapabilities = {
+  vision_enabled: boolean
+  daily_limit: number
+  remaining_today: number
+}
+
+export type CaptureSummary = {
+  id: number
+  category: CaptureCategory
+  excerpt: string
+  word_count: number
+  added_count: number
+  enhanced: boolean
+  image_url: string
+  created_at: string
+}
+
+export type CaptureWord = {
+  lemma: string
+  in_words: boolean
+  word_id: number | null
+  article: string | null
+  pos: string | null
+  en: string
+  surface_form: string
+  context_sentence: string
+  status: WordStatus
+  added_deck_id: number | null
+}
+
+export type CaptureDetail = {
+  id: number
+  category: CaptureCategory
+  extracted_text: string
+  context: string
+  enhanced: boolean
+  image_url: string
+  created_at: string
+  updated_at: string
+  words: CaptureWord[]
+}
+
+export type CaptureListResult = {
+  items: CaptureSummary[]
+  total: number
+  page: number
+  limit: number
+}
+
+export type CaptureCommitResult = {
+  deck_id: number
+  deck_name: string
+  added_count: number
+  content_version: number
+  capture: CaptureDetail
+}
+
+export type WordPhotoAnchor = {
+  capture_id: number
+  category: CaptureCategory
+  surface_form: string
+  context_sentence: string
+  image_url: string
+  created_at: string
+}
+
+export type WordCapturesResult = {
+  items: WordPhotoAnchor[]
+}

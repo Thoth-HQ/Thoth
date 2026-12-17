@@ -1,4 +1,5 @@
 import type {
+  CaptureCapabilities, CaptureCategory, CaptureCommitResult, CaptureDetail, CaptureListResult, WordCapturesResult,
   DictionarySearchResult, ExportResult, ExportScope,
   ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
   CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
@@ -236,3 +237,53 @@ export function searchDictionary(q: string, limit = 15, signal?: AbortSignal): P
 export function getUserExport(scope: ExportScope = 'all'): Promise<ExportResult> {
   return request('/export?' + new URLSearchParams({ scope }))
 }
+
+async function requestFormData<T>(path: string, formData: FormData, signal?: AbortSignal) {
+  const init: RequestInit = { method: 'POST', headers: jsonHeaders(true), body: formData }
+  if (signal) init.signal = signal
+  return readJSON<T>(await send('/api' + path, init, true))
+}
+
+export async function fetchCaptureImageBlob(imageUrl: string, signal?: AbortSignal): Promise<Blob> {
+  if (!/^\/api\/captures\/\d+\/image$/.test(imageUrl)) throw new ApiError(0, 'Invalid capture image URL')
+  const headers = jsonHeaders(true)
+  headers.set('Accept', 'image/*')
+  const init: RequestInit = { method: 'GET', headers }
+  if (signal) init.signal = signal
+  const response = await send(imageUrl, init, true)
+  if (!response.ok) return readJSON<never>(response)
+  return response.blob()
+}
+
+export const getCaptureCapabilities = () => request<CaptureCapabilities>('/captures/capabilities')
+
+export function createCapture(input: {
+  image: Blob; extractedText?: string; category?: CaptureCategory; enhance?: boolean; filename?: string
+}) {
+  const form = new FormData()
+  form.append('image', input.image, input.filename ?? 'capture.jpg')
+  if (input.extractedText !== undefined) form.append('extracted_text', input.extractedText)
+  if (input.category !== undefined) form.append('category', input.category)
+  if (input.enhance !== undefined) form.append('enhance', String(input.enhance))
+  return requestFormData<CaptureDetail>('/captures', form)
+}
+
+export function listCaptures({ category, q, page, limit }: {
+  category?: CaptureCategory; q?: string; page?: number; limit?: number
+} = {}) {
+  const params = new URLSearchParams()
+  if (category) params.set('category', category)
+  if (q) params.set('q', q)
+  if (page !== undefined) params.set('page', String(page))
+  if (limit !== undefined) params.set('limit', String(limit))
+  return request<CaptureListResult>('/captures' + (params.size ? '?' + params : ''))
+}
+
+export const getCapture = (id: number) => request<CaptureDetail>(`/captures/${id}`)
+export const updateCapture = (id: number, patch: { extracted_text?: string; category?: CaptureCategory }) =>
+  request<CaptureDetail>(`/captures/${id}`, 'PATCH', patch)
+export const deleteCapture = (id: number) => request<{ deleted: boolean }>(`/captures/${id}`, 'DELETE')
+export const enhanceCapture = (id: number) => request<CaptureDetail>(`/captures/${id}/enhance`, 'POST', {})
+export const commitCaptureWords = (id: number, wordIds: number[], deckId?: number) =>
+  request<CaptureCommitResult>(`/captures/${id}/commit`, 'POST', { word_ids: wordIds, deck_id: deckId })
+export const getWordCaptures = (wordId: number) => request<WordCapturesResult>(`/words/${wordId}/captures`)
