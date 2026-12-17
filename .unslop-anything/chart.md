@@ -35,6 +35,8 @@ Dutch learners (CEFR A0–C2) study one-handed on mobile during short breaks or 
 ## Visual References
 - Approved concept layout, airy spacing, English UI copy, inline `de` article pill, and grouped paper panels:
   ![Thoth UI Concept](./references/thoth-ui-concept.png)
+- Approved photo capture gallery, standard/enhanced detail, and review photo context layout:
+  ![Thoth Capture Concept](./references/capture-ui-concept.png)
 - Anti-pattern to avoid (`xxx · xxx` middle-dot explanatory metadata and technical byte/version leakage):
   ![Avoid middle-dot metadata](./references/avoid-middledot-meta.png)
 
