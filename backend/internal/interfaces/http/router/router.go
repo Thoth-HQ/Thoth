@@ -55,6 +55,7 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		r.Get("/api/sentences", interfaceshttprespond.Protected(learning.ListFavoriteExamples))
 		r.Post("/api/sentences", learning.SaveFavoriteExample)
 		r.Delete("/api/sentences/{id}", interfaceshttprespond.Protected(learning.DeleteFavoriteExample))
+		r.Get("/api/practice/verbs", interfaceshttprespond.Protected(learning.VerbPractice))
 		r.Get("/api/practice/spelling", interfaceshttprespond.Protected(learning.SpellingPractice))
 		r.Get("/api/practice/articles", interfaceshttprespond.Protected(learning.ArticlePractice))
 		r.Post("/api/practice/sprint/finish", interfaceshttprespond.Protected(learning.FinishSprint))

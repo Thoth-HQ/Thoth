@@ -77,6 +77,8 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['POST', '/practice/sprint/finish', () => client.finishArticleSprint(sprint), sprint],
   ['GET', '/practice/spelling?limit=15', client.getSpellingPractice],
   ['GET', '/practice/spelling?limit=25', () => client.getSpellingPractice(25)],
+  ['GET', '/practice/verbs?limit=15', client.getVerbPractice],
+  ['GET', '/practice/verbs?limit=20', () => client.getVerbPractice(20)],
   ['POST', '/practice/sprint/finish', () => client.finishPracticeSession(sprint), sprint],
   ['GET', '/decks', client.getDecks],
   ['POST', '/decks', () => client.createDeck({ name: 'Test', level: 'a2' }), { name: 'Test', level: 'a2' }],

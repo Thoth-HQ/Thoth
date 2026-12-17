@@ -173,3 +173,34 @@ func (r *ProgressRepository) FinishSprint(ctx context.Context, op domainstudy.Op
 	})
 	return replay, err
 }
+
+type verbConjugation struct {
+	IsSeparable    bool   `json:"is_separable"`
+	Auxiliary      string `json:"auxiliary"`
+	PresentSG      string `json:"present_sg"`
+	PastSG         string `json:"past_sg"`
+	PastPL         string `json:"past_pl"`
+	PastParticiple string `json:"past_participle"`
+}
+
+func (r *CatalogRepository) VerbPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.VerbPracticeWord, error) {
+	rows, err := r.queries.ListVerbPracticeWords(ctx, sqlcdb.ListVerbPracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]domainstudy.VerbPracticeWord, len(rows))
+	for i, row := range rows {
+		var forms verbConjugation
+		if err := json.Unmarshal(row.Conjugations, &forms); err != nil {
+			return nil, err
+		}
+		if forms.Auxiliary == "" {
+			forms.Auxiliary = "hebben"
+		}
+		items[i] = domainstudy.VerbPracticeWord{
+			WordID: row.WordID, Lemma: row.Lemma, Syllables: row.Syllables, IsReflexive: row.IsReflexive,
+			EN: row.EN, AudioWordURL: row.AudioWordURL, Conjugations: domainstudy.VerbConjugation(forms),
+		}
+	}
+	return items, nil
+}

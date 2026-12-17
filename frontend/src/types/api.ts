@@ -459,3 +459,17 @@ export interface LookupAudioResult {
   available: boolean
   cached: boolean
 }
+
+export interface VerbPracticeItem {
+  word_id: number
+  lemma: string
+  syllables: string | null
+  is_reflexive: boolean
+  en: string
+  audio_word_url: string | null
+  conjugations: Conjugations
+}
+
+export interface VerbPracticeResult {
+  items: VerbPracticeItem[]
+}

@@ -428,6 +428,8 @@ it('shows article sprint, weak words link, today minutes, and hydrates server pr
   expect(sprint).toHaveAttribute('href', '/practice/articles')
   const spelling = screen.getByRole('link', { name: 'Spelling' })
   expect(spelling).toHaveAttribute('href', '/practice/spelling')
+  const verbs = screen.getByRole('link', { name: 'Verbs' })
+  expect(verbs).toHaveAttribute('href', '/practice/verbs')
   const weakLink = screen.getByRole('link', { name: /Weak words/ })
   expect(weakLink).toHaveAttribute('href', '/review?mode=weak')
   expect(weakLink).toHaveTextContent('4')
