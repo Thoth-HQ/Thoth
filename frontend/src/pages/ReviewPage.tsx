@@ -7,6 +7,7 @@ import { useLoad } from '../components/LoadState'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
+import { WordPhotoSheet } from '../components/WordPhotoSheet'
 import { collectItemAudioUrls, getReviewSessionCached, invalidateStudyCache, peekReviewSession, recordStudyMutation, warmAudio } from '../session/cache'
 import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { isPackStoreSupported } from '../session/packStore'
@@ -53,6 +54,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
   const pending = useRef<{ rating: ReviewRating; key: string; durationMs: number } | null>(null)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
+  const [photoWord, setPhotoWord] = useState<Word | null>(null)
 
   useEffect(() => {
     const timer = createStudyTimer()
@@ -131,7 +133,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
     setRevealed(true)
   }
 
-  useShortcuts(study.blocked || !!deckSheetWord || !word, {
+  useShortcuts(study.blocked || !!deckSheetWord || !!photoWord || !word, {
     ' ': revealed ? undefined : reveal, r: study.replay,
     '1': () => rate('good'), '2': () => rate('hard'), '3': () => rate('again'),
   })
@@ -151,10 +153,11 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
           next[0] = { ...item, word: { ...word, is_favorite: value } }
           setRemaining(next)
         }, advance)} />
-      {revealed ? <WordDetail key={word.id} word={word} onLookup={study.lookup} onAddToDeck={() => setDeckSheetWord(word)} /> :
+      {revealed ? <WordDetail key={word.id} word={word} onLookup={study.lookup} onAddToDeck={() => setDeckSheetWord(word)} onShowPhoto={() => setPhotoWord(word)} /> :
         <ReviewPrompt key={`${word.id}:${queue.length}`} word={word} busy={study.busy} onLookup={study.lookup} />}
       {study.feedback}
       {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
+      {photoWord && <WordPhotoSheet word={photoWord} onClose={() => setPhotoWord(null)} />}
       <footer className="shrink-0 py-2">
         {revealed ? <div className="grid grid-cols-3 gap-2">
           {ratings.map(([rating, label]) => <RatingButton key={rating} rating={rating} label={label}

@@ -28,9 +28,9 @@ export function ArticlePill({ article }: { article: string }) {
   )
 }
 
-type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void }
+type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void; onShowPhoto?: () => void }
 
-export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadProps) {
+export function WordHead({ word, lit, detail, showArticle, onAddToDeck, onShowPhoto }: HeadProps) {
   const { syllableBreaks } = usePreferences()
   const url = word.audio_word_url
   const headword = detail && syllableBreaks && word.syllables ? word.syllables : word.lemma
@@ -50,6 +50,10 @@ export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadPr
         {detail && onAddToDeck && <button type="button" aria-label="Add to deck" onClick={onAddToDeck}
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
           <Icon name="plus" size={16} /> Deck
+        </button>}
+        {detail && onShowPhoto && <button type="button" aria-label="Photo context" onClick={onShowPhoto}
+          className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--accent-terracotta)]">
+          <Icon name="photo" size={16} /> Photo
         </button>}
         {word.ipa && <span className="text-sm text-[var(--ink-muted)]">{word.ipa}</span>}
         <AudioStatus url={url} />
@@ -288,10 +292,10 @@ function WordCorpusPanel({ wordId, hasStaticExamples, onLookup }: {
   )
 }
 
-export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { onLookup: Lookup }) {
+export function WordDetail({ word, lit, onLookup, onAddToDeck, onShowPhoto }: HeadProps & { onLookup: Lookup }) {
   return (
     <div className={scrollArea}>
-      <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} />
+      <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} onShowPhoto={onShowPhoto} />
       <Grammar word={word} />
       <section className="frost frost-strong rounded-md p-4"><Senses senses={word.senses} /></section>
       <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">
