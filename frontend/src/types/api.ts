@@ -438,6 +438,7 @@ export interface DictPOSEntry {
 }
 
 export interface LookupResult {
+  is_favorite?: boolean
   query: string
   lemma: string
   in_words: boolean
@@ -472,4 +473,54 @@ export interface VerbPracticeItem {
 
 export interface VerbPracticeResult {
   items: VerbPracticeItem[]
+}
+
+export interface DictionarySearchItem {
+  lemma: string
+  in_words: boolean
+  word_id?: number
+  article?: string
+  pos?: string
+  en: string
+  matched_form?: string
+}
+
+export interface DictionarySearchResult {
+  query: string
+  items: DictionarySearchItem[]
+}
+
+export type ExportScope = 'all' | 'favorites' | 'learned' | 'weak' | 'mastered' | 'notes' | 'sentences'
+export type ExportFormat = 'markdown' | 'csv' | 'anki-tsv'
+
+export interface ExportNote {
+  word_id: number
+  lemma: string
+  article: string | null
+  en: string
+  note: string
+  updated_at: string
+}
+
+export interface ExportWord extends ExportNote {
+  pos: string | null
+  plural: string | null
+  nl: string
+  example_nl: string
+  example_en: string
+  status: WordStatus
+  is_favorite: boolean
+  reps: number
+  lapses: number
+  consecutive_lapses: number
+}
+
+export type ExportSentence = Omit<SavedSentence, 'audio_url'>
+
+export interface ExportResult {
+  exported_at: string
+  scope: ExportScope
+  words: ExportWord[]
+  notes: ExportNote[]
+  sentences: ExportSentence[]
 }
