@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { clearToken, getToken, onUnauthorized, setToken } from './api/client'
 import { audioPlayer } from './audio/player'
 import { AppShell } from './components/AppShell'
+import { AudioWalkPage } from './pages/AudioWalkPage'
 import { ArticleSprintPage } from './pages/ArticleSprintPage'
 import { DecksPage } from './pages/DecksPage'
 import { HomePage } from './pages/HomePage'
@@ -99,6 +100,7 @@ export default function App() {
         <Route path="practice/articles" element={user && <ArticleSprintPage userId={user.id} />} />
         <Route path="practice/spelling" element={user && <SpellingPage userId={user.id} />} />
         <Route path="practice/verbs" element={user && <VerbPracticePage userId={user.id} />} />
+        <Route path="practice/audio" element={user && <AudioWalkPage userId={user.id} />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
