@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -69,4 +70,23 @@ func (r *Repository) LookupToken(ctx context.Context, primary, fallback string) 
 		}
 	}
 	return entry, nil
+}
+
+func (r *Repository) FindUserWordFavorite(ctx context.Context, userID, wordID int64) (bool, error) {
+	return r.queries.FindUserWordFavorite(ctx, sqlcdb.FindUserWordFavoriteParams{UserID: userID, WordID: wordID})
+}
+
+func (r *Repository) SearchDictionary(ctx context.Context, query, prefix string, limit int) ([]domaindictionary.SearchMatch, error) {
+	rows, err := r.queries.SearchDictionary(ctx, sqlcdb.SearchDictionaryParams{Query: query, Prefix: prefix, MaxResults: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]domaindictionary.SearchMatch, len(rows))
+	for i, row := range rows {
+		items[i] = domaindictionary.SearchMatch{Lemma: row.Lemma, InWords: row.WordID != nil, WordID: row.WordID, Article: row.Article, Pos: row.POS, EN: row.EN}
+		if row.FromForm && !strings.EqualFold(row.Lemma, query) {
+			items[i].MatchedForm = &query
+		}
+	}
+	return items, nil
 }

@@ -91,3 +91,29 @@ func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult
 	}
 	return value.(AudioResult), nil
 }
+
+func (s *Service) LookupForUser(ctx context.Context, userID int64, rawToken string) (*domaindictionary.Entry, error) {
+	entry, err := s.Lookup(ctx, rawToken)
+	if err != nil || !entry.InWords || entry.WordID == nil {
+		return entry, err
+	}
+	favorite, err := s.repo.FindUserWordFavorite(ctx, userID, *entry.WordID)
+	if err != nil {
+		return nil, err
+	}
+	entry.IsFavorite = &favorite
+	return entry, nil
+}
+
+func (s *Service) Search(ctx context.Context, raw, rawLimit string) (string, []domaindictionary.SearchMatch, error) {
+	q, prefix, err := domaindictionary.NormalizeSearchQuery(raw)
+	if err != nil {
+		return "", nil, err
+	}
+	limit, err := domaindictionary.ValidateSearchLimit(rawLimit)
+	if err != nil {
+		return "", nil, err
+	}
+	items, err := s.repo.SearchDictionary(ctx, q, prefix, limit)
+	return q, items, err
+}

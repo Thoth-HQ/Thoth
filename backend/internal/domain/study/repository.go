@@ -41,6 +41,9 @@ type ReviewQueueQuery struct {
 }
 
 type ProgressRepository interface {
+	ExportWords(ctx context.Context, userID int64, scope string) ([]ExportWord, error)
+	ExportNotes(ctx context.Context, userID int64) ([]ExportNote, error)
+	ExportSentences(ctx context.Context, userID int64) ([]ExportSentence, error)
 	CreateDeck(ctx context.Context, userID int64, deck CustomDeck) (DeckSummary, error)
 	DeleteDeck(ctx context.Context, userID, deckID int64) error
 	RemoveFromShelf(ctx context.Context, userID, deckID int64) error

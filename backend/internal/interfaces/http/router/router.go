@@ -77,6 +77,8 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		r.Get("/api/words", interfaceshttprespond.Protected(learning.ListWords))
 		r.Patch("/api/words/{id}/flags", interfaceshttprespond.Protected(learning.UpdateWordFlags))
 		r.Get("/api/stats", interfaceshttprespond.Protected(learning.Stats))
+		r.Get("/api/dictionary/search", interfaceshttprespond.Protected(lookup.Search))
+		r.Get("/api/export", interfaceshttprespond.Protected(learning.Export))
 		r.Get("/api/lookup", interfaceshttprespond.Protected(lookup.Lookup))
 		r.Get("/api/tts/lookup", interfaceshttprespond.Protected(lookup.LookupAudio))
 	})

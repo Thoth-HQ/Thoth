@@ -452,3 +452,34 @@ SELECT total, correct, duration_ms FROM sprint_sessions WHERE user_id = $1 AND o
 INSERT INTO sprint_sessions (user_id, operation_key, total, correct, duration_ms, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (user_id, operation_key) DO NOTHING;
+
+-- name: ExportWords :many
+SELECT up.word_id, w.lemma, w.article, w.pos, w.plural,
+       COALESCE(w.senses->0->>'en','')::text AS en,
+       COALESCE(w.senses->0->>'nl','')::text AS nl,
+       COALESCE(w.examples->0->>'nl','')::text AS example_nl,
+       COALESCE(w.examples->0->>'en','')::text AS example_en,
+       up.status, up.is_favorite, up.reps, up.lapses, up.consecutive_lapses,
+       COALESCE(n.note,'')::text AS note, up.updated_at
+FROM user_progress up
+JOIN words w ON w.id = up.word_id
+LEFT JOIN user_word_notes n ON n.user_id = sqlc.arg(user_id) AND n.word_id = up.word_id
+WHERE up.user_id = sqlc.arg(user_id) AND CASE sqlc.arg(scope)::text
+    WHEN 'all' THEN up.status IN ('learned','mastered') OR up.is_favorite
+    WHEN 'favorites' THEN up.is_favorite
+    WHEN 'learned' THEN up.status = 'learned'
+    WHEN 'mastered' THEN up.status = 'mastered'
+    WHEN 'weak' THEN up.status = 'learned' AND up.consecutive_lapses >= 2
+    ELSE false END
+ORDER BY up.updated_at DESC, up.word_id LIMIT 10000;
+
+-- name: ExportNotes :many
+SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
+FROM user_word_notes n JOIN words w ON w.id = n.word_id
+WHERE n.user_id = sqlc.arg(user_id)
+ORDER BY n.updated_at DESC, n.word_id LIMIT 10000;
+
+-- name: ExportSentences :many
+SELECT id, word_id, nl, en, source_type, created_at
+FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
+ORDER BY created_at DESC, id DESC LIMIT 10000;

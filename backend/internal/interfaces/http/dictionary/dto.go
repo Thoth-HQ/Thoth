@@ -20,6 +20,7 @@ type DictPOSEntry struct {
 }
 
 type Result struct {
+	IsFavorite   *bool          `json:"is_favorite,omitempty"`
 	Query        string         `json:"query"`
 	Lemma        string         `json:"lemma"`
 	InWords      bool           `json:"in_words"`
@@ -44,7 +45,8 @@ type AudioResult struct {
 
 func lookupResult(entry *domaindictionary.Entry) Result {
 	result := Result{
-		Query: entry.Query, Lemma: entry.Lemma, InWords: entry.InWords, WordID: entry.WordID,
+		IsFavorite: entry.IsFavorite,
+		Query:      entry.Query, Lemma: entry.Lemma, InWords: entry.InWords, WordID: entry.WordID,
 		Article: entry.Article, Plural: entry.Plural, IPA: entry.IPA, Pos: entry.Pos, Poses: entry.Poses,
 		AudioURL: entry.AudioURL, Alternatives: entry.Alternatives,
 		Senses: make([]WordSense, len(entry.Senses)), Entries: make([]DictPOSEntry, len(entry.Entries)),
@@ -56,4 +58,18 @@ func lookupResult(entry *domaindictionary.Entry) Result {
 		result.Entries[i] = DictPOSEntry(pos)
 	}
 	return result
+}
+
+type SearchResult struct {
+	Query string        `json:"query"`
+	Items []SearchMatch `json:"items"`
+}
+type SearchMatch struct {
+	Lemma       string  `json:"lemma"`
+	InWords     bool    `json:"in_words"`
+	WordID      *int64  `json:"word_id,omitempty"`
+	Article     *string `json:"article,omitempty"`
+	Pos         *string `json:"pos,omitempty"`
+	EN          string  `json:"en"`
+	MatchedForm *string `json:"matched_form,omitempty"`
 }
