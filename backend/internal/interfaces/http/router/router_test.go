@@ -1,11 +1,15 @@
 package interfaceshttprouter_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,16 +22,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"thoth/backend/internal/application/account"
+	a "thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/application/study"
+	d "thoth/backend/internal/domain/capture"
 	"thoth/backend/internal/domain/srs"
+	images "thoth/backend/internal/infra/capture"
 	"thoth/backend/internal/infra/database"
 	"thoth/backend/internal/infra/persistence/account"
+	captures "thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/dictionary"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/http/account"
+	dto "thoth/backend/internal/interfaces/http/capture"
 	"thoth/backend/internal/interfaces/http/dictionary"
 	"thoth/backend/internal/interfaces/http/router"
 	"thoth/backend/internal/interfaces/http/study"
@@ -67,6 +76,10 @@ func testPool(t *testing.T) *pgxpool.Pool {
 }
 
 func startWithPool(t *testing.T, allow bool, pool *pgxpool.Pool) client {
+	return startWithCaptures(t, allow, pool, nil)
+}
+
+func startWithCaptures(t *testing.T, allow bool, pool *pgxpool.Pool, service *a.Service) client {
 	t.Helper()
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	check(t, err)
@@ -76,6 +89,9 @@ func startWithPool(t *testing.T, allow bool, pool *pgxpool.Pool) client {
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, packsDir), infrastudy.NewProgress(pool), domainsrs.New(), loc)
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
+	if service != nil {
+		router = interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, service)
+	}
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	return client{server: server, pool: pool, packsDir: packsDir}
@@ -796,5 +812,404 @@ func TestDictionaryAndExport(t *testing.T) {
 	check(t, json.Unmarshal(raw, &data))
 	if strings.Contains(string(raw), "user_id") || strings.Contains(string(raw), "email") || data.Scope != "all" || len(data.Words) != 1 || !data.Words[0].IsFavorite || data.Words[0].Lemma != "eten" {
 		t.Fatal(string(raw))
+	}
+}
+
+type testVision struct{}
+
+func (testVision) Enabled() bool { return true }
+
+func (testVision) Analyze(context.Context, []byte) (d.Analysis, error) {
+	return d.Analysis{Category: "menu", Text: "fiets eten", Context: "food"}, nil
+}
+
+func upload(t *testing.T, c client, enhance bool, want int) dto.CaptureDetail {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("image", "photo.png")
+	check(t, err)
+	check(t, png.Encode(part, image.NewRGBA(image.Rect(0, 0, 4, 4))))
+	check(t, form.WriteField("extracted_text", "kinderen Fiets opgebeld"))
+	if enhance {
+		check(t, form.WriteField("enhance", "true"))
+	}
+	check(t, form.Close())
+	req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/captures", &body)
+	check(t, err)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.server.Client().Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	if res.StatusCode != want {
+		t.Fatalf("upload %d want %d", res.StatusCode, want)
+	}
+	var result dto.CaptureDetail
+	if want == 201 {
+		check(t, json.NewDecoder(res.Body).Decode(&result))
+	}
+	return result
+}
+
+func TestCaptureEndpoints(t *testing.T) {
+	pool := testPool(t)
+	dir := t.TempDir()
+	startService := func(vision a.Vision) client {
+		return startWithCaptures(t, true, pool, a.New(captures.New(pool), images.NewLocalImageStore(dir), vision, 1, time.UTC))
+	}
+	guest := startService(testVision{})
+	for _, route := range []string{"GET captures/capabilities", "GET captures", "POST captures", "GET captures/1", "PATCH captures/1", "DELETE captures/1", "POST captures/1/enhance", "POST captures/1/commit", "GET captures/1/image", "GET words/1/captures"} {
+		method, path, _ := strings.Cut(route, " ")
+		guest.request(t, method, path, "", 401, nil)
+	}
+	owner := guest.register(t, rand.Text())
+	other := guest.register(t, rand.Text())
+	owner.request(t, "POST", "captures", "", 400, nil)
+	owner.request(t, "POST", "captures", strings.Repeat("x", 5<<20+1), 413, nil)
+	for _, q := range []string{"unknown=1", "q=x&q=y", "limit=101", "page=0", "category=invalid"} {
+		owner.request(t, "GET", "captures?"+q, "", 400, nil)
+	}
+	photo := upload(t, owner, false, 201)
+	if len(photo.Words) != 3 || photo.Words[0].Lemma != "fiets" || photo.Words[0].EN != "bicycle" || photo.Words[1].Lemma != "opbellen" || photo.Words[2].Lemma != "kind" || photo.Words[2].InWords {
+		t.Fatal(photo)
+	}
+	path := fmt.Sprintf("captures/%d", photo.ID)
+	word := *photo.Words[0].WordID
+	anchors := fmt.Sprintf("words/%d/captures", word)
+	commit := fmt.Sprintf(`{"word_ids":[%d]}`, word)
+	other.request(t, "GET", path, "", 404, nil)
+	other.request(t, "GET", path+"/image", "", 404, nil)
+	other.request(t, "PATCH", path, `{"category":"menu"}`, 404, nil)
+	other.request(t, "DELETE", path, "", 404, nil)
+	other.request(t, "POST", path+"/enhance", "", 404, nil)
+	other.request(t, "POST", path+"/commit", commit, 404, nil)
+	type list struct {
+		Items []map[string]any
+		Total int
+	}
+	for _, p := range []string{"captures", anchors} {
+		v := get[list](t, other, p)
+		if v.Items == nil || len(v.Items) != 0 || v.Total != 0 {
+			t.Fatal(v)
+		}
+	}
+	if v := get[list](t, owner, anchors); len(v.Items) != 1 || v.Items[0]["image_url"] != photo.ImageURL {
+		t.Fatal(v)
+	}
+	if v := get[list](t, owner, "captures?q=Fiets&category=other"); v.Total != 1 || len(v.Items) != 1 {
+		t.Fatal(v)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "GET", owner.server.URL+photo.ImageURL, nil)
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+owner.token)
+	res, err := owner.server.Client().Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/jpeg" || res.Header.Get("Cache-Control") != "private, max-age=3600" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(res.StatusCode)
+	}
+	type result struct {
+		Deck    int64  `json:"deck_id"`
+		Added   int    `json:"added_count"`
+		Version int    `json:"content_version"`
+		Name    string `json:"deck_name"`
+	}
+	var first, again result
+	owner.request(t, "POST", path+"/commit", `{"word_ids":[999999999]}`, 400, nil)
+	owner.request(t, "POST", path+"/commit", commit, 200, &first)
+	owner.request(t, "POST", path+"/commit", commit, 200, &again)
+	if first.Deck <= 0 || first.Name != "Captured" || first.Added != 1 || again.Deck != first.Deck || again.Added != 0 || again.Version != first.Version {
+		t.Fatal(first, again)
+	}
+	var active bool
+	check(t, pool.QueryRow(t.Context(), `SELECT s.is_active FROM user_deck_settings s JOIN decks d ON d.id=s.deck_id WHERE s.user_id=$1 AND d.owner_user_id=$1 AND d.id=$2 AND NOT d.is_public`, owner.id, first.Deck).Scan(&active))
+	if active {
+		t.Fatal("active")
+	}
+	second := upload(t, other, true, 201)
+	_, err = pool.Exec(t.Context(), "INSERT INTO user_progress(user_id,word_id,status) VALUES ($1,$2,'mastered')", other.id, word)
+	check(t, err)
+	view := get[dto.CaptureDetail](t, other, fmt.Sprintf("captures/%d", second.ID))
+	if len(view.Words) != 2 || view.Words[0].Lemma != "eten" || view.Words[1].Status != "mastered" {
+		t.Fatal(view)
+	}
+	if mine := get[dto.CaptureDetail](t, owner, path); mine.Words[0].Status != "new" {
+		t.Fatal(mine)
+	}
+	other.request(t, "POST", fmt.Sprintf("captures/%d/commit", second.ID), fmt.Sprintf(`{"word_ids":[%d],"deck_id":%d}`, word, first.Deck), 404, nil)
+	var updated dto.CaptureDetail
+	owner.request(t, "PATCH", path, `{"extracted_text":"fiets"}`, 200, &updated)
+	if len(updated.Words) != 1 || updated.Words[0].Deck == nil || *updated.Words[0].Deck != first.Deck {
+		t.Fatal(updated)
+	}
+	if get[map[string]any](t, owner, "captures/capabilities")["remaining_today"] != float64(1) || get[map[string]any](t, other, "captures/capabilities")["remaining_today"] != float64(0) {
+		t.Fatal("quota isolation")
+	}
+	owner.request(t, "POST", path+"/enhance", "", 200, &updated)
+	if !updated.Enhanced || updated.Context != "food" || updated.Words[0].Deck == nil {
+		t.Fatal(updated)
+	}
+	owner.request(t, "POST", path+"/enhance", "", 429, nil)
+	upload(t, owner, true, 429)
+	var deleted map[string]bool
+	owner.request(t, "DELETE", path, "", 200, &deleted)
+	owner.request(t, "GET", path, "", 404, nil)
+	off := startService(images.NoopVisionClient{}).register(t, rand.Text())
+	upload(t, off, true, 503)
+	for _, c := range []client{owner, off} {
+		files, err := os.ReadDir(filepath.Join(dir, fmt.Sprint(c.id)))
+		check(t, err)
+		if len(files) != 0 {
+			t.Fatal("orphaned image")
+		}
+	}
+}
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	check(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4))))
+	return buf.Bytes()
+}
+
+func multipartCapture(t *testing.T, c client, fields [][2]string, fileField, fileName string, fileData []byte, want int) []byte {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if fileField != "" {
+		part, err := form.CreateFormFile(fileField, fileName)
+		check(t, err)
+		_, err = part.Write(fileData)
+		check(t, err)
+	}
+	for _, field := range fields {
+		check(t, form.WriteField(field[0], field[1]))
+	}
+	check(t, form.Close())
+	req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/captures", &body)
+	check(t, err)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.server.Client().Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	check(t, err)
+	if res.StatusCode != want {
+		t.Fatalf("multipart capture: got %d %s, want %d", res.StatusCode, data, want)
+	}
+	return data
+}
+
+func assertJSONKeys(t *testing.T, object map[string]json.RawMessage, want ...string) {
+	t.Helper()
+	got := make([]string, 0, len(object))
+	for key := range object {
+		got = append(got, key)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("JSON keys %v, want %v", got, want)
+	}
+}
+
+func captureWord(detail dto.CaptureDetail, lemma string) *dto.CaptureWord {
+	for i := range detail.Words {
+		if detail.Words[i].Lemma == lemma {
+			return &detail.Words[i]
+		}
+	}
+	return nil
+}
+
+func TestCaptureContractAndEdges(t *testing.T) {
+	pool := testPool(t)
+	dir := t.TempDir()
+	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), testVision{}, 2, time.UTC)
+	server := startWithCaptures(t, true, pool, service)
+	owner := server.register(t, rand.Text())
+	other := server.register(t, rand.Text())
+	photo := testPNG(t)
+	text := "kinderen Fiets opgebeld"
+
+	for _, tc := range []struct {
+		name      string
+		fields    [][2]string
+		fileField string
+		fileData  []byte
+	}{
+		{"missing image", [][2]string{{"extracted_text", text}}, "", nil},
+		{"unknown field", [][2]string{{"user_id", "1"}, {"extracted_text", text}}, "image", photo},
+		{"duplicate field", [][2]string{{"extracted_text", text}, {"extracted_text", "eten"}}, "image", photo},
+		{"wrong file field", nil, "photo", photo},
+		{"invalid image", nil, "image", []byte("not an image")},
+		{"invalid category", [][2]string{{"category", "invalid"}}, "image", photo},
+		{"long extracted text", [][2]string{{"extracted_text", strings.Repeat("a", 4001)}}, "image", photo},
+		{"invalid enhance", [][2]string{{"enhance", "maybe"}}, "image", photo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			multipartCapture(t, owner, tc.fields, tc.fileField, "photo.png", tc.fileData, 400)
+		})
+	}
+	if list := get[map[string]any](t, owner, "captures"); list["total"] != float64(0) {
+		t.Fatal("invalid uploads created a capture")
+	}
+	raw := multipartCapture(t, owner, [][2]string{{"extracted_text", text}}, "image", "photo.png", photo, 201)
+	var photoDetail map[string]json.RawMessage
+	check(t, json.Unmarshal(raw, &photoDetail))
+	assertJSONKeys(t, photoDetail, "id", "category", "extracted_text", "context", "enhanced", "image_url", "created_at", "updated_at", "words")
+	var photoWords []map[string]json.RawMessage
+	check(t, json.Unmarshal(photoDetail["words"], &photoWords))
+	if len(photoWords) != 3 || string(photoWords[1]["article"]) != "null" || string(photoWords[2]["word_id"]) != "null" || string(photoWords[2]["added_deck_id"]) != "null" {
+		t.Fatalf("capture word nullability: %s", raw)
+	}
+	for _, word := range photoWords {
+		assertJSONKeys(t, word, "lemma", "in_words", "word_id", "article", "pos", "en", "surface_form", "context_sentence", "status", "added_deck_id")
+	}
+	var firstCapture dto.CaptureDetail
+	check(t, json.Unmarshal(raw, &firstCapture))
+	if firstCapture.Category != "other" || firstCapture.Context != "" || firstCapture.Enhanced || len(firstCapture.Words) != 3 ||
+		firstCapture.Words[0].Lemma != "fiets" || firstCapture.Words[0].Article == nil || *firstCapture.Words[0].Article != "de" ||
+		firstCapture.Words[0].POS == nil || *firstCapture.Words[0].POS != "noun" ||
+		firstCapture.Words[1].Lemma != "opbellen" || firstCapture.Words[1].Article != nil ||
+		firstCapture.Words[2].Lemma != "kind" || firstCapture.Words[2].WordID != nil || firstCapture.Words[2].InWords {
+		t.Fatal(firstCapture)
+	}
+	fietsID := *firstCapture.Words[0].WordID
+	path := fmt.Sprintf("captures/%d", firstCapture.ID)
+	active := get[interfaceshttpstudy.HomeSummary](t, owner, "home").ActiveDeck.ID
+	ownedDecks := func() int {
+		var n int
+		check(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM decks WHERE owner_user_id=$1`, owner.id).Scan(&n))
+		return n
+	}
+	for _, body := range []string{
+		"", "{}", `{"word_ids":[]}`, `{"word_ids":[0]}`, `{"word_ids":[-1]}`,
+		fmt.Sprintf(`{"word_ids":[%d,%d]}`, fietsID, fietsID),
+		fmt.Sprintf(`{"word_ids":[%d],"deck_id":0}`, fietsID),
+		fmt.Sprintf(`{"word_ids":[%d],"user_id":9}`, fietsID),
+		fmt.Sprintf(`{"word_ids":[%d],"unknown":true}`, fietsID),
+	} {
+		owner.request(t, "POST", path+"/commit", body, 400, nil)
+	}
+	owner.request(t, "POST", path+"/commit", fmt.Sprintf(`{"word_ids":[%d],"deck_id":%d}`, fietsID, active), 404, nil)
+	if ownedDecks() != 0 {
+		t.Fatal("invalid commit created a deck")
+	}
+	rawSecond := multipartCapture(t, owner, [][2]string{{"extracted_text", "eten"}}, "image", "photo.png", photo, 201)
+	var secondCapture dto.CaptureDetail
+	check(t, json.Unmarshal(rawSecond, &secondCapture))
+	etenID := *secondCapture.Words[0].WordID
+	owner.request(t, "POST", path+"/commit", fmt.Sprintf(`{"word_ids":[%d]}`, etenID), 400, nil)
+	var levenID int64
+	check(t, pool.QueryRow(t.Context(), `SELECT id FROM words WHERE lemma='leven'`).Scan(&levenID))
+	_, err := pool.Exec(t.Context(), `INSERT INTO capture_words(user_id,capture_id,lemma,word_id,in_words) VALUES ($1,$2,'leven',$3,false)`, owner.id, firstCapture.ID, levenID)
+	check(t, err)
+	owner.request(t, "POST", path+"/commit", fmt.Sprintf(`{"word_ids":[%d]}`, levenID), 400, nil)
+	if ownedDecks() != 0 {
+		t.Fatal("rejected commit created a deck")
+	}
+	type commitResult struct {
+		DeckID         int64             `json:"deck_id"`
+		DeckName       string            `json:"deck_name"`
+		AddedCount     int               `json:"added_count"`
+		ContentVersion int               `json:"content_version"`
+		Capture        dto.CaptureDetail `json:"capture"`
+	}
+	var first, again, second commitResult
+	owner.request(t, "POST", path+"/commit", fmt.Sprintf(`{"word_ids":[%d]}`, fietsID), 200, &first)
+	if first.DeckID <= 0 || first.DeckName != "Captured" || first.AddedCount != 1 || first.ContentVersion != 2 ||
+		captureWord(first.Capture, "fiets") == nil || captureWord(first.Capture, "fiets").Deck == nil || *captureWord(first.Capture, "fiets").Deck != first.DeckID {
+		t.Fatal(first)
+	}
+	owner.request(t, "POST", path+"/commit", fmt.Sprintf(`{"word_ids":[%d]}`, fietsID), 200, &again)
+	if again.DeckID != first.DeckID || again.AddedCount != 0 || again.ContentVersion != first.ContentVersion {
+		t.Fatal("commit is not idempotent", again)
+	}
+	var private bool
+	var slug string
+	var captureActive bool
+	check(t, pool.QueryRow(t.Context(), `SELECT d.slug, NOT d.is_public, coalesce(s.is_active,false)
+		FROM decks d LEFT JOIN user_deck_settings s ON s.deck_id=d.id AND s.user_id=$2 WHERE d.id=$1`, first.DeckID, owner.id).Scan(&slug, &private, &captureActive))
+	if !private || captureActive || slug != fmt.Sprintf("user-%d-captured", owner.id) || get[interfaceshttpstudy.HomeSummary](t, owner, "home").ActiveDeck.ID != active {
+		t.Fatal("capture deck privacy or active state", slug, private, captureActive)
+	}
+	var custom interfaceshttpstudy.DeckSummary
+	owner.request(t, "POST", "decks", `{"name":"Mine"}`, 201, &custom)
+	var theirs interfaceshttpstudy.DeckSummary
+	other.request(t, "POST", "decks", `{"name":"Theirs"}`, 201, &theirs)
+	secondPath := fmt.Sprintf("captures/%d", secondCapture.ID)
+	owner.request(t, "POST", secondPath+"/commit", fmt.Sprintf(`{"word_ids":[%d],"deck_id":%d}`, etenID, theirs.ID), 404, nil)
+	owner.request(t, "POST", secondPath+"/commit", fmt.Sprintf(`{"word_ids":[%d],"deck_id":%d}`, etenID, custom.ID), 200, &second)
+	if second.DeckID != custom.ID || second.AddedCount != 1 || second.ContentVersion != custom.ContentVersion+1 ||
+		captureWord(second.Capture, "eten") == nil || captureWord(second.Capture, "eten").Deck == nil || *captureWord(second.Capture, "eten").Deck != custom.ID {
+		t.Fatal(second)
+	}
+	for _, body := range []string{`{}`, `{"category":"bad"}`, `{"extracted_text":null}`, `{"category":null}`, `{"unknown":1}`} {
+		owner.request(t, "PATCH", path, body, 400, nil)
+	}
+	var patched dto.CaptureDetail
+	owner.request(t, "PATCH", path, `{"category":"menu"}`, 200, &patched)
+	if patched.Category != "menu" || captureWord(patched, "fiets") == nil || captureWord(patched, "fiets").Deck == nil || *captureWord(patched, "fiets").Deck != first.DeckID {
+		t.Fatal(patched)
+	}
+	owner.request(t, "PATCH", path, `{"extracted_text":"fiets"}`, 200, &patched)
+	if len(patched.Words) != 1 || captureWord(patched, "fiets") == nil || captureWord(patched, "fiets").Deck == nil || *captureWord(patched, "fiets").Deck != first.DeckID {
+		t.Fatal("patch did not preserve added_deck_id", patched)
+	}
+	owner.request(t, "POST", path+"/enhance", "{}", 200, &patched)
+	if !patched.Enhanced || patched.Context != "food" || captureWord(patched, "fiets") == nil || captureWord(patched, "fiets").Deck == nil || *captureWord(patched, "fiets").Deck != first.DeckID {
+		t.Fatal("enhance did not preserve added_deck_id", patched)
+	}
+	if caps := get[map[string]any](t, owner, "captures/capabilities"); caps["vision_enabled"] != true || caps["daily_limit"] != float64(2) || caps["remaining_today"] != float64(1) {
+		t.Fatal(caps)
+	}
+	for _, q := range []string{"user_id=1", "page=0", "limit=101", "category=invalid", "q=x&q=y", "q=" + strings.Repeat("a", 201)} {
+		owner.request(t, "GET", "captures?"+q, "", 400, nil)
+	}
+	page1 := get[struct {
+		Items []map[string]json.RawMessage
+		Total int
+		Page  int
+		Limit int
+	}](t, owner, "captures?page=1&limit=1")
+	if len(page1.Items) != 1 || page1.Total != 2 || page1.Page != 1 || page1.Limit != 1 {
+		t.Fatal(page1)
+	}
+	assertJSONKeys(t, page1.Items[0], "id", "category", "excerpt", "word_count", "added_count", "enhanced", "image_url", "created_at")
+	page3 := get[struct {
+		Items []map[string]json.RawMessage
+		Total int
+	}](t, owner, "captures?page=3&limit=1")
+	if page3.Items == nil || len(page3.Items) != 0 || page3.Total != 2 {
+		t.Fatal(page3)
+	}
+	anchors := get[map[string]json.RawMessage](t, owner, fmt.Sprintf("words/%d/captures", fietsID))
+	if keys := get[struct {
+		Items []map[string]json.RawMessage
+	}](t, owner, fmt.Sprintf("words/%d/captures", fietsID)); len(keys.Items) < 1 {
+		t.Fatal("missing anchor")
+	}
+	assertJSONKeys(t, anchors, "items")
+}
+
+func TestCaptureDisabledVision(t *testing.T) {
+	pool := testPool(t)
+	dir := t.TempDir()
+	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), images.NoopVisionClient{}, 1, time.UTC)
+	c := startWithCaptures(t, true, pool, service).register(t, rand.Text())
+	caps := get[map[string]any](t, c, "captures/capabilities")
+	if caps["vision_enabled"] != false || caps["daily_limit"] != float64(1) || caps["remaining_today"] != float64(0) {
+		t.Fatal(caps)
+	}
+	raw := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", "photo.png", testPNG(t), 201)
+	var capture dto.CaptureDetail
+	check(t, json.Unmarshal(raw, &capture))
+	c.request(t, "POST", fmt.Sprintf("captures/%d/enhance", capture.ID), "{}", 503, nil)
+	multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}, {"enhance", "true"}}, "image", "photo.png", testPNG(t), 503)
+	if caps := get[map[string]any](t, c, "captures/capabilities"); caps["remaining_today"] != float64(0) {
+		t.Fatal(caps)
 	}
 }

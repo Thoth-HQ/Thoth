@@ -14,13 +14,16 @@ import (
 	"github.com/joho/godotenv"
 
 	"thoth/backend/internal/application/account"
+	"thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/domain/srs"
+	"thoth/backend/internal/infra/capture"
 	"thoth/backend/internal/infra/config"
 	"thoth/backend/internal/infra/database"
 	"thoth/backend/internal/infra/persistence/account"
+	"thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/corpus"
 	"thoth/backend/internal/infra/persistence/dictionary"
 	"thoth/backend/internal/infra/persistence/study"
@@ -64,7 +67,12 @@ func run(ctx context.Context) error {
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
 	corpus := applicationcorpus.New(infracorpus.New(pool))
-	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus)
+	var vision applicationcapture.Vision = infracapture.NoopVisionClient{}
+	if strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0 {
+		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel)
+	}
+	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.NewLocalImageStore(cfg.CapturesDir), vision, cfg.CaptureDailyLimit, cfg.Location)
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures)
 	server := &http.Server{
 		Addr: ":" + cfg.Port, Handler: router,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,

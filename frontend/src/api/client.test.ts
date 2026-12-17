@@ -48,6 +48,21 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/export?scope=all', client.getUserExport],
   ['GET', '/export?scope=weak', () => client.getUserExport('weak')],
   ['GET', '/health', client.getHealth],
+  ['GET', '/captures/capabilities', client.getCaptureCapabilities],
+  ['GET', '/captures', client.listCaptures],
+  ['GET', '/captures?category=menu&q=a+%26+b&page=2&limit=5',
+    () => client.listCaptures({ category: 'menu', q: 'a & b', page: 2, limit: 5 })],
+  ['GET', '/captures?category=street_sign', () => client.listCaptures({ category: 'street_sign' })],
+  ['GET', '/captures?q=fiets', () => client.listCaptures({ q: 'fiets' })],
+  ['GET', '/captures?page=3', () => client.listCaptures({ page: 3 })],
+  ['GET', '/captures/4', () => client.getCapture(4)],
+  ['PATCH', '/captures/4', () => client.updateCapture(4, { extracted_text: '', category: 'menu' }),
+    { extracted_text: '', category: 'menu' }],
+  ['DELETE', '/captures/4', () => client.deleteCapture(4)],
+  ['POST', '/captures/4/enhance', () => client.enhanceCapture(4), {}],
+  ['POST', '/captures/4/commit', () => client.commitCaptureWords(4, [7]), { word_ids: [7] }],
+  ['POST', '/captures/4/commit', () => client.commitCaptureWords(4, [7], 2), { word_ids: [7], deck_id: 2 }],
+  ['GET', '/words/7/captures', () => client.getWordCaptures(7)],
   ['POST', '/auth/login', () => client.login('a', 'b'), { email: 'a', password: 'b' }],
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
   ['GET', '/home', client.getHome],
@@ -304,3 +319,87 @@ it('rethrows an AbortError when the signal is already aborted', async () => {
   expect(fetchMock).toHaveBeenCalledWith('/api/dictionary/search?q=huis&limit=5',
     expect.objectContaining({ signal: controller.signal }))
 })
+
+it('uploads a private photo with browser-generated multipart headers', async () => {
+  fetchMock.mockResolvedValue(Response.json({ id: 4 }))
+  const image = new Blob(['photo'], { type: 'image/jpeg' })
+  expect(await client.createCapture({ image, filename: 'kaart.jpg', extractedText: 'soep', category: 'menu', enhance: false }))
+    .toEqual({ id: 4 })
+  const [url, init] = fetchMock.mock.calls[0]
+  expect(url).toBe('/api/captures')
+  expect(init?.method).toBe('POST')
+  const headers = new Headers(init?.headers)
+  expect(headers.get('Authorization')).toBe('Bearer session')
+  expect(headers.has('Content-Type')).toBe(false)
+  const form = init?.body as FormData
+  expect(form).toBeInstanceOf(FormData)
+  expect(form.get('image')).toMatchObject({ name: 'kaart.jpg', size: 5, type: 'image/jpeg' })
+  expect(form.get('extracted_text')).toBe('soep')
+  expect(form.get('category')).toBe('menu')
+  expect(form.get('enhance')).toBe('false')
+})
+
+it('uploads a minimal capture with only image and explicit enhance enabled', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ id: 5 }))
+  const image = new Blob(['photo'], { type: 'image/png' })
+  expect(await client.createCapture({ image, enhance: true })).toEqual({ id: 5 })
+  const [, init] = fetchMock.mock.calls[0]
+  expect(new Headers(init?.headers).has('Content-Type')).toBe(false)
+  const form = init?.body as FormData
+  expect([...form.keys()]).toEqual(['image', 'enhance'])
+  expect(form.get('image')).toMatchObject({ name: 'capture.jpg', size: 5, type: 'image/png' })
+  expect(form.get('enhance')).toBe('true')
+})
+
+const photoUrl = '/api/captures/4/image'
+
+it('loads private photo bytes with a bearer header and cancellation signal', async () => {
+  const { signal } = new AbortController()
+  fetchMock.mockResolvedValueOnce(new Response('photo', { headers: { 'Content-Type': 'image/jpeg' } }))
+  const blob = await client.fetchCaptureImageBlob(photoUrl, signal)
+  expect(await blob.text()).toBe('photo')
+  expect(blob.type).toBe('image/jpeg')
+  const [url, init] = fetchMock.mock.calls[0]
+  expect(url).toBe(photoUrl)
+  expect(init?.signal).toBe(signal)
+  expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session')
+})
+
+it.each([401, 404])('handles photo error %i', async status => {
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status }))
+  await expect(client.fetchCaptureImageBlob(photoUrl)).rejects.toMatchObject({ name: 'ApiError', status, message: 'Unavailable' })
+  expect(client.getToken()).toBe(status === 401 ? null : 'session')
+})
+
+it('surfaces capture photo network errors and cancellation without logging out', async () => {
+  const listener = vi.fn()
+  const unsubscribe = client.onUnauthorized(listener)
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+  await expect(client.fetchCaptureImageBlob(photoUrl)).rejects.toMatchObject({ status: 0, isNetwork: true })
+  const controller = new AbortController()
+  controller.abort()
+  const aborted = new DOMException('Aborted', 'AbortError')
+  fetchMock.mockRejectedValueOnce(aborted)
+  await expect(client.fetchCaptureImageBlob(photoUrl, controller.signal)).rejects.toBe(aborted)
+  expect(client.getToken()).toBe('session')
+  expect(listener).not.toHaveBeenCalled()
+  unsubscribe()
+})
+
+it('ignores a stale 401 from a capture photo request', async () => {
+  const listener = vi.fn()
+  const unsubscribe = client.onUnauthorized(listener)
+  fetchMock.mockResolvedValueOnce(new Response('', { status: 401 }))
+  const pending = client.fetchCaptureImageBlob(photoUrl)
+  client.setToken('next')
+  await expect(pending).rejects.toMatchObject({ status: 401 })
+  expect(client.getToken()).toBe('next')
+  expect(listener).not.toHaveBeenCalled()
+  unsubscribe()
+})
+
+it.each(['https://example.org' + photoUrl, '/api/captures/../health', photoUrl + '?token=x'])(
+  'rejects invalid photo path %s before sending credentials', async url => {
+    await expect(client.fetchCaptureImageBlob(url)).rejects.toBeInstanceOf(client.ApiError)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   deleteSentence, listSentences, listWordNotes, listWords, saveWordNote,
@@ -7,6 +7,7 @@ import {
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { AudioStatus } from '../components/AudioStatus'
+import { CapturesSection } from '../components/CapturesSection'
 import { CorpusExamples, useCorpusFeed } from '../components/CorpusExamples'
 import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
@@ -21,6 +22,7 @@ const sections = [
   ['words', 'Words'],
   ['sentences', 'Sentences'],
   ['notes', 'Notes'],
+  ['captures', 'Captures'],
 ] as const
 const tabs = [
   ['favorites', 'Favorites'],
@@ -42,9 +44,11 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   const [exportOpen, setExportOpen] = useState(false)
   const [lookupToken, setLookupToken] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
+  const [newCaptureFile, setNewCaptureFile] = useState<File | null>(null)
+  const captureInputRef = useRef<HTMLInputElement>(null)
   if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
   const rawView = params.get('view')
-  const section = rawView === 'sentences' || rawView === 'notes' ? rawView : 'words'
+  const section = rawView === 'sentences' || rawView === 'notes' || rawView === 'captures' ? rawView : 'words'
   const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
   const rawPage = Number(params.get('page')) || 1
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
@@ -60,27 +64,44 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
     setParams({ tab: key })
   }
 
-  function changeSection(next: 'words' | 'sentences' | 'notes') {
+  function changeSection(next: 'words' | 'sentences' | 'notes' | 'captures') {
     if (next === 'words') setParams({ tab })
     else setParams({ view: next })
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null
+    event.target.value = ''
+    if (file) setNewCaptureFile(file)
   }
 
   return (
     <>
       <div className="flex items-center justify-center gap-2 pt-1">
-        <div role="group" aria-label="Content sections" className="grid min-w-0 flex-1 max-w-sm grid-cols-3 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+        <div role="group" aria-label="Content sections" className="grid min-w-0 flex-1 max-w-md grid-cols-4 gap-0.5 rounded-pill bg-[var(--surface-muted)] p-1">
           {sections.map(([key, label]) => (
             <button key={key} type="button" aria-pressed={section === key} onClick={() => changeSection(key)}
-              className="rounded-pill px-3 text-sm text-[var(--ink-muted)] transition-colors aria-pressed:bg-[var(--surface-card)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-xs">
+              className="rounded-pill px-1.5 text-xs text-[var(--ink-muted)] transition-colors sm:px-2.5 sm:text-sm aria-pressed:bg-[var(--surface-card)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-xs">
               {label}
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
-          className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--surface-muted)] text-[var(--ink)]">
-          <Icon name="download" size={18} />
-        </button>
+        {section === 'captures' ? (
+          <button type="button" aria-label="New capture" onClick={() => captureInputRef.current?.click()}
+            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--action-primary)] text-white">
+            <Icon name="camera" size={18} />
+          </button>
+        ) : (
+          <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
+            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--surface-muted)] text-[var(--ink)]">
+            <Icon name="download" size={18} />
+          </button>
+        )}
       </div>
+      {section === 'captures' && (
+        <input ref={captureInputRef} type="file" accept="image/*" aria-label="Choose capture photo"
+          className="sr-only" onChange={handleFileChange} />
+      )}
       {section === 'words' && (
         <>
           <DictionarySearchBar onLookup={setLookupToken} />
@@ -108,6 +129,12 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
       {section === 'notes' && (
         <WordNotes key={page} page={page} onLookup={setLookupToken}
           changePage={value => setParams({ view: 'notes', page: String(value) })} />
+      )}
+      {section === 'captures' && (
+        <CapturesSection userId={userId} page={page} newFile={newCaptureFile}
+          onClearNewFile={() => setNewCaptureFile(null)}
+          onPickPhoto={() => captureInputRef.current?.click()}
+          changePage={value => setParams({ view: 'captures', page: String(value) })} />
       )}
       {lookupToken && (
         <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')}

@@ -26,6 +26,11 @@ services:
       APP_TZ: ${APP_TZ:-Europe/Amsterdam}
       AUDIO_DIR: /data/audio
       PACKS_DIR: /data/packs
+      CAPTURES_DIR: /data/captures
+      VISION_API_KEY: ${VISION_API_KEY:-${LLM_API_KEY:-}}
+      VISION_BASE_URL: ${VISION_BASE_URL:-${LLM_BASE_URL:-https://api.openai.com/v1}}
+      VISION_MODEL: ${VISION_MODEL:-${LLM_MODEL:-gpt-4o-mini}}
+      CAPTURE_DAILY_LIMIT: ${CAPTURE_DAILY_LIMIT:-20}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-thoth}:${POSTGRES_PASSWORD:-changeme}@thoth-db:5432/${POSTGRES_DB:-thoth}?sslmode=disable}
       JWT_SECRET: ${JWT_SECRET:-}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
@@ -36,6 +41,7 @@ services:
       TTS_VOICE: ${TTS_VOICE:-nl-NL-ColetteNeural}
     volumes:
       - ../data/audio:/data/audio
+      - ../data/captures:/data/captures
       - ../data/packs:/data/packs:ro
     depends_on:
       thoth-db:

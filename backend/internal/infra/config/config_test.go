@@ -8,7 +8,7 @@ import (
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("PORT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("PORT CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -80,6 +80,35 @@ func TestOverrides(t *testing.T) {
 			if secret == "" || strings.Contains(formatted, secret) {
 				t.Fatal("secret missing or exposed by formatting")
 			}
+		}
+	}
+}
+
+func TestCaptureConfig(t *testing.T) {
+	setDefaults(t)
+	c, err := Load()
+	if err != nil || c.CapturesDir != "./data/captures" || c.VisionModel != "gpt-4o-mini" || c.VisionBaseURL != "https://api.openai.com/v1" || c.CaptureDailyLimit != 20 {
+		t.Fatal("defaults")
+	}
+	for _, key := range []string{"API_KEY", "BASE_URL", "MODEL"} {
+		t.Setenv("LLM_"+key, "fallback")
+	}
+	c, err = Load()
+	if err != nil || c.VisionAPIKey != "fallback" || c.VisionBaseURL != "fallback" || c.VisionModel != "fallback" || strings.Contains(fmt.Sprintf("%#v", c), "fallback") {
+		t.Fatal("fallback or redaction")
+	}
+	t.Setenv("VISION_API_KEY", "direct-secret")
+	t.Setenv("CAPTURES_DIR", "/captures")
+	c, err = Load()
+	if err != nil || c.VisionAPIKey != "direct-secret" || c.CapturesDir != "/captures" || strings.Contains(fmt.Sprintf("%v %+v %#v", c, c, c), "direct-secret") {
+		t.Fatal("override or redaction")
+	}
+	t.Setenv("VISION_API_KEY", "")
+	for _, v := range []string{"-1", "1001", "nan", "0", "1000"} {
+		t.Setenv("CAPTURE_DAILY_LIMIT", v)
+		_, err = Load()
+		if (err == nil) != (v == "0" || v == "1000") {
+			t.Fatal(v)
 		}
 	}
 }
