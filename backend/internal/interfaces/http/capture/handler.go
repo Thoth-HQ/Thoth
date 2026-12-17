@@ -1,0 +1,247 @@
+package interfaceshttpcapture
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	a "thoth/backend/internal/application/capture"
+	d "thoth/backend/internal/domain/capture"
+	auth "thoth/backend/internal/interfaces/http/middleware"
+	respond "thoth/backend/internal/interfaces/http/respond"
+)
+
+func imageURL(id int64) string { return fmt.Sprintf("/api/captures/%d/image", id) }
+
+type CaptureWord struct {
+	Lemma    string  `json:"lemma"`
+	InWords  bool    `json:"in_words"`
+	WordID   *int64  `json:"word_id"`
+	Article  *string `json:"article"`
+	POS      *string `json:"pos"`
+	EN       string  `json:"en"`
+	Surface  string  `json:"surface_form"`
+	Sentence string  `json:"context_sentence"`
+	Status   string  `json:"status"`
+	Deck     *int64  `json:"added_deck_id"`
+}
+
+type CaptureDetail struct {
+	ID       int64         `json:"id"`
+	Category string        `json:"category"`
+	Text     string        `json:"extracted_text"`
+	Context  string        `json:"context"`
+	Enhanced bool          `json:"enhanced"`
+	ImageURL string        `json:"image_url"`
+	Created  time.Time     `json:"created_at"`
+	Updated  time.Time     `json:"updated_at"`
+	Words    []CaptureWord `json:"words"`
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func detail(c d.Capture, err error) (any, error) {
+	words := make([]CaptureWord, len(c.Words))
+	for i, w := range c.Words {
+		words[i] = CaptureWord{w.Lemma, w.WordID != nil, w.WordID, optional(w.Article), optional(w.POS), w.EN, w.Surface, w.Sentence, w.Status, w.AddedDeckID}
+	}
+	return CaptureDetail{c.ID, c.Category, c.Text, c.Context, c.Enhanced, imageURL(c.ID), c.CreatedAt, c.UpdatedAt, words}, err
+}
+
+type handler struct{ s *a.Service }
+
+type endpoint func(http.ResponseWriter, *http.Request, int64, int64) (any, error)
+
+func bind(success int, fn endpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := auth.UserIDFromContext(r.Context())
+		if !ok {
+			respond.Failure(w, 401)
+			return
+		}
+		var id int64
+		var err error
+		if raw := chi.URLParam(r, "id"); raw != "" {
+			id, err = respond.PositiveID(raw)
+			if err != nil {
+				respond.Failure(w, 400)
+				return
+			}
+		}
+		code := success
+		out, err := fn(w, r, u, id)
+		var large *http.MaxBytesError
+		switch {
+		case err == nil:
+			if out != nil {
+				respond.WriteJSON(w, code, out)
+			}
+			return
+		case errors.Is(err, d.Invalid):
+			code = 400
+		case errors.Is(err, d.Missing):
+			code = 404
+		case errors.As(err, &large), errors.Is(err, d.TooLarge):
+			code = 413
+		case errors.Is(err, d.Quota):
+			code = 429
+		case errors.Is(err, d.Unavailable):
+			code = 503
+		default:
+			code = 500
+		}
+		respond.Failure(w, code)
+	}
+}
+
+func Register(r chi.Router, s *a.Service) {
+	h := handler{s}
+	r.Get("/api/captures/capabilities", bind(200, h.capabilities))
+	r.Post("/api/captures", bind(201, h.create))
+	r.Get("/api/captures", bind(200, h.list))
+	r.Get("/api/captures/{id}", bind(200, h.get))
+	r.Patch("/api/captures/{id}", bind(200, h.patch))
+	r.Delete("/api/captures/{id}", bind(200, h.remove))
+	r.Post("/api/captures/{id}/enhance", bind(200, h.enhance))
+	r.Post("/api/captures/{id}/commit", bind(200, h.commit))
+	r.Get("/api/captures/{id}/image", bind(200, h.image))
+	r.Get("/api/words/{id}/captures", bind(200, h.anchors))
+}
+
+func (h handler) capabilities(_ http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
+	enabled, limit, left, err := h.s.Capabilities(r.Context(), u)
+	return map[string]any{"vision_enabled": enabled, "daily_limit": limit, "remaining_today": left}, err
+}
+
+func (h handler) create(w http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
+	const size = 5 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, size)
+	if r.ContentLength > size {
+		return nil, d.TooLarge
+	}
+	if err := r.ParseMultipartForm(size); err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			return nil, d.TooLarge
+		}
+		return nil, d.Invalid
+	}
+	f := r.MultipartForm
+	defer f.RemoveAll()
+	if len(f.File) != 1 || len(f.File["image"]) != 1 {
+		return nil, d.Invalid
+	}
+	for key, vs := range f.Value {
+		if len(vs) != 1 || key != "extracted_text" && key != "category" && key != "enhance" {
+			return nil, d.Invalid
+		}
+	}
+	enhance := false
+	if f.Value["enhance"] != nil {
+		v, err := strconv.ParseBool(r.PostFormValue("enhance"))
+		if err != nil {
+			return nil, d.Invalid
+		}
+		enhance = v
+	}
+	file, err := f.File["image"][0].Open()
+	if err != nil {
+		return nil, d.Invalid
+	}
+	defer file.Close()
+	return detail(h.s.Create(r.Context(), u, file, r.PostFormValue("extracted_text"), r.PostFormValue("category"), enhance))
+}
+
+func (h handler) list(_ http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, d.Invalid
+	}
+	for k, vs := range q {
+		if len(vs) != 1 || k != "category" && k != "q" && k != "page" && k != "limit" {
+			return nil, d.Invalid
+		}
+	}
+	page, pok := respond.QueryInt(q, "page", 1)
+	limit, lok := respond.QueryInt(q, "limit", 20)
+	if !pok || !lok {
+		return nil, d.Invalid
+	}
+	rows, total, err := h.s.List(r.Context(), u, a.Filter{Category: q.Get("category"), Query: q.Get("q"), Page: page, Limit: limit})
+	items := make([]map[string]any, len(rows))
+	for i, v := range rows {
+		items[i] = map[string]any{"id": v.ID, "category": v.Category, "excerpt": v.Excerpt, "word_count": v.WordCount, "added_count": v.AddedCount, "enhanced": v.Enhanced, "image_url": imageURL(v.ID), "created_at": v.CreatedAt}
+	}
+	return map[string]any{"items": items, "total": total, "page": page, "limit": limit}, err
+}
+
+func (h handler) get(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	return detail(h.s.Get(r.Context(), u, id))
+}
+
+func (h handler) enhance(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	return detail(h.s.Enhance(r.Context(), u, id))
+}
+
+func (h handler) remove(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	return map[string]bool{"deleted": true}, h.s.Delete(r.Context(), u, id)
+}
+
+func (h handler) patch(w http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	var p struct {
+		Text     *string `json:"extracted_text"`
+		Category *string `json:"category"`
+	}
+	if !respond.DecodeStrict(w, r, &p) {
+		return nil, d.Invalid
+	}
+	return detail(h.s.Patch(r.Context(), u, id, p.Text, p.Category))
+}
+
+func (h handler) commit(w http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	var p struct {
+		IDs  []int64 `json:"word_ids"`
+		Deck *int64  `json:"deck_id"`
+	}
+	if !respond.DecodeStrict(w, r, &p) {
+		return nil, d.Invalid
+	}
+	c, err := h.s.Commit(r.Context(), u, id, p.IDs, p.Deck)
+	if err != nil {
+		return nil, err
+	}
+	capture, _ := detail(c.Capture, nil)
+	return map[string]any{"deck_id": c.DeckID, "deck_name": c.Name, "added_count": c.Added, "content_version": c.Version, "capture": capture}, nil
+}
+
+func (h handler) image(w http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	b, err := h.s.Image(r.Context(), u, id)
+	if err != nil {
+		return nil, err
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Vary", "Authorization")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(b)
+	return nil, nil
+}
+
+func (h handler) anchors(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
+	rows, err := h.s.Anchors(r.Context(), u, id)
+	items := make([]map[string]any, len(rows))
+	for i, v := range rows {
+		items[i] = map[string]any{"capture_id": v.CaptureID, "category": v.Category, "surface_form": v.SurfaceForm, "context_sentence": v.ContextSentence, "image_url": imageURL(v.CaptureID), "created_at": v.CreatedAt}
+	}
+	return map[string]any{"items": items}, err
+}

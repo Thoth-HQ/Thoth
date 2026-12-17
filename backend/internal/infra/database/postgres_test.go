@@ -91,7 +91,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -394,5 +394,74 @@ func TestDictionarySearchIndexes(t *testing.T) {
 		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, tc.index) {
 			t.Fatalf("expected plan to use %s, got:\n%s", tc.index, plan)
 		}
+	}
+}
+
+func TestCapturesMigration(t *testing.T) {
+	pool, schema := isolatedSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := migrations.FS.ReadFile("007_captures.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND indexname IN
+		('idx_captures_recent','idx_captures_category','idx_capture_words_user_word','idx_capture_words_deck','idx_capture_words_word')`, schema).Scan(&count); err != nil || count != 5 {
+		t.Fatal(count, err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO users(email,password_hash) VALUES ('capture@example.invalid',''); INSERT INTO user_captures(user_id,image_path) VALUES (1,'a.jpg')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"UPDATE user_captures SET category='unknown' WHERE user_id=1",
+		"UPDATE user_captures SET image_path='' WHERE user_id=1",
+		"UPDATE user_captures SET extracted_text=repeat('a',4001) WHERE user_id=1",
+		"UPDATE user_captures SET context=repeat('a',1001) WHERE user_id=1",
+		"INSERT INTO capture_words(capture_id,user_id,lemma) VALUES (1,1,'')",
+		"INSERT INTO capture_words(capture_id,user_id,lemma,surface_form) VALUES (1,1,'a',repeat('x',101))",
+		"INSERT INTO capture_words(capture_id,user_id,lemma,context_sentence) VALUES (1,1,'a',repeat('x',501))",
+		"INSERT INTO capture_daily_usage VALUES(1,current_date,-1)",
+	} {
+		_, err := pool.Exec(ctx, sql)
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != "23514" {
+			t.Fatal(sql, err)
+		}
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO users(email,password_hash) VALUES ('other@example.invalid','')`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO capture_words(capture_id,user_id,lemma) VALUES (1,2,'fiets')`)
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "23503" {
+		t.Fatal("composite user/capture ownership", err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO decks(slug,name,is_public,owner_user_id) VALUES ('user-1-test','Owned',false,1);
+		INSERT INTO words(lemma,senses,examples) VALUES ('fiets','[]','[]');
+		INSERT INTO capture_words(capture_id,user_id,lemma,word_id,in_words,added_deck_id)
+		VALUES (1,1,'fiets',1,true,(SELECT id FROM decks WHERE slug='user-1-test'));
+		DELETE FROM words WHERE lemma='fiets';
+		DELETE FROM decks WHERE slug='user-1-test';`); err != nil {
+		t.Fatal(err)
+	}
+	var state bool
+	if err = pool.QueryRow(ctx, `SELECT word_id IS NULL AND added_deck_id IS NULL FROM capture_words WHERE capture_id=1 AND user_id=1`).Scan(&state); err != nil || !state {
+		t.Fatal("capture word references did not clear", err)
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM user_captures WHERE id=1;
+		INSERT INTO capture_daily_usage(user_id,usage_date,enhance_count) VALUES (1,current_date,1);
+		DELETE FROM users WHERE id=1;`); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM user_captures WHERE user_id=1)
+		AND NOT EXISTS(SELECT 1 FROM capture_words WHERE user_id=1)
+		AND NOT EXISTS(SELECT 1 FROM capture_daily_usage WHERE user_id=1)`).Scan(&state); err != nil || !state {
+		t.Fatal("capture cascade cleanup", err)
 	}
 }

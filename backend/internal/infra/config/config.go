@@ -11,6 +11,11 @@ import (
 )
 
 type Config struct {
+	CapturesDir       string
+	VisionAPIKey      string
+	VisionBaseURL     string
+	VisionModel       string
+	CaptureDailyLimit int
 	DatabaseURL       string
 	Port              string
 	AppTZ             string
@@ -38,6 +43,10 @@ func env(key, fallback string) string {
 
 func Load() (Config, error) {
 	c := Config{
+		CapturesDir:       env("CAPTURES_DIR", "./data/captures"),
+		VisionAPIKey:      env("VISION_API_KEY", os.Getenv("LLM_API_KEY")),
+		VisionBaseURL:     env("VISION_BASE_URL", env("LLM_BASE_URL", "https://api.openai.com/v1")),
+		VisionModel:       env("VISION_MODEL", env("LLM_MODEL", "gpt-4o-mini")),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		Port:              env("PORT", "8080"),
 		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
@@ -56,6 +65,10 @@ func Load() (Config, error) {
 	port, err := strconv.ParseUint(c.Port, 10, 16)
 	if err != nil || port == 0 {
 		return Config{}, errors.New("PORT must be between 1 and 65535")
+	}
+	c.CaptureDailyLimit, err = strconv.Atoi(env("CAPTURE_DAILY_LIMIT", "20"))
+	if err != nil || c.CaptureDailyLimit < 0 || c.CaptureDailyLimit > 1000 {
+		return Config{}, errors.New("CAPTURE_DAILY_LIMIT must be between 0 and 1000")
 	}
 	c.Location, err = time.LoadLocation(c.AppTZ)
 	if err != nil {
