@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"thoth/backend/internal/infra/logging"
+	"thoth/backend/internal/infra/metrics"
 )
 
 type metaKey struct{}
@@ -117,6 +118,29 @@ func routePattern(r *http.Request) string {
 	return "unmatched"
 }
 
+func (w *responseWriter) statusCode() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func Metrics(m *inframetrics.Metrics) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if m == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			m.IncInFlight()
+			defer m.DecInFlight()
+			rw, wrapped := wrap(w)
+			next.ServeHTTP(wrapped, r)
+			m.ObserveHTTP(r.Method, routePattern(r), rw.statusCode(), time.Since(start))
+		})
+	}
+}
+
 func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -126,10 +150,7 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 			rw, wrapped := wrap(w)
 			next.ServeHTTP(wrapped, r.WithContext(ctx))
 			route := routePattern(r)
-			status := rw.status
-			if status == 0 {
-				status = http.StatusOK
-			}
+			status := rw.statusCode()
 			level := slog.LevelInfo
 			switch {
 			case status >= 500:
@@ -165,6 +186,10 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 }
 
 func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
+	return RecovererWithMetrics(logger, nil)
+}
+
+func RecovererWithMetrics(logger *slog.Logger, m *inframetrics.Metrics) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var rw *responseWriter
@@ -184,6 +209,7 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 				if rec == http.ErrAbortHandler {
 					panic(rec)
 				}
+				m.IncPanic()
 				ctx := r.Context()
 				RecordError(ctx, fmt.Errorf("panic: %v", rec))
 				if meta, ok := ctx.Value(metaKey{}).(*RequestMeta); ok {

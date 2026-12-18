@@ -1,19 +1,27 @@
 package interfaceshttpdictionary
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
-	"thoth/backend/internal/domain/dictionary"
 
 	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/domain/dictionary"
+	"thoth/backend/internal/infra/metrics"
 )
 
 type Handler struct {
+	metrics *inframetrics.Metrics
 	service *applicationdictionary.Service
 }
 
 func New(service *applicationdictionary.Service) Handler {
 	return Handler{service: service}
+}
+
+func (h Handler) WithMetrics(m *inframetrics.Metrics) Handler {
+	h.metrics = m
+	return h
 }
 
 func (h Handler) Lookup(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -26,6 +34,13 @@ func (h Handler) Lookup(_ http.ResponseWriter, r *http.Request, uid int64) (any,
 
 func (h Handler) LookupAudio(_ http.ResponseWriter, r *http.Request, _ int64) (any, error) {
 	result, err := h.service.LookupAudio(r.Context(), r.URL.Query().Get("word"))
+	if err != nil {
+		if !errors.Is(err, domaindictionary.ErrInvalidInput) {
+			h.metrics.IncTTSSynthesis("error")
+		}
+	} else if result.Available && !result.Cached {
+		h.metrics.IncTTSSynthesis("ok")
+	}
 	return AudioResult(result), err
 }
 

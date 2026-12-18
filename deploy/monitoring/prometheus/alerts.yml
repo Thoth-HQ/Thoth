@@ -1,0 +1,84 @@
+groups:
+  - name: thoth
+    rules:
+      - alert: ThothBackendDown
+        expr: up{job="thoth-backend"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Backend metrics unreachable for one minute
+
+      - alert: ThothPostgresDown
+        expr: up{job="thoth-postgres"} == 0 or pg_up{job="thoth-postgres"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: PostgreSQL or its exporter is unreachable
+
+      - alert: ThothBackendHigh5xxRate
+        expr: |
+          sum(rate(thoth_http_requests_total{status_class="5xx",route!="/api/health"}[5m]))
+          / sum(rate(thoth_http_requests_total{route!="/api/health"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of API responses are server errors
+
+      - alert: ThothBackendFrequentRestarts
+        expr: changes(process_start_time_seconds{job="thoth-backend"}[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: Backend restarted at least three times in 15 minutes
+
+      - alert: ThothDBPoolSaturation
+        expr: thoth_db_pool_acquired_conns / thoth_db_pool_max_conns > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 90% of database connections are acquired
+
+      - alert: ThothHostDiskSpaceLow
+        expr: |
+          node_filesystem_avail_bytes{job="thoth-node",fstype!~"tmpfs|ramfs|squashfs|overlay"}
+          / node_filesystem_size_bytes < 0.15 and node_filesystem_readonly == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Less than 15% free space on {{ $labels.mountpoint }}'
+
+      - alert: ThothHostDiskWillFillIn24h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{job="thoth-node",fstype!~"tmpfs|ramfs|squashfs|overlay"}[6h], 86400) < 0
+          and node_filesystem_readonly == 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.mountpoint }} projected to fill within 24 hours'
+
+      - alert: ThothHostMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="thoth-node"} / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Less than 10% of host memory available
+
+      - alert: ThothBackupStale
+        expr: |
+          time() - thoth_backup_last_success_timestamp_seconds > 26 * 3600
+          or absent(thoth_backup_last_success_timestamp_seconds)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Backup metrics missing or last success older than 26 hours
+
+      - alert: ThothAuthRateLimitSpike
+        expr: sum by (scope) (increase(thoth_auth_rate_limited_total[5m])) >= 20
+        labels: { severity: warning }
+        annotations:
+          summary: 'At least 20 rate limits in five minutes for {{ $labels.scope }}'
+
+      - alert: ThothVisionQuotaOrErrors
+        expr: sum by (outcome) (increase(thoth_vision_requests_total{outcome=~"quota_exceeded|unavailable"}[10m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: 'At least three vision failures in ten minutes for {{ $labels.outcome }}'

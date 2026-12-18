@@ -171,6 +171,9 @@ func (h Handler) FinishSprint(w http.ResponseWriter, r *http.Request, uid int64)
 		UserID: uid, Total: *in.Total, Correct: *in.Correct, DurationMS: *in.DurationMS,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
+	if err == nil {
+		h.metrics.IncStudyEvent("sprint_finish")
+	}
 	return SprintResult(result), err
 }
 

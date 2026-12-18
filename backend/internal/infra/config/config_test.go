@@ -9,7 +9,7 @@ import (
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT METRICS_ADDR TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -159,5 +159,21 @@ func TestAdminConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestMetricsAddr(t *testing.T) {
+	setDefaults(t)
+	for _, addr := range []string{"", ":9090", "127.0.0.1:9090", "[::1]:9090"} {
+		t.Setenv("METRICS_ADDR", addr)
+		if c, err := Load(); err != nil || c.MetricsAddr != addr {
+			t.Errorf("METRICS_ADDR %q: got %q, %v", addr, c.MetricsAddr, err)
+		}
+	}
+	for _, addr := range []string{"9090", ":0", ":70000", ":abc"} {
+		t.Setenv("METRICS_ADDR", addr)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
+			t.Errorf("accepted invalid METRICS_ADDR %q or wrong error: %v", addr, err)
+		}
 	}
 }

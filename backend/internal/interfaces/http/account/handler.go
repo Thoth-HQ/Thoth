@@ -1,16 +1,19 @@
 package interfaceshttpaccount
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"thoth/backend/internal/application/account"
 	"thoth/backend/internal/domain/account"
+	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/interfaces/http/middleware"
 	"thoth/backend/internal/interfaces/http/respond"
 )
 
 type Handler struct {
+	metrics *inframetrics.Metrics
 	service *applicationaccount.Service
 	limits  *interfaceshttpmiddleware.RateLimiter
 }
@@ -19,9 +22,14 @@ func New(service *applicationaccount.Service) Handler {
 	return Handler{service: service, limits: interfaceshttpmiddleware.NewRateLimiter()}
 }
 
+func (h Handler) WithMetrics(m *inframetrics.Metrics) Handler {
+	h.metrics = m
+	return h
+}
+
 func (h Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if !h.limits.Allow(w, "login:"+interfaceshttpmiddleware.ClientIP(r), 20) {
-		rateLimited(w, r, "login_ip")
+		h.rateLimited(w, r, "login_ip")
 		return
 	}
 	var in loginRequest
@@ -30,16 +38,22 @@ func (h Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.limits.Allow(w, "email:"+domainaccount.NormalizeEmail(in.Email), 10) {
-		rateLimited(w, r, "login_email")
+		h.rateLimited(w, r, "login_email")
 		return
 	}
 	result, err := h.service.Login(r.Context(), in.Email, in.Password)
+	switch {
+	case err == nil:
+		h.metrics.IncLogin("ok")
+	case errors.Is(err, domainaccount.ErrInvalidCredentials):
+		h.metrics.IncLogin("invalid")
+	}
 	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, authResult(result), err)
 }
 
 func (h Handler) Register(w http.ResponseWriter, r *http.Request) {
 	if !h.limits.Allow(w, "register:"+interfaceshttpmiddleware.ClientIP(r), 10) {
-		rateLimited(w, r, "register_ip")
+		h.rateLimited(w, r, "register_ip")
 		return
 	}
 	var in registerRequest
@@ -51,7 +65,8 @@ func (h Handler) Register(w http.ResponseWriter, r *http.Request) {
 	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusCreated, authResult(result), err)
 }
 
-func rateLimited(w http.ResponseWriter, r *http.Request, scope string) {
+func (h Handler) rateLimited(w http.ResponseWriter, r *http.Request, scope string) {
+	h.metrics.IncRateLimited(scope)
 	slog.WarnContext(r.Context(), "rate limit exceeded", "scope", scope, "client_ip", interfaceshttpmiddleware.ClientIP(r), "retry_after", w.Header().Get("Retry-After"))
 	interfaceshttprespond.Failure(w, 429)
 }

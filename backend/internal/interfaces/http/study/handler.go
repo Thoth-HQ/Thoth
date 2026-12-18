@@ -8,15 +8,22 @@ import (
 
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/domain/study"
+	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/interfaces/http/respond"
 )
 
 type Handler struct {
+	metrics *inframetrics.Metrics
 	service *applicationstudy.Service
 }
 
 func New(service *applicationstudy.Service) Handler {
 	return Handler{service: service}
+}
+
+func (h Handler) WithMetrics(m *inframetrics.Metrics) Handler {
+	h.metrics = m
+	return h
 }
 
 func (h Handler) Home(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -53,6 +60,9 @@ func (h Handler) GraduateLearn(w http.ResponseWriter, r *http.Request, uid int64
 		UserID: uid, WordID: in.WordID, HadErrors: in.HadErrors, DurationMS: in.DurationMS.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
+	if err == nil {
+		h.metrics.IncStudyEvent("learn_graduate")
+	}
 	return GraduateResult(result), err
 }
 
@@ -71,6 +81,9 @@ func (h Handler) SubmitReview(w http.ResponseWriter, r *http.Request, uid int64)
 		AllowEarly: in.AllowEarly.value != nil && *in.AllowEarly.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
+	if err == nil {
+		h.metrics.IncStudyEvent("review_submit")
+	}
 	return reviewResult(result), err
 }
 

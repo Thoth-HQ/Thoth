@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/joho/godotenv"
+	"golang.org/x/sync/errgroup"
 
 	"thoth/backend/internal/application/account"
 	"thoth/backend/internal/application/admin"
@@ -27,6 +28,7 @@ import (
 	"thoth/backend/internal/infra/config"
 	"thoth/backend/internal/infra/database"
 	"thoth/backend/internal/infra/logging"
+	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/infra/persistence/account"
 	"thoth/backend/internal/infra/persistence/admin"
 	"thoth/backend/internal/infra/persistence/capture"
@@ -95,7 +97,8 @@ func run(ctx context.Context) error {
 	visionEnabled := strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0
 	ttsEnabled := strings.TrimSpace(cfg.AzureSpeechKey) != ""
 	slog.InfoContext(ctx, "server starting", "port", cfg.Port, "app_tz", cfg.AppTZ, "allow_registration", cfg.AllowRegistration,
-		"trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled, "tts_enabled", ttsEnabled, "log_level", cfg.LogLevel.String(), "log_format", cfg.LogFormat)
+		"trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled, "tts_enabled", ttsEnabled, "metrics_enabled", cfg.MetricsAddr != "",
+		"log_level", cfg.LogLevel.String(), "log_format", cfg.LogFormat)
 	pool, err := infradatabase.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -131,7 +134,9 @@ func run(ctx context.Context) error {
 		slog.DebugContext(ctx, "pending capture deletes drained")
 	}
 	cancel()
-	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, logger)
+	metrics := inframetrics.New()
+	metrics.RegisterDBPool(pool)
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, logger, metrics)
 	if cfg.TrustCaddy {
 		router = middleware.ClientIPFromHeader("X-Real-IP")(router)
 	}
@@ -140,28 +145,64 @@ func run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
 	}
-	listener, err := net.Listen("tcp", server.Addr)
-	if err != nil {
-		return err
+	servers := []*http.Server{server}
+	if cfg.MetricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics.Handler())
+		servers = append(servers, &http.Server{
+			Addr: cfg.MetricsAddr, Handler: mux,
+			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+			WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+		})
 	}
-	slog.InfoContext(ctx, "server listening", "addr", server.Addr)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		slog.InfoContext(ctx, "shutdown signal received")
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			_ = server.Close()
+	return serve(ctx, servers)
+}
+
+func serve(ctx context.Context, servers []*http.Server) error {
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, server := range servers {
+		listener, err := net.Listen("tcp", server.Addr)
+		if err != nil {
+			for _, bound := range listeners {
+				_ = bound.Close()
+			}
 			return err
 		}
-		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		slog.InfoContext(ctx, "server stopped")
-		return nil
+		listeners = append(listeners, listener)
 	}
+
+	var group errgroup.Group
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for i, server := range servers {
+		message := "server listening"
+		if i > 0 {
+			message = "metrics server listening"
+		}
+		slog.InfoContext(ctx, message, "addr", listeners[i].Addr().String())
+		group.Go(func() error {
+			defer cancel()
+			err := server.Serve(listeners[i])
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		})
+	}
+	<-ctx.Done()
+	slog.InfoContext(ctx, "server shutdown started")
+	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	for _, server := range servers {
+		group.Go(func() error {
+			if err := server.Shutdown(shutdown); err != nil {
+				_ = server.Close()
+				return err
+			}
+			return nil
+		})
+	}
+	err := group.Wait()
+	slog.InfoContext(ctx, "server stopped")
+	return err
 }
