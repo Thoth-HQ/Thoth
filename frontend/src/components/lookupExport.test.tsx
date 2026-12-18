@@ -261,3 +261,20 @@ it('opens ExportSheet preselected to All from My Study account card without extr
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
 })
+
+it('shows truncated notice when ExportSheet receives truncated response', async () => {
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:trunc-1'), revokeObjectURL: vi.fn() })
+  reply({
+    exported_at: '2026-12-17T10:00:00Z',
+    scope: 'notes',
+    truncated: true,
+    words: [],
+    notes: [{ word_id: 3, lemma: 'huis', article: 'het', en: 'house', note: 'het huis', updated_at: '' }],
+    sentences: [],
+  })
+
+  render(<ExportSheet defaultScope="notes" onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Exported first 1 item')
+})

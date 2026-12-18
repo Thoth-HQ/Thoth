@@ -8,6 +8,7 @@ import { LoadState, useLoad } from '../components/LoadState'
 import { primary, useShortcuts } from '../components/StudySession'
 import { ArticlePill } from '../components/WordDetail'
 import { invalidateStudyCache, recordStudyMutation, warmAudio } from '../session/cache'
+import { getCachedProgress } from '../session/packStore'
 import { usePreferences } from '../session/preferences'
 import {
   buildSpellingHint, checkSpelling, maxSpellingHints, sampleLocalSpelling, type SpellingCheckResult,
@@ -31,12 +32,12 @@ export function SpellingPage({ userId }: { userId: number }) {
   }
 
   if (localItems !== null) {
-    return <SpellingSession key={round} items={localItems} onPlayAgain={restart} />
+    return <SpellingSession key={round} userId={userId} items={localItems} onPlayAgain={restart} />
   }
-  return <RemoteSpelling key={round} onPlayAgain={restart} />
+  return <RemoteSpelling key={round} userId={userId} onPlayAgain={restart} />
 }
 
-function RemoteSpelling({ onPlayAgain }: { onPlayAgain: () => void }) {
+function RemoteSpelling({ userId, onPlayAgain }: { userId: number; onPlayAgain: () => void }) {
   const load = useCallback(() => getSpellingPractice(15), [])
   const { data, failed, retry } = useLoad(load)
   if (!data) {
@@ -49,10 +50,10 @@ function RemoteSpelling({ onPlayAgain }: { onPlayAgain: () => void }) {
       </section>
     )
   }
-  return <SpellingSession items={data.items} onPlayAgain={onPlayAgain} />
+  return <SpellingSession userId={userId} items={data.items} onPlayAgain={onPlayAgain} />
 }
 
-function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]; onPlayAgain: () => void }) {
+function SpellingSession({ userId, items, onPlayAgain }: { userId: number; items: SpellingPracticeItem[]; onPlayAgain: () => void }) {
   const { autoPlay, syllableBreaks } = usePreferences()
   const formId = useId()
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -65,11 +66,13 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
   const [streak, setStreak] = useState(0)
   const [bestStreak, setBestStreak] = useState(0)
   const [missed, setMissed] = useState<SpellingPracticeItem[]>([])
-  const [starredIds, setStarredIds] = useState<Record<number, boolean>>({})
+  const [starredIds, setStarredIds] = useState<Record<number, boolean>>(() =>
+    Object.fromEntries(items.filter(item => getCachedProgress(userId, item.word_id)?.is_favorite).map(item => [item.word_id, true])))
   const [savingStarId, setSavingStarId] = useState<number | null>(null)
+  const [starError, setStarError] = useState(false)
   const [finishError, setFinishError] = useState(false)
 
-  const finishKeyRef = useRef<string | null>(null)
+  const finishPendingRef = useRef<{ key: string; durationMs: number } | null>(null)
   const finishSentRef = useRef(false)
   const finishInFlightRef = useRef(false)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
@@ -101,11 +104,14 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
   const sendFinish = useCallback(async () => {
     if (answered === 0 || finishSentRef.current || finishInFlightRef.current) return
     finishInFlightRef.current = true
-    finishKeyRef.current ??= newIdempotencyKey()
+    finishPendingRef.current ??= {
+      key: newIdempotencyKey(),
+      durationMs: Math.max(0, timerRef.current?.readMs() ?? 0),
+    }
+    const { key, durationMs } = finishPendingRef.current
     setFinishError(false)
     try {
-      const durationMs = Math.max(0, timerRef.current?.readMs() ?? 0)
-      await finishPracticeSession({ total: answered, correct, duration_ms: durationMs }, finishKeyRef.current)
+      await finishPracticeSession({ total: answered, correct, duration_ms: durationMs }, key)
       finishSentRef.current = true
       invalidateStudyCache()
     } catch {
@@ -158,6 +164,7 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
   function advance() {
     if (!result) return
     setResult(null)
+    setStarError(false)
     setInput('')
     setHintLevel(0)
     setIndex(value => value + 1)
@@ -167,6 +174,7 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
   async function toggleStar(wordId: number) {
     if (savingStarId !== null) return
     setSavingStarId(wordId)
+    setStarError(false)
     try {
       const nextFavorite = !starredIds[wordId]
       const saved = await updateWordFlags(wordId, { is_favorite: nextFavorite })
@@ -178,7 +186,7 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
       })
       setStarredIds(prev => ({ ...prev, [wordId]: saved.is_favorite }))
     } catch {
-      return
+      setStarError(true)
     } finally {
       setSavingStarId(null)
     }
@@ -223,6 +231,7 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
           {missed.length > 0 && (
             <section className="paper-card rounded-md px-4">
               <h2 className="border-b border-[var(--border-subtle)] py-3 text-sm font-semibold text-[var(--ink-muted)]">Missed words</h2>
+              {starError && <p role="alert" className="py-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>}
               <ul className="divide-y divide-[var(--border-subtle)]">
                 {missed.map(item => {
                   const starred = !!starredIds[item.word_id]
@@ -385,6 +394,7 @@ function SpellingSession({ items, onPlayAgain }: { items: SpellingPracticeItem[]
               </button>
               <AudioStatus url={current.audio_word_url} />
             </div>
+            {starError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>}
           </div>
         )}
       </div>

@@ -79,19 +79,24 @@ export function CapturesSection({
   }
 
   function handleUpdated(detail: CaptureDetail) {
+    const becameEnhanced = detail.enhanced && !selected?.enhanced
     setSelected(detail)
-    setData(current => current ? {
-      ...current,
-      items: current.items.map(item => item.id === detail.id ? {
-        ...item,
-        category: detail.category,
-        excerpt: detail.extracted_text.slice(0, 160),
-        enhanced: detail.enhanced,
-        word_count: detail.words.length,
-        added_count: detail.words.filter(w => w.added_deck_id !== null).length,
-      } : item),
-    } : current)
-    if (detail.enhanced) void caps.retry()
+    if (category !== 'all' && detail.category !== category) {
+      void loadList().then(setData).catch(() => {})
+    } else {
+      setData(current => current ? {
+        ...current,
+        items: current.items.map(item => item.id === detail.id ? {
+          ...item,
+          category: detail.category,
+          excerpt: detail.extracted_text.slice(0, 160),
+          enhanced: detail.enhanced,
+          word_count: detail.words.length,
+          added_count: detail.words.filter(w => w.added_deck_id !== null).length,
+        } : item),
+      } : current)
+    }
+    if (becameEnhanced) void caps.retry()
   }
 
   function handleDeleted(id: number) {

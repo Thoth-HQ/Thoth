@@ -45,6 +45,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
   const [loading, setLoading] = useState(() => sampleLocalAudioWalkTracks(userId, 'learned', 50) === null)
   const [failed, setFailed] = useState(false)
   const [savingStar, setSavingStar] = useState(false)
+  const [starError, setStarError] = useState(false)
 
   const hydratedKeyRef = useRef(tracks.length > 0 ? `${userId}:learned:0` : '')
   const snapshotRef = useRef({ tracks, walk })
@@ -109,6 +110,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
 
   const selectSource = useCallback((next: AudioWalkSource) => {
     if (next === source) return
+    setStarError(false)
     controllerRef.current?.stop()
     const local = sampleLocalAudioWalkTracks(userId, next, 50)
     if (local) {
@@ -139,9 +141,14 @@ export function AudioWalkPage({ userId }: { userId: number }) {
 
   const track = tracks[walk.index]
 
+  useEffect(() => {
+    setStarError(false)
+  }, [walk.index])
+
   async function toggleStar() {
     if (!track || savingStar) return
     setSavingStar(true)
+    setStarError(false)
     try {
       const saved = await updateWordFlags(track.word_id, { is_favorite: !track.is_favorite })
       recordStudyMutation({
@@ -154,7 +161,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
         item.word_id === track.word_id ? { ...item, is_favorite: saved.is_favorite } : item))
       controllerRef.current?.setFavorite(track.word_id, saved.is_favorite)
     } catch {
-      return
+      setStarError(true)
     } finally {
       setSavingStar(false)
     }
@@ -245,6 +252,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
               <div className="mt-3 flex justify-center">
                 <AudioStatus url={walk.activeUrl ?? track.audio_word_url} />
               </div>
+              {starError && <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>}
             </section>
           )}
         </div>

@@ -9,6 +9,7 @@ import { primary, useShortcuts } from '../components/StudySession'
 import { ArticlePill } from '../components/WordDetail'
 import { getArticleHint, sampleLocalArticleSprint } from '../session/articleRules'
 import { invalidateStudyCache, recordStudyMutation, warmAudio } from '../session/cache'
+import { getCachedProgress } from '../session/packStore'
 import { usePreferences } from '../session/preferences'
 import { createStudyTimer } from '../session/timer'
 import type { ArticlePracticeItem } from '../types/api'
@@ -37,12 +38,12 @@ export function ArticleSprintPage({ userId }: { userId: number }) {
   }
 
   if (localItems !== null) {
-    return <SprintSession key={round} items={localItems} onPlayAgain={restart} />
+    return <SprintSession key={round} userId={userId} items={localItems} onPlayAgain={restart} />
   }
-  return <RemoteArticleSprint key={round} onPlayAgain={restart} />
+  return <RemoteArticleSprint key={round} userId={userId} onPlayAgain={restart} />
 }
 
-function RemoteArticleSprint({ onPlayAgain }: { onPlayAgain: () => void }) {
+function RemoteArticleSprint({ userId, onPlayAgain }: { userId: number; onPlayAgain: () => void }) {
   const load = useCallback(() => getArticlePractice(30), [])
   const { data, failed, retry } = useLoad(load)
   if (!data) {
@@ -55,10 +56,10 @@ function RemoteArticleSprint({ onPlayAgain }: { onPlayAgain: () => void }) {
       </section>
     )
   }
-  return <SprintSession items={data.items} onPlayAgain={onPlayAgain} />
+  return <SprintSession userId={userId} items={data.items} onPlayAgain={onPlayAgain} />
 }
 
-function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; onPlayAgain: () => void }) {
+function SprintSession({ userId, items, onPlayAgain }: { userId: number; items: ArticlePracticeItem[]; onPlayAgain: () => void }) {
   const { autoPlay, syllableBreaks } = usePreferences()
   const [index, setIndex] = useState(0)
   const [remainingMs, setRemainingMs] = useState(SPRINT_MS)
@@ -70,8 +71,9 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
   const [missed, setMissed] = useState<MissedEntry[]>([])
   const [finishError, setFinishError] = useState(false)
   const [savingStarId, setSavingStarId] = useState<number | null>(null)
+  const [starError, setStarError] = useState(false)
 
-  const finishKeyRef = useRef<string | null>(null)
+  const finishPendingRef = useRef<{ key: string; durationMs: number } | null>(null)
   const finishSentRef = useRef(false)
   const finishInFlightRef = useRef(false)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
@@ -112,11 +114,14 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
   const sendFinish = useCallback(async () => {
     if (answered === 0 || finishSentRef.current || finishInFlightRef.current) return
     finishInFlightRef.current = true
-    finishKeyRef.current ??= newIdempotencyKey()
+    finishPendingRef.current ??= {
+      key: newIdempotencyKey(),
+      durationMs: Math.max(0, timerRef.current?.readMs() ?? 0),
+    }
+    const { key, durationMs } = finishPendingRef.current
     setFinishError(false)
     try {
-      const durationMs = Math.max(0, timerRef.current?.readMs() ?? 0)
-      await finishArticleSprint({ total: answered, correct, duration_ms: durationMs }, finishKeyRef.current)
+      await finishArticleSprint({ total: answered, correct, duration_ms: durationMs }, key)
       finishSentRef.current = true
       invalidateStudyCache()
     } catch {
@@ -151,7 +156,7 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
     setStreak(0)
     setMissed(list => (list.some(entry => entry.item.word_id === current.word_id)
       ? list
-      : [...list, { item: current, starred: false }]))
+      : [...list, { item: current, starred: Boolean(getCachedProgress(userId, current.word_id)?.is_favorite) }]))
     setMistake({ item: current, chosen: choice, hint: getArticleHint(current.lemma, current.article) })
   }
 
@@ -165,6 +170,7 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
     const target = missed.find(entry => entry.item.word_id === wordId)
     if (!target || savingStarId !== null) return
     setSavingStarId(wordId)
+    setStarError(false)
     try {
       const result = await updateWordFlags(wordId, { is_favorite: !target.starred })
       recordStudyMutation({
@@ -177,7 +183,7 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
         ? { ...entry, starred: result.is_favorite }
         : entry))
     } catch {
-      return
+      setStarError(true)
     } finally {
       setSavingStarId(null)
     }
@@ -224,6 +230,7 @@ function SprintSession({ items, onPlayAgain }: { items: ArticlePracticeItem[]; o
           {missed.length > 0 && (
             <section className="paper-card rounded-md px-4">
               <h2 className="border-b border-[var(--border-subtle)] py-3 text-sm font-semibold text-[var(--ink-muted)]">Missed words</h2>
+              {starError && <p role="alert" className="py-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>}
               <ul className="divide-y divide-[var(--border-subtle)]">
                 {missed.map(({ item, starred }) => (
                   <li key={item.word_id} className="flex items-center gap-3 py-3">

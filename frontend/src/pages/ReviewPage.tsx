@@ -120,6 +120,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
         due_at: res.due_at ?? null,
         reps: res.reps,
         lapses: res.lapses,
+        consecutive_lapses: res.consecutive_lapses,
         sync_seq: res.sync_seq,
       })
       if (res.already_reviewed) return skipReviewed()
@@ -220,11 +221,16 @@ function ReviewPrompt({ word, busy, onLookup }: {
       }
       return
     }
+    if (!showCorpus && corpus.length > 0) {
+      setShowCorpus(true)
+      setCorpusIdx(0)
+      return
+    }
     if (showCorpus && corpusIdx + 1 < corpus.length) {
       setCorpusIdx(corpusIdx + 1)
       return
     }
-    if (word.examples.length > 0) {
+    if ((showCorpus && word.examples.length > 0) || (!showCorpus && word.examples.length > 1)) {
       setShowCorpus(false)
       setStaticIdx(0)
       return

@@ -24,7 +24,9 @@ function formatShortDate(iso: string) {
 
 function captureErrorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) {
-    if (error.status === 429) return 'Daily enhance limit reached'
+    if (error.status === 413) return 'Photo is too large'
+    if (error.status === 409) return 'Capture changed. Reopen to refresh.'
+    if (error.status === 429) return 'Daily limit reached'
     if (error.status === 503) return 'Enhance unavailable right now'
   }
   return fallback
@@ -51,6 +53,7 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
   const [previewUrl, setPreviewUrl] = useState('')
   const [prepError, setPrepError] = useState('')
   const [readingText, setReadingText] = useState(true)
+  const [ocrFailed, setOcrFailed] = useState(false)
   const [progress, setProgress] = useState(0)
   const [text, setText] = useState('')
   const [category, setCategory] = useState<CaptureCategory>('other')
@@ -89,6 +92,7 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
   useEffect(() => {
     let active = true
     let objectUrl = ''
+    const controller = new AbortController()
     void (async () => {
       try {
         const jpeg = await compressCaptureImage(file)
@@ -99,10 +103,12 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
         try {
           const extracted = await runLocalDutchOcr(jpeg, ratio => {
             if (active) setProgress(Math.round(ratio * 100))
-          })
+          }, undefined, controller.signal)
           if (active && extracted && !dirtyText.current) setText(extracted)
-        } catch {
-          // Allow manual text entry even if browser OCR assets fail to load.
+        } catch (reason) {
+          if (active && !(reason instanceof DOMException && reason.name === 'AbortError')) {
+            setOcrFailed(true)
+          }
         } finally {
           if (active) setReadingText(false)
         }
@@ -114,6 +120,7 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
     })()
     return () => {
       active = false
+      controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [file])
@@ -179,11 +186,15 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
           <section className="paper-card flex flex-col gap-2 rounded-md p-3">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={title + '-text'} className="text-xs font-semibold text-[var(--ink-muted)]">Extracted text</label>
-              {readingText && (
+              {readingText ? (
                 <span role="status" className="text-xs font-medium text-[var(--ink-soft)] tabular-nums">
                   Reading text {progress > 0 ? `${progress}%` : ''}
                 </span>
-              )}
+              ) : ocrFailed && !text.trim() ? (
+                <span role="status" className="text-xs font-medium text-[var(--ink-soft)]">
+                  Could not read text
+                </span>
+              ) : null}
             </div>
             <textarea id={title + '-text'} aria-label="Extracted text" rows={4} maxLength={4000}
               placeholder="Paste or edit Dutch text" value={text} disabled={saving}
@@ -204,7 +215,7 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
           )}
           <button type="button" disabled={saving || !compressed} onClick={() => void save(false)}
             className="min-h-12 flex-1 rounded-md bg-[var(--action-primary)] px-4 font-semibold text-white disabled:opacity-50">
-            {saving ? 'Saving' : 'Save'}
+            {saving ? 'Saving' : readingText && !text.trim() ? 'Save without text' : 'Save'}
           </button>
         </footer>
       </section>
@@ -284,7 +295,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
   }, [close, lookupToken])
 
   const customDecks = useMemo(
-    () => (decks.data?.decks ?? []).filter(d => d.is_public === false && d.name !== 'Captured'),
+    () => (decks.data?.decks ?? []).filter(d => d.is_public === false && !(d.slug ? /^user-\d+-captured$/.test(d.slug) : d.name === 'Captured')),
     [decks.data],
   )
   const canEnhance = !capture.enhanced && Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
@@ -331,6 +342,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     setStatus('')
     try {
       const updated = await enhanceCapture(capture.id)
+      setEditingText(false)
       setDraftText(updated.extracted_text)
       setShowPhoto(false)
       onUpdated(updated)

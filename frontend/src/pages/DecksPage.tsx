@@ -54,6 +54,10 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
   const defaultExportScope: ExportScope = section === 'sentences' ? 'sentences' : section === 'notes' ? 'notes' : tab
 
+  useEffect(() => {
+    if (section !== 'captures') setNewCaptureFile(null)
+  }, [section])
+
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }
     if (!Object.hasOwn(next, event.key)) return
@@ -65,6 +69,7 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   }
 
   function changeSection(next: 'words' | 'sentences' | 'notes' | 'captures') {
+    if (next !== 'captures') setNewCaptureFile(null)
     if (next === 'words') setParams({ tab })
     else setParams({ view: next })
   }

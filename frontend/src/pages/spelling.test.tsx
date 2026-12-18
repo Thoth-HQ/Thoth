@@ -210,3 +210,29 @@ it('samples spelling locally from IndexedDB pack without requesting /api/practic
   expect(screen.queryByText('Loading')).toBeNull()
   expect(request.mock.calls.map(([url]) => url)).not.toContain('/api/practice/spelling?limit=15')
 })
+
+it('preserves duration_ms on retry and surfaces star failure errors in SpellingPage', async () => {
+  vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(4000).mockReturnValue(12000)
+  reply({ items: [items[0]] })
+  reply({}, 500)
+  reply({}, 503)
+  reply({ recorded: true, study_seconds: 3, already_recorded: false })
+
+  render(<MemoryRouter><SpellingPage userId={1} /></MemoryRouter>)
+  await screen.findByText('bicycle')
+  fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
+  fireEvent.click(screen.getByLabelText('Star fiets'))
+  expect(await screen.findByText('Could not update favorite. Try again.')).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
+  await screen.findByText(/Could not save session/)
+  const firstFinish = request.mock.calls[2]
+  const firstKey = new Headers(firstFinish[1]?.headers).get('Idempotency-Key')
+  const firstDuration = JSON.parse(String(firstFinish[1]?.body)).duration_ms
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.queryByText(/Could not save session/)).toBeNull())
+  const retryFinish = request.mock.calls[3]
+  expect(new Headers(retryFinish[1]?.headers).get('Idempotency-Key')).toBe(firstKey)
+  expect(JSON.parse(String(retryFinish[1]?.body)).duration_ms).toBe(firstDuration)
+})

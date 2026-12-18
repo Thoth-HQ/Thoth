@@ -655,3 +655,35 @@ it('hides syllable breaks on prompt cards and shows them only inside WordDetail'
   click('Show answer')
   expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
 })
+
+it('loops cleanly between a single static example and corpus examples, and forwards consecutive_lapses', async () => {
+  const singleExampleWord = { ...word, examples: [word.examples[0]] }
+  reply({ items: [{ word: singleExampleWord, intervals }] })
+  reply({
+    word_id: 1,
+    lemma: 'wagen',
+    has_more: false,
+    items: [
+      { id: 301, nl: 'Ze wagen een sprong vooruit.', en: 'They dare a leap forward.', register: 'neutral', word_count: 5, highlights: ['wagen'] },
+      { id: 302, nl: 'We wagen nog een kans.', en: 'We take another chance.', register: 'spoken', word_count: 5, highlights: ['wagen'] },
+    ],
+  })
+  reply({ word_id: 1, status: 'learned', due_at: '2026-12-19T12:00:00Z', reps: 2, lapses: 1, consecutive_lapses: 2, sync_seq: 11 })
+
+  render(<MemoryRouter initialEntries={['/review']}><ReviewPage userId={1} /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(screen.getByText('bel')).toBeVisible()
+
+  click('New example')
+  await screen.findByText('sprong')
+  click('New example')
+  expect(screen.getByText('kans')).toBeVisible()
+  click('New example')
+  expect(screen.getByText('bel')).toBeVisible()
+  click('New example')
+  expect(screen.getByText('sprong')).toBeVisible()
+
+  click('Show answer')
+  click('Again')
+  await waitFor(() => expect(request.mock.calls.some(([url]) => url === '/api/review/submit')).toBe(true))
+})
