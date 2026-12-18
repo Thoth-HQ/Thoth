@@ -11,6 +11,13 @@ entries='lemma,ipa,pos,article,en_meaning,entries'
 corpus='nl,en,source,register,word_count,quality_score'
 headers=("$decks" "$words" 'deck_slug,word_lemma,sort_order,section' "$entries" 'form,lemma' "$corpus")
 
+# 词包中直接嵌入数据库 ID。摘要按 ID 排序，与数据库排序规则无关。
+pack_identity="SELECT 'pack_identity=' || encode(sha256(convert_to(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(id,slug,content_version) ORDER BY id) FROM decks WHERE is_public AND owner_user_id IS NULL),
+    (SELECT jsonb_agg(jsonb_build_array(id,lemma) ORDER BY id) FROM words)
+)::text, 'UTF8')), 'hex')"
+pack_identity=${pack_identity//$'\n'/ }
+
 usage() {
     cat <<'HELP'
 Usage:
@@ -111,7 +118,7 @@ run_sql() (
             shift 3
             if [ "$mode" = export ]; then
                 psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f export.sql >&2
-                tar -cf - "$@"
+                tar -cf - "$@" pack_identity
             else
                 psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f apply.sql
             fi
@@ -123,6 +130,7 @@ export_bundle() {
     cat > "$work/export.sql" <<SQL
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path = pg_catalog, public;
+\copy ($pack_identity) TO 'pack_identity'
 \copy (SELECT $decks FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $words FROM words ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order, dw.section FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id WHERE d.is_public = TRUE AND d.owner_user_id IS NULL ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
@@ -170,9 +178,9 @@ CREATE TEMP TABLE stg_corpus ON COMMIT DROP AS SELECT $corpus FROM corpus_senten
 \copy stg_corpus FROM 'corpus_sentences.csv' WITH (FORMAT csv, HEADER true)
 
 CREATE TEMP TABLE pre_words ON COMMIT DROP AS SELECT lemma, id FROM words;
-CREATE TEMP TABLE pre_decks ON COMMIT DROP AS SELECT slug, id FROM decks;
+CREATE TEMP TABLE pre_decks ON COMMIT DROP AS SELECT slug, id, content_version FROM decks;
 CREATE TEMP TABLE pre_private_decks ON COMMIT DROP AS
-SELECT id, slug, owner_user_id, content_version FROM decks
+SELECT * FROM decks
 WHERE is_public = FALSE OR owner_user_id IS NOT NULL;
 DO \$\$
 BEGIN
@@ -200,6 +208,9 @@ CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('user_preferences',   true,  (SELECT count(*) FROM user_preferences)),
     ('user_word_notes',    true,  (SELECT count(*) FROM user_word_notes)),
     ('user_favorite_examples', true, (SELECT count(*) FROM user_favorite_examples)),
+    ('user_captures',      true,  (SELECT count(*) FROM user_captures)),
+    ('capture_words',      true,  (SELECT count(*) FROM capture_words)),
+    ('capture_daily_usage',true,  (SELECT count(*) FROM capture_daily_usage)),
     ('sprint_sessions',    true,  (SELECT count(*) FROM sprint_sessions));
 CREATE TEMP TABLE pre_counts ON COMMIT DROP AS SELECT * FROM sync_counts;
 
@@ -207,16 +218,22 @@ INSERT INTO decks ($decks) SELECT * FROM stg_decks
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name, description = EXCLUDED.description, is_public = EXCLUDED.is_public,
     series = EXCLUDED.series, level = EXCLUDED.level, source_type = EXCLUDED.source_type,
-    content_version = EXCLUDED.content_version
+    content_version = greatest(decks.content_version, EXCLUDED.content_version)
 WHERE decks.owner_user_id IS NULL AND decks.is_public = TRUE;
 
+CREATE TEMP TABLE updated_words ON COMMIT DROP AS
+WITH changed AS (
 INSERT INTO words ($words) SELECT * FROM stg_words
 ON CONFLICT (lemma) DO UPDATE SET
     syllables = EXCLUDED.syllables, variants = EXCLUDED.variants, is_reflexive = EXCLUDED.is_reflexive,
     ipa = EXCLUDED.ipa, pos = EXCLUDED.pos, poses = EXCLUDED.poses, article = EXCLUDED.article,
     plural = EXCLUDED.plural, conjugations = EXCLUDED.conjugations, senses = EXCLUDED.senses,
     examples = EXCLUDED.examples, collocations = EXCLUDED.collocations, derivatives = EXCLUDED.derivatives,
-    morphology = EXCLUDED.morphology, synonyms = EXCLUDED.synonyms, audio_word_url = EXCLUDED.audio_word_url;
+    morphology = EXCLUDED.morphology, synonyms = EXCLUDED.synonyms, audio_word_url = EXCLUDED.audio_word_url
+WHERE (words.${words//,/,words.}) IS DISTINCT FROM (EXCLUDED.${words//,/,EXCLUDED.})
+RETURNING id
+)
+SELECT id FROM changed JOIN pre_words USING (id);
 
 -- 缺失源键时由非空约束中止事务，防止关联被静默丢弃。
 CREATE TEMP TABLE synced_links (
@@ -238,6 +255,15 @@ WHERE dw.deck_id = d.id AND d.slug = s.slug
 INSERT INTO deck_words (deck_id, word_id, sort_order, section) SELECT * FROM synced_links
 ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order, section = EXCLUDED.section
 WHERE (deck_words.sort_order, deck_words.section) IS DISTINCT FROM (EXCLUDED.sort_order, EXCLUDED.section);
+
+-- 每本受影响的词书只递增一次，保留源端已发布的更高版本。
+CREATE TEMP TABLE affected_decks ON COMMIT DROP AS
+SELECT DISTINCT dw.deck_id FROM deck_words dw JOIN updated_words w ON w.id = dw.word_id;
+UPDATE decks d SET content_version = greatest(d.content_version, p.content_version + 1)
+FROM affected_decks a JOIN pre_decks p ON p.id = a.deck_id
+WHERE d.id = a.deck_id;
+UPDATE pre_private_decks p SET content_version = p.content_version + 1
+FROM affected_decks a WHERE p.id = a.deck_id;
 
 INSERT INTO dict_entries ($entries) SELECT * FROM stg_dict_entries
 ON CONFLICT (lemma) DO UPDATE SET
@@ -272,7 +298,7 @@ BEGIN
        OR EXISTS (
            SELECT * FROM pre_private_decks
            EXCEPT
-           SELECT id, slug, owner_user_id, content_version FROM decks
+           SELECT * FROM decks
            WHERE is_public = FALSE OR owner_user_id IS NOT NULL
        ) THEN
         RAISE EXCEPTION 'Private deck changed, appeared or disappeared';
@@ -287,6 +313,7 @@ FROM pre_counts p JOIN post_counts q USING (table_name)
 ORDER BY p.user_data, table_name;
 COMMIT;
 SQL
+    printf '\\copy (%s) TO STDOUT\n' "$pack_identity" >> "$work/apply.sql"
     run_sql apply
 }
 
@@ -342,9 +369,16 @@ sync_remote() {
     [[ $tmp =~ ^/tmp/thoth-sync\.[[:alnum:]]{10}$ ]] || die 'Unexpected remote temporary path'
     remote_tmp=$tmp
     (cd "$work" && rsync -avz -e "$transport" -- "${csv[@]}" manifest.sha256 "$host:$remote_tmp/")
-    "${ssh_cmd[@]}" "cd '$remote_path' && TARGET_COMPOSE_FILES='$files' TARGET_ENV_FILE='$env_file' bash '$remote_path/scripts/sync_public.sh' --apply '$remote_tmp'"
+    "${ssh_cmd[@]}" "cd '$remote_path' && TARGET_COMPOSE_FILES='$files' TARGET_ENV_FILE='$env_file' bash '$remote_path/scripts/sync_public.sh' --apply '$remote_tmp'" |
+        tee "$work/apply.log"
 
     if "$packs" && [[ -d $packs_dir ]] && compgen -G "$packs_dir/*" >/dev/null; then
+        local source_identity
+        source_identity=$(<"$work/pack_identity")
+        if [[ ! $source_identity =~ ^pack_identity=[0-9a-f]{64}$ ]] || ! grep -Fxq -- "$source_identity" "$work/apply.log"; then
+            printf '%s\n' 'WARNING: Public deck/word IDs or deck versions differ or could not be verified. Skipping pack transfer. Rebuild packs against the target database with scripts/build_packs.py.' >&2
+            return
+        fi
         rsync -avz -e "$transport" -- "$packs_dir/" "$host:$remote_path/data/packs/"
     fi
 }

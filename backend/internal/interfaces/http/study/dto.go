@@ -186,14 +186,15 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
-	SyncSeq         int64     `json:"sync_seq"`
-	Intervals       *Preview  `json:"intervals,omitempty"`
-	AlreadyReviewed bool      `json:"already_reviewed"`
-	WordID          int64     `json:"word_id"`
-	Status          string    `json:"status"`
-	DueAt           time.Time `json:"due_at"`
-	Reps            int       `json:"reps"`
-	Lapses          int       `json:"lapses"`
+	ConsecutiveLapses int       `json:"consecutive_lapses"`
+	SyncSeq           int64     `json:"sync_seq"`
+	Intervals         *Preview  `json:"intervals,omitempty"`
+	AlreadyReviewed   bool      `json:"already_reviewed"`
+	WordID            int64     `json:"word_id"`
+	Status            string    `json:"status"`
+	DueAt             time.Time `json:"due_at"`
+	Reps              int       `json:"reps"`
+	Lapses            int       `json:"lapses"`
 }
 
 type WordFlagsPatch struct {
@@ -273,7 +274,7 @@ func reviewSession(s applicationstudy.ReviewSessionResult) ReviewSessionResult {
 
 func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 	result := ReviewResult{
-		SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
+		SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
 		DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses,
 	}
 	if r.Intervals != nil {

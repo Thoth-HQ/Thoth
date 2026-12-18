@@ -353,7 +353,7 @@ const exportNotes = `-- name: ExportNotes :many
 SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = $1
-ORDER BY n.updated_at DESC, n.word_id LIMIT 10000
+ORDER BY n.updated_at DESC, n.word_id LIMIT 10001
 `
 
 type ExportNotesRow struct {
@@ -395,7 +395,7 @@ func (q *Queries) ExportNotes(ctx context.Context, userID int64) ([]ExportNotesR
 const exportSentences = `-- name: ExportSentences :many
 SELECT id, word_id, nl, en, source_type, created_at
 FROM user_favorite_examples WHERE user_id = $1
-ORDER BY created_at DESC, id DESC LIMIT 10000
+ORDER BY created_at DESC, id DESC LIMIT 10001
 `
 
 type ExportSentencesRow struct {
@@ -452,7 +452,7 @@ WHERE up.user_id = $1 AND CASE $2::text
     WHEN 'mastered' THEN up.status = 'mastered'
     WHEN 'weak' THEN up.status = 'learned' AND up.consecutive_lapses >= 2
     ELSE false END
-ORDER BY up.updated_at DESC, up.word_id LIMIT 10000
+ORDER BY up.updated_at DESC, up.word_id LIMIT 10001
 `
 
 type ExportWordsParams struct {
@@ -564,7 +564,7 @@ func (q *Queries) FindSprintSession(ctx context.Context, arg FindSprintSessionPa
 }
 
 const findStudyOperation = `-- name: FindStudyOperation :one
-SELECT operation, word_id, response
+SELECT operation, word_id, response, request_hash
 FROM study_operations
 WHERE user_id = $1 AND operation_key = $2
 `
@@ -575,15 +575,21 @@ type FindStudyOperationParams struct {
 }
 
 type FindStudyOperationRow struct {
-	Operation string
-	WordID    int64
-	Response  json.RawMessage
+	Operation   string
+	WordID      int64
+	Response    json.RawMessage
+	RequestHash string
 }
 
 func (q *Queries) FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error) {
 	row := q.db.QueryRow(ctx, findStudyOperation, arg.UserID, arg.OperationKey)
 	var i FindStudyOperationRow
-	err := row.Scan(&i.Operation, &i.WordID, &i.Response)
+	err := row.Scan(
+		&i.Operation,
+		&i.WordID,
+		&i.Response,
+		&i.RequestHash,
+	)
 	return i, err
 }
 
@@ -854,8 +860,8 @@ func (q *Queries) InsertSprintSession(ctx context.Context, arg InsertSprintSessi
 }
 
 const insertStudyOperation = `-- name: InsertStudyOperation :exec
-INSERT INTO study_operations (user_id, operation_key, operation, word_id, response)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertStudyOperationParams struct {
@@ -864,6 +870,7 @@ type InsertStudyOperationParams struct {
 	Operation    string
 	WordID       int64
 	Response     json.RawMessage
+	RequestHash  string
 }
 
 func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error {
@@ -873,6 +880,7 @@ func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOpera
 		arg.Operation,
 		arg.WordID,
 		arg.Response,
+		arg.RequestHash,
 	)
 	return err
 }
@@ -1769,7 +1777,7 @@ SET status = 'learned', fsrs_card = $1, due_at = $2::timestamptz,
     sync_seq = nextval('user_progress_sync_seq'),
     last_review_at = $6::timestamptz, updated_at = $6
 WHERE user_id = $7 AND word_id = $8
-RETURNING sync_seq
+RETURNING sync_seq, consecutive_lapses
 `
 
 type UpdateProgressScheduledParams struct {
@@ -1783,7 +1791,12 @@ type UpdateProgressScheduledParams struct {
 	WordID     int64
 }
 
-func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error) {
+type UpdateProgressScheduledRow struct {
+	SyncSeq           int64
+	ConsecutiveLapses int32
+}
+
+func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error) {
 	row := q.db.QueryRow(ctx, updateProgressScheduled,
 		arg.FSRSCard,
 		arg.DueAt,
@@ -1794,9 +1807,9 @@ func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgres
 		arg.UserID,
 		arg.WordID,
 	)
-	var sync_seq int64
-	err := row.Scan(&sync_seq)
-	return sync_seq, err
+	var i UpdateProgressScheduledRow
+	err := row.Scan(&i.SyncSeq, &i.ConsecutiveLapses)
+	return i, err
 }
 
 const updateWordFlags = `-- name: UpdateWordFlags :one

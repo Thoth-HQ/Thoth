@@ -2,6 +2,7 @@ package infracapture
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -22,8 +23,13 @@ func TestPrivateImages(t *testing.T) {
 	s := NewLocalImageStore(dir)
 	var buf bytes.Buffer
 	jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3)), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := s.Save(ctx, 1, bytes.NewReader(buf.Bytes())); err != context.Canceled {
+		t.Fatal(err)
+	}
 	raw := append([]byte("\xff\xd8\xff\xe1\x00\x0bExif\x00\x00GPS"), buf.Bytes()[2:]...)
-	name, b, err := s.Save(1, bytes.NewReader(raw))
+	name, b, err := s.Save(t.Context(), 1, bytes.NewReader(raw))
 	if err != nil || bytes.Contains(b, []byte("GPS")) {
 		t.Fatal(err)
 	}
@@ -44,10 +50,10 @@ func TestPrivateImages(t *testing.T) {
 	}
 	buf.Reset()
 	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4097, 1)))
-	if _, _, err = s.Save(1, &buf); err != d.Invalid {
+	if _, _, err = s.Save(t.Context(), 1, &buf); err != d.Invalid {
 		t.Fatal(err)
 	}
-	if _, _, err = s.Save(1, strings.NewReader(strings.Repeat("a", MaxUpload+1))); err != d.TooLarge {
+	if _, _, err = s.Save(t.Context(), 1, strings.NewReader(strings.Repeat("a", MaxUpload+1))); err != d.TooLarge {
 		t.Fatal(err)
 	}
 }
@@ -64,10 +70,10 @@ func TestImageValidationAndPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid := buf.Bytes()
-	if _, _, err := s.Save(1, bytes.NewReader(valid)); err == nil {
+	if _, _, err := s.Save(t.Context(), 1, bytes.NewReader(valid)); err == nil {
 		t.Fatal("symlinked user directory accepted")
 	}
-	name, saved, err := s.Save(2, bytes.NewReader(valid))
+	name, saved, err := s.Save(t.Context(), 2, bytes.NewReader(valid))
 	if err != nil || len(saved) == 0 {
 		t.Fatal(err)
 	}
@@ -77,14 +83,14 @@ func TestImageValidationAndPaths(t *testing.T) {
 	if err := s.Delete(2, strings.Repeat("a", 32)+".jpg"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Save(2, strings.NewReader("not an image")); err != d.Invalid {
+	if _, _, err := s.Save(t.Context(), 2, strings.NewReader("not an image")); err != d.Invalid {
 		t.Fatal(err)
 	}
 	buf.Reset()
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 4097))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Save(2, bytes.NewReader(buf.Bytes())); err != d.Invalid {
+	if _, _, err := s.Save(t.Context(), 2, bytes.NewReader(buf.Bytes())); err != d.Invalid {
 		t.Fatal(err)
 	}
 }

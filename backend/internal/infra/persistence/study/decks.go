@@ -112,6 +112,9 @@ func (r *ProgressRepository) SetDeckWord(ctx context.Context, userID, deckID, wo
 		}
 		version = row.ContentVersion
 		if section == nil {
+			if err := q.ClearCapturedDeckWord(ctx, sqlcdb.ClearCapturedDeckWordParams{UserID: userID, AddedDeckID: &deckID, WordID: &wordID}); err != nil {
+				return err
+			}
 			_, err = q.DeleteDeckWord(ctx, sqlcdb.DeleteDeckWordParams{DeckID: deckID, WordID: wordID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil

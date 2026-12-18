@@ -40,14 +40,15 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
-	SyncSeq         int64
-	Intervals       *domainsrs.Preview
-	AlreadyReviewed bool
-	WordID          int64
-	Status          string
-	DueAt           time.Time
-	Reps            int
-	Lapses          int
+	ConsecutiveLapses int
+	SyncSeq           int64
+	Intervals         *domainsrs.Preview
+	AlreadyReviewed   bool
+	WordID            int64
+	Status            string
+	DueAt             time.Time
+	Reps              int
+	Lapses            int
 }
 
 type ProgressItem struct {

@@ -91,7 +91,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -463,5 +463,16 @@ func TestCapturesMigration(t *testing.T) {
 		AND NOT EXISTS(SELECT 1 FROM capture_words WHERE user_id=1)
 		AND NOT EXISTS(SELECT 1 FROM capture_daily_usage WHERE user_id=1)`).Scan(&state); err != nil || !state {
 		t.Fatal("capture cascade cleanup", err)
+	}
+}
+
+func TestMigrationSQLState(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	if _, err := pool.Exec(t.Context(), "CREATE TABLE schema_migrations(private_info text)"); err != nil {
+		t.Fatal(err)
+	}
+	err := Migrate(t.Context(), pool)
+	if err == nil || err.Error() != "database migration 001_init.sql failed (SQLSTATE 42703)" {
+		t.Fatal(err)
 	}
 }

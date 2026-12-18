@@ -36,7 +36,10 @@ fi
 mkdir -p "$BACKUP_DIR"
 exec 9< "$BACKUP_DIR"
 flock -n 9
-OUT_FILE="$BACKUP_DIR/thoth_$(date +%Y%m%d_%H%M%S).dump"
+timestamp=$(date +%Y%m%d_%H%M%S)
+OUT_FILE="$BACKUP_DIR/thoth_$timestamp.dump"
+CAPTURE_DIR="$REPO_ROOT/data/captures"
+ARCHIVE="$BACKUP_DIR/thoth_captures_$timestamp.tar.gz"
 TMP_FILE="$OUT_FILE.tmp"
 [[ ! -e "$OUT_FILE" ]]
 (set -C; : > "$TMP_FILE")
@@ -45,6 +48,18 @@ trap 'rm -f -- "$TMP_FILE"' EXIT
 "${compose[@]}" exec -T "$SERVICE" pg_dump -U "$PG_USER" -d "$PG_DB" -Fc > "$TMP_FILE"
 [[ -s "$TMP_FILE" ]]
 "${compose[@]}" exec -T "$SERVICE" pg_restore --list < "$TMP_FILE" >/dev/null
+if [[ -d "$CAPTURE_DIR" ]]; then
+    first_entry=$(find "$CAPTURE_DIR" -mindepth 1 -print -quit)
+    if [[ -n "$first_entry" ]]; then
+        [[ ! -e "$ARCHIVE" ]]
+        (set -C; : > "$ARCHIVE.tmp")
+        trap 'rm -f -- "$TMP_FILE" "$ARCHIVE.tmp"' EXIT
+        tar -czf "$ARCHIVE.tmp" -C "$REPO_ROOT/data" captures
+        tar -tzf "$ARCHIVE.tmp" >/dev/null
+        mv "$ARCHIVE.tmp" "$ARCHIVE"
+        stat -c '%n %s bytes' "$ARCHIVE"
+    fi
+fi
 mv "$TMP_FILE" "$OUT_FILE"
-find "$BACKUP_DIR" -maxdepth 1 -name 'thoth_*.dump' -type f -mtime +"$KEEP_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 \( -name 'thoth_*.dump' -o -name 'thoth_captures_*.tar.gz' \) -type f -mtime +"$KEEP_DAYS" -delete
 stat -c '%n %s bytes' "$OUT_FILE"

@@ -32,7 +32,7 @@ func (s *Service) EnsureSeedAdmin(ctx context.Context, email, password string) e
 	if err := domainaccount.ValidateSeedPassword(password); err != nil {
 		return err
 	}
-	hash, err := s.hasher.Hash(password)
+	hash, err := s.hasher.Hash(ctx, password)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (s *Service) Register(ctx context.Context, email, password, displayName str
 	if err := domainaccount.ValidatePassword(password); err != nil {
 		return AuthResult{}, err
 	}
-	hash, err := s.hasher.Hash(password)
+	hash, err := s.hasher.Hash(ctx, password)
 	if err != nil {
 		return AuthResult{}, err
 	}
@@ -67,13 +67,13 @@ func (s *Service) Login(ctx context.Context, email, password string) (AuthResult
 	}
 	credentials, err := s.repo.FindByEmail(ctx, domainaccount.NormalizeEmail(email))
 	if errors.Is(err, domainaccount.ErrNotFound) {
-		s.hasher.CompareDummy(password)
+		s.hasher.CompareDummy(ctx, password)
 		return AuthResult{}, domainaccount.ErrInvalidCredentials
 	}
 	if err != nil {
 		return AuthResult{}, err
 	}
-	if s.hasher.Compare(credentials.PasswordHash, password) != nil {
+	if s.hasher.Compare(ctx, credentials.PasswordHash, password) != nil {
 		return AuthResult{}, domainaccount.ErrInvalidCredentials
 	}
 	return s.issue(credentials.User)

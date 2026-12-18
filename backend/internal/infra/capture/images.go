@@ -2,6 +2,7 @@ package infracapture
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"strconv"
 
+	"golang.org/x/sync/semaphore"
+
 	d "thoth/backend/internal/domain/capture"
 )
 
@@ -21,7 +24,9 @@ type LocalImageStore struct{ dir string }
 
 func NewLocalImageStore(dir string) *LocalImageStore { return &LocalImageStore{dir} }
 
-func clean(r io.Reader) ([]byte, error) {
+var imageSlots = semaphore.NewWeighted(2)
+
+func clean(ctx context.Context, r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, MaxUpload+1))
 	if err != nil {
 		return nil, err
@@ -33,6 +38,10 @@ func clean(r io.Reader) ([]byte, error) {
 	if err != nil || format != "jpeg" && format != "png" || cfg.Width > 4096 || cfg.Height > 4096 || cfg.Width*cfg.Height > 16777216 {
 		return nil, d.Invalid
 	}
+	if err := imageSlots.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	defer imageSlots.Release(1)
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
 		return nil, d.Invalid
@@ -40,6 +49,9 @@ func clean(r io.Reader) ([]byte, error) {
 	var out bytes.Buffer
 	if err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}); err != nil {
 		return nil, err
+	}
+	if out.Len() > MaxUpload {
+		return nil, d.TooLarge
 	}
 	return out.Bytes(), nil
 }
@@ -74,8 +86,8 @@ func (s *LocalImageStore) user(u int64, create bool) (*os.Root, error) {
 	return root.OpenRoot(name)
 }
 
-func (s *LocalImageStore) Save(u int64, r io.Reader) (string, []byte, error) {
-	b, err := clean(r)
+func (s *LocalImageStore) Save(ctx context.Context, u int64, r io.Reader) (string, []byte, error) {
+	b, err := clean(ctx, r)
 	if err != nil {
 		return "", nil, err
 	}

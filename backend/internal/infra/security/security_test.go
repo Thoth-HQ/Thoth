@@ -1,6 +1,7 @@
 package infrasecurity
 
 import (
+	"context"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -15,22 +16,22 @@ import (
 func TestBcryptHasher(t *testing.T) {
 	h := BcryptHasher{}
 	password := strings.Repeat(rand.Text(), 3)[:72]
-	hash, err := h.Hash(password)
-	if err != nil || h.Compare(hash, password) != nil {
+	hash, err := h.Hash(t.Context(), password)
+	if err != nil || h.Compare(t.Context(), hash, password) != nil {
 		t.Fatal("bcrypt round trip failed")
 	}
-	if _, err := h.Hash(password + "x"); err != bcrypt.ErrPasswordTooLong {
+	if _, err := h.Hash(t.Context(), password+"x"); err != bcrypt.ErrPasswordTooLong {
 		t.Fatal("accepted overlong password")
 	}
 	for _, encoded := range []string{hash, dummyHash} {
 		if cost, err := bcrypt.Cost([]byte(encoded)); err != nil || cost != bcrypt.DefaultCost {
 			t.Fatal("incorrect bcrypt cost")
 		}
-		if h.Compare(encoded, rand.Text()) != bcrypt.ErrMismatchedHashAndPassword {
+		if h.Compare(t.Context(), encoded, rand.Text()) != bcrypt.ErrMismatchedHashAndPassword {
 			t.Fatal("invalid bcrypt hash")
 		}
 	}
-	h.CompareDummy(password)
+	h.CompareDummy(t.Context(), password)
 }
 
 func TestJWTManager(t *testing.T) {
@@ -89,5 +90,17 @@ func TestJWTManager(t *testing.T) {
 				t.Fatal("expected unauthorized")
 			}
 		})
+	}
+}
+
+func TestBcryptCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h := BcryptHasher{}
+	if _, err := h.Hash(ctx, ""); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if err := h.Compare(ctx, dummyHash, ""); err != context.Canceled {
+		t.Fatal(err)
 	}
 }

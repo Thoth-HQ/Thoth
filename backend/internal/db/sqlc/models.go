@@ -11,10 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CaptureCommitOperation struct {
+	UserID       int64
+	OperationKey string
+	CaptureID    int64
+	RequestHash  string
+	Response     json.RawMessage
+	CreatedAt    time.Time
+}
+
 type CaptureDailyUsage struct {
 	UserID       int64
 	UsageDate    pgtype.Date
 	EnhanceCount int32
+}
+
+type CapturePendingDelete struct {
+	ID        int64
+	UserID    int64
+	ImagePath string
+	CreatedAt time.Time
 }
 
 type CaptureWord struct {
@@ -110,6 +126,7 @@ type StudyOperation struct {
 	WordID       int64
 	Response     json.RawMessage
 	CreatedAt    time.Time
+	RequestHash  string
 }
 
 type User struct {

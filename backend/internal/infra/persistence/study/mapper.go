@@ -120,18 +120,19 @@ type previewResponse struct {
 }
 
 type reviewResponse struct {
-	SyncSeq         int64            `json:"sync_seq"`
-	WordID          int64            `json:"word_id"`
-	Status          string           `json:"status"`
-	DueAt           time.Time        `json:"due_at"`
-	Reps            int              `json:"reps"`
-	Lapses          int              `json:"lapses"`
-	AlreadyReviewed bool             `json:"already_reviewed"`
-	Intervals       *previewResponse `json:"intervals,omitempty"`
+	ConsecutiveLapses int              `json:"consecutive_lapses"`
+	SyncSeq           int64            `json:"sync_seq"`
+	WordID            int64            `json:"word_id"`
+	Status            string           `json:"status"`
+	DueAt             time.Time        `json:"due_at"`
+	Reps              int              `json:"reps"`
+	Lapses            int              `json:"lapses"`
+	AlreadyReviewed   bool             `json:"already_reviewed"`
+	Intervals         *previewResponse `json:"intervals,omitempty"`
 }
 
 func storedReview(r domainstudy.ReviewResult) reviewResponse {
-	saved := reviewResponse{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
+	saved := reviewResponse{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		saved.Intervals = &previewResponse{Good: intervalResponse(p.Good), Hard: intervalResponse(p.Hard), Again: intervalResponse(p.Again)}
 	}
@@ -139,7 +140,7 @@ func storedReview(r domainstudy.ReviewResult) reviewResponse {
 }
 
 func (r reviewResponse) result() domainstudy.ReviewResult {
-	result := domainstudy.ReviewResult{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
+	result := domainstudy.ReviewResult{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		result.Intervals = &domainsrs.Preview{Good: domainsrs.IntervalPreview(p.Good), Hard: domainsrs.IntervalPreview(p.Hard), Again: domainsrs.IntervalPreview(p.Again)}
 	}

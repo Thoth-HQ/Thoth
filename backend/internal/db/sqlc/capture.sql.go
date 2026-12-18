@@ -7,6 +7,7 @@ package sqlcdb
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -175,6 +176,33 @@ func (q *Queries) CaptureWords(ctx context.Context, arg CaptureWordsParams) ([]C
 	return items, nil
 }
 
+const clearCapturedDeckWord = `-- name: ClearCapturedDeckWord :exec
+UPDATE capture_words SET added_deck_id = NULL
+WHERE user_id = $1 AND added_deck_id = $2 AND word_id = $3
+`
+
+type ClearCapturedDeckWordParams struct {
+	UserID      int64
+	AddedDeckID *int64
+	WordID      *int64
+}
+
+func (q *Queries) ClearCapturedDeckWord(ctx context.Context, arg ClearCapturedDeckWordParams) error {
+	_, err := q.db.Exec(ctx, clearCapturedDeckWord, arg.UserID, arg.AddedDeckID, arg.WordID)
+	return err
+}
+
+const countUserCaptures = `-- name: CountUserCaptures :one
+SELECT count(*) FROM user_captures WHERE user_id = $1
+`
+
+func (q *Queries) CountUserCaptures(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countUserCaptures, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCapture = `-- name: CreateCapture :one
 INSERT INTO user_captures(user_id,image_path,category,extracted_text,context,enhanced)
 VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at
@@ -254,6 +282,22 @@ func (q *Queries) DeleteCapture(ctx context.Context, arg DeleteCaptureParams) (s
 	return image_path, err
 }
 
+const enqueueCaptureDelete = `-- name: EnqueueCaptureDelete :one
+INSERT INTO capture_pending_deletes (user_id, image_path) VALUES ($1, $2) RETURNING id
+`
+
+type EnqueueCaptureDeleteParams struct {
+	UserID    int64
+	ImagePath string
+}
+
+func (q *Queries) EnqueueCaptureDelete(ctx context.Context, arg EnqueueCaptureDeleteParams) (int64, error) {
+	row := q.db.QueryRow(ctx, enqueueCaptureDelete, arg.UserID, arg.ImagePath)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const ensureCaptureSettings = `-- name: EnsureCaptureSettings :exec
 INSERT INTO user_deck_settings(user_id,deck_id,is_active) VALUES ($1,$2,false) ON CONFLICT DO NOTHING
 `
@@ -265,6 +309,42 @@ type EnsureCaptureSettingsParams struct {
 
 func (q *Queries) EnsureCaptureSettings(ctx context.Context, arg EnsureCaptureSettingsParams) error {
 	_, err := q.db.Exec(ctx, ensureCaptureSettings, arg.UserID, arg.DeckID)
+	return err
+}
+
+const findCaptureCommit = `-- name: FindCaptureCommit :one
+SELECT request_hash, response FROM capture_commit_operations
+WHERE user_id = $1 AND operation_key = $2
+`
+
+type FindCaptureCommitParams struct {
+	UserID       int64
+	OperationKey string
+}
+
+type FindCaptureCommitRow struct {
+	RequestHash string
+	Response    json.RawMessage
+}
+
+func (q *Queries) FindCaptureCommit(ctx context.Context, arg FindCaptureCommitParams) (FindCaptureCommitRow, error) {
+	row := q.db.QueryRow(ctx, findCaptureCommit, arg.UserID, arg.OperationKey)
+	var i FindCaptureCommitRow
+	err := row.Scan(&i.RequestHash, &i.Response)
+	return i, err
+}
+
+const finishCaptureDelete = `-- name: FinishCaptureDelete :exec
+DELETE FROM capture_pending_deletes WHERE user_id = $1 AND id = $2
+`
+
+type FinishCaptureDeleteParams struct {
+	UserID int64
+	ID     int64
+}
+
+func (q *Queries) FinishCaptureDelete(ctx context.Context, arg FinishCaptureDeleteParams) error {
+	_, err := q.db.Exec(ctx, finishCaptureDelete, arg.UserID, arg.ID)
 	return err
 }
 
@@ -292,6 +372,30 @@ func (q *Queries) GetCapture(ctx context.Context, arg GetCaptureParams) (UserCap
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertCaptureCommit = `-- name: InsertCaptureCommit :exec
+INSERT INTO capture_commit_operations (user_id, operation_key, capture_id, request_hash, response)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertCaptureCommitParams struct {
+	UserID       int64
+	OperationKey string
+	CaptureID    int64
+	RequestHash  string
+	Response     json.RawMessage
+}
+
+func (q *Queries) InsertCaptureCommit(ctx context.Context, arg InsertCaptureCommitParams) error {
+	_, err := q.db.Exec(ctx, insertCaptureCommit,
+		arg.UserID,
+		arg.OperationKey,
+		arg.CaptureID,
+		arg.RequestHash,
+		arg.Response,
+	)
+	return err
 }
 
 const listCaptures = `-- name: ListCaptures :many
@@ -363,6 +467,37 @@ func (q *Queries) ListCaptures(ctx context.Context, arg ListCapturesParams) ([]L
 	return items, nil
 }
 
+const listPendingCaptureDeletes = `-- name: ListPendingCaptureDeletes :many
+SELECT id, user_id, image_path FROM capture_pending_deletes WHERE id > $1 ORDER BY id LIMIT 100
+`
+
+type ListPendingCaptureDeletesRow struct {
+	ID        int64
+	UserID    int64
+	ImagePath string
+}
+
+// Startup maintenance only. Each file and acknowledgement is scoped to the queued owner.
+func (q *Queries) ListPendingCaptureDeletes(ctx context.Context, id int64) ([]ListPendingCaptureDeletesRow, error) {
+	rows, err := q.db.Query(ctx, listPendingCaptureDeletes, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingCaptureDeletesRow{}
+	for rows.Next() {
+		var i ListPendingCaptureDeletesRow
+		if err := rows.Scan(&i.ID, &i.UserID, &i.ImagePath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCapture = `-- name: LockCapture :one
 SELECT id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at FROM user_captures WHERE user_id=$1 AND id=$2 FOR UPDATE
 `
@@ -387,6 +522,15 @@ func (q *Queries) LockCapture(ctx context.Context, arg LockCaptureParams) (UserC
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockCaptureCapacity = `-- name: LockCaptureCapacity :exec
+SELECT pg_advisory_xact_lock(hashtext('thoth.user_captures'), hashtext($1::bigint::text))
+`
+
+func (q *Queries) LockCaptureCapacity(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, lockCaptureCapacity, userID)
+	return err
 }
 
 const lockCaptureDeck = `-- name: LockCaptureDeck :one

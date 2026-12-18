@@ -14,6 +14,7 @@ import (
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/domain/study"
+	"thoth/backend/internal/infra/persistence"
 )
 
 type ProgressRepository struct {
@@ -145,18 +146,22 @@ func (r *ProgressRepository) UpdateWordFlags(ctx context.Context, userID, wordID
 }
 
 // Serialize first use of a key before locking settings or creating progress.
-func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Operation, kind string, response any, apply func(*sqlcdb.Queries) error) error {
+func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Operation, kind string, payload []any, response any, apply func(*sqlcdb.Queries) error) error {
 	if op.OperationKey == "" {
 		return r.transaction(ctx, apply)
 	}
 	return r.transaction(ctx, func(q *sqlcdb.Queries) error {
+		hash, err := infrapersistence.RequestHash(payload...)
+		if err != nil {
+			return err
+		}
 		key := sqlcdb.LockIdempotencyKeyParams{UserID: op.UserID, OperationKey: op.OperationKey}
 		if err := q.LockIdempotencyKey(ctx, key); err != nil {
 			return err
 		}
 		saved, err := q.FindStudyOperation(ctx, sqlcdb.FindStudyOperationParams(key))
 		if err == nil {
-			if saved.Operation != kind || saved.WordID != op.WordID {
+			if saved.Operation != kind || saved.WordID != op.WordID || (saved.RequestHash != "" && saved.RequestHash != hash) {
 				return domainstudy.ErrConflict
 			}
 			return json.Unmarshal(saved.Response, response)
@@ -172,14 +177,14 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 			return err
 		}
 		return q.InsertStudyOperation(ctx, sqlcdb.InsertStudyOperationParams{
-			UserID: op.UserID, WordID: op.WordID, Operation: kind, OperationKey: op.OperationKey, Response: raw,
+			UserID: op.UserID, WordID: op.WordID, Operation: kind, OperationKey: op.OperationKey, RequestHash: hash, Response: raw,
 		})
 	})
 }
 
 func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.Operation, hadErrors bool, engine *domainsrs.Engine) (domainstudy.GraduateResult, error) {
 	var response graduateResponse
-	err := r.runOperation(ctx, op, "learn_graduate", &response, func(q *sqlcdb.Queries) error {
+	err := r.runOperation(ctx, op, "learn_graduate", []any{op.WordID, hadErrors, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		deck, err := lockSettings(ctx, q, op.UserID)
 		if err != nil {
 			return err
@@ -208,7 +213,8 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 		if next == nil {
 			return nil
 		}
-		response.SyncSeq, err = record(ctx, q, op, *next, "learn", 1, 0)
+		updated, err := record(ctx, q, op, *next, "learn", 1, 0)
+		response.SyncSeq = updated.SyncSeq
 		return err
 	})
 	return domainstudy.GraduateResult(response), err
@@ -216,7 +222,7 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 
 func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Operation, rating domainsrs.Rating, engine *domainsrs.Engine) (domainstudy.ReviewResult, error) {
 	var response reviewResponse
-	err := r.runOperation(ctx, op, "review_submit", &response, func(q *sqlcdb.Queries) error {
+	err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, op.AllowEarly, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		if err := q.LockUserDeckSettings(ctx, op.UserID); err != nil {
 			return err
 		}
@@ -237,6 +243,20 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		if latest == nil && !op.AllowEarly {
+			deck, e := q.FindActiveDeck(ctx, op.UserID)
+			if e == nil {
+				checkin, e := today(ctx, q, op.UserID, op.Day.Date)
+				if e != nil {
+					return e
+				}
+				if checkin.ReviewedCount >= int(deck.DailyReviewLimit) {
+					return domainstudy.ErrConflict
+				}
+			} else if !errors.Is(e, pgx.ErrNoRows) {
+				return e
+			}
+		}
 		result, next, err := domainstudy.PlanReview(state, latest, op.OccurredAt, rating, op.AllowEarly, engine)
 		if err != nil {
 			return err
@@ -249,30 +269,32 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if latest == nil {
 			reviewed = 1
 		}
-		response.SyncSeq, err = record(ctx, q, op, *next, "review", 0, reviewed)
+		updated, err := record(ctx, q, op, *next, "review", 0, reviewed)
+		response.SyncSeq = updated.SyncSeq
+		response.ConsecutiveLapses = int(updated.ConsecutiveLapses)
 		return err
 	})
 	return response.result(), err
 }
 
-func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (int64, error) {
+func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (sqlcdb.UpdateProgressScheduledRow, error) {
 	if next.Reps > math.MaxInt32 || next.Lapses > math.MaxInt32 {
-		return 0, domainsrs.ErrInvalidCard
+		return sqlcdb.UpdateProgressScheduledRow{}, domainsrs.ErrInvalidCard
 	}
-	seq, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
+	updated, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
 		UserID: op.UserID, WordID: op.WordID, FSRSCard: next.CardJSON, DueAt: next.DueAt,
 		IsLapse: mode == "review" && next.Rating == domainsrs.RatingAgain, Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
 	})
 	if err != nil {
-		return 0, err
+		return sqlcdb.UpdateProgressScheduledRow{}, err
 	}
 	err = q.InsertReviewLog(ctx, sqlcdb.InsertReviewLogParams{
 		UserID: op.UserID, WordID: op.WordID, Mode: mode, Rating: string(next.Rating), ReviewedAt: op.OccurredAt, DurationMs: optionalInt32(op.DurationMS),
 	})
 	if err != nil {
-		return 0, err
+		return sqlcdb.UpdateProgressScheduledRow{}, err
 	}
-	return seq, addCheckin(ctx, q, op, learned, reviewed)
+	return updated, addCheckin(ctx, q, op, learned, reviewed)
 }
 
 func addCheckin(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, learned, reviewed int32) error {

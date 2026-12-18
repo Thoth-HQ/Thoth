@@ -9,6 +9,7 @@ import (
 )
 
 type ExportResult struct {
+	Truncated  bool             `json:"truncated"`
 	ExportedAt time.Time        `json:"exported_at"`
 	Scope      string           `json:"scope"`
 	Words      []ExportWord     `json:"words"`
@@ -26,7 +27,7 @@ func (h Handler) Export(_ http.ResponseWriter, r *http.Request, uid int64) (any,
 		return nil, err
 	}
 	return ExportResult{
-		Scope: result.Scope, ExportedAt: result.ExportedAt,
+		Truncated: result.Truncated, Scope: result.Scope, ExportedAt: result.ExportedAt,
 		Words:     mapSlice(result.Words, func(w domainstudy.ExportWord) ExportWord { return ExportWord(w) }),
 		Notes:     mapSlice(result.Notes, func(n domainstudy.ExportNote) ExportNote { return ExportNote(n) }),
 		Sentences: mapSlice(result.Sentences, func(s domainstudy.ExportSentence) ExportSentence { return ExportSentence(s) }),

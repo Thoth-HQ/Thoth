@@ -44,16 +44,18 @@ type hasher struct {
 	hashErr       error
 }
 
-func (h *hasher) Hash(password string) (string, error) { return "hash:" + password, h.hashErr }
+func (h *hasher) Hash(_ context.Context, password string) (string, error) {
+	return "hash:" + password, h.hashErr
+}
 
-func (h *hasher) Compare(hash, password string) error {
+func (h *hasher) Compare(_ context.Context, hash, password string) error {
 	if hash != "hash:"+password {
 		return errors.New("mismatch")
 	}
 	return nil
 }
 
-func (h *hasher) CompareDummy(password string) { h.dummyPassword = password }
+func (h *hasher) CompareDummy(_ context.Context, password string) { h.dummyPassword = password }
 
 type signer struct {
 	user domainaccount.User

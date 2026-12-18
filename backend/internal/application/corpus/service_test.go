@@ -106,3 +106,16 @@ func TestValidationAndFailures(t *testing.T) {
 		t.Fatal(err, r)
 	}
 }
+
+func TestLastAllowedPage(t *testing.T) {
+	r := &fakeRepo{}
+	for i := range 211 {
+		r.fts = append(r.fts, domaincorpus.Sentence{ID: int64(i + 1), NL: "fiets"})
+	}
+	for _, offset := range []int{190, 191, 200} {
+		page, err := New(r).Search(t.Context(), SearchInput{Query: "fiets", Limit: 10, Offset: offset})
+		if err != nil || len(page.Items) != 10 || page.HasMore != (offset == 190) {
+			t.Fatal(offset, page, err)
+		}
+	}
+}

@@ -12,7 +12,8 @@ var (
 	Invalid     = errors.New("invalid capture")
 	Missing     = errors.New("capture or deck not found")
 	Unavailable = errors.New("vision unavailable")
-	Quota       = errors.New("daily limit reached")
+	Conflict    = errors.New("capture conflict")
+	Quota       = errors.New("capture limit reached")
 	TooLarge    = errors.New("image too large")
 )
 
@@ -71,7 +72,7 @@ func Valid(s string, n int) bool {
 	return utf8.ValidString(s) && !strings.ContainsRune(s, 0) && utf8.RuneCountInString(s) <= n
 }
 
-var tokenPattern = regexp.MustCompile(`[\p{L}]+(?:['-][\p{L}]+)*`)
+var tokenPattern = regexp.MustCompile(`(?i)o\.a\.|a\.u\.b\.|d\.w\.z\.|m\.b\.t\.|t\.o\.v\.|z\.s\.m\.|'[ts]\b|[\p{L}]+(?:['-][\p{L}]+)*`)
 
 // Extract accepts NFC text and keeps the first occurrence of each token.
 func Extract(text string) []Token {

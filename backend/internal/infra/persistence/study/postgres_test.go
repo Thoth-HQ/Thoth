@@ -832,9 +832,9 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 		}
 	}
 	assertKeys(read("same"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_graduated")
-	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed")
+	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "consecutive_lapses", "already_reviewed")
 	again := read("again")
-	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed", "intervals")
+	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "consecutive_lapses", "already_reviewed", "intervals")
 	var intervals map[string]json.RawMessage
 	check(t, json.Unmarshal(again["intervals"], &intervals))
 	assertKeys(intervals, "good", "hard", "again")
@@ -984,5 +984,78 @@ func TestOwnedFallbackWithoutPublicDecks(t *testing.T) {
 	check(t, pool.QueryRow(ctx, `SELECT deck_id FROM user_deck_settings WHERE user_id=$1 AND is_active`, uid).Scan(&id))
 	if id != second.ID {
 		t.Fatal(id)
+	}
+}
+
+func TestConcurrentReviewLimit(t *testing.T) {
+	s := testService(t)
+	u, ctx := user(t, s), t.Context()
+	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyReviewLimit: new(1)})
+	check(t, err)
+	words := []int64{idFor(t, s, "eten"), idFor(t, s, "fiets")}
+	for _, id := range words {
+		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
+		check(t, err)
+	}
+	now := s.now().AddDate(0, 1, 0)
+	s.now = func() time.Time { return now }
+	results := make(chan error, 2)
+	for _, id := range words {
+		go func() {
+			r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingAgain})
+			if err == nil && r.ConsecutiveLapses != 1 {
+				err = fmt.Errorf("lapses: %d", r.ConsecutiveLapses)
+			}
+			results <- err
+		}()
+	}
+	a, b := <-results, <-results
+	if !(a == nil && b == domainstudy.ErrConflict || b == nil && a == domainstudy.ErrConflict) {
+		t.Fatal(a, b)
+	}
+	var reviewed, logs int
+	check(t, s.pool.QueryRow(ctx, `SELECT sum(reviewed_count),(SELECT count(*) FROM review_logs WHERE user_id=$1 AND mode='review') FROM daily_checkins WHERE user_id=$1`, u).Scan(&reviewed, &logs))
+	if reviewed != 1 || logs != 1 {
+		t.Fatal(reviewed, logs)
+	}
+}
+
+func TestOperationPayloadMismatch(t *testing.T) {
+	s := testService(t)
+	uid, ctx, id := user(t, s), t.Context(), idFor(t, s, "eten")
+	learn := applicationstudy.GraduateInput{UserID: uid, WordID: id, OperationKey: "learn", DurationMS: new(100)}
+	grad, err := s.GraduateLearn(ctx, learn)
+	check(t, err)
+	changed := learn
+	changed.HadErrors = true
+	if _, err = s.GraduateLearn(ctx, changed); err != domainstudy.ErrConflict {
+		t.Fatal(err)
+	}
+	changed = learn
+	changed.DurationMS = new(101)
+	if _, err = s.GraduateLearn(ctx, changed); err != domainstudy.ErrConflict {
+		t.Fatal(err)
+	}
+	_, err = s.pool.Exec(ctx, "UPDATE study_operations SET request_hash='' WHERE user_id=$1 AND operation_key='learn'", uid)
+	check(t, err)
+	if got, err := s.GraduateLearn(ctx, changed); err != nil || got != grad {
+		t.Fatal(got, err)
+	}
+	review := applicationstudy.ReviewInput{UserID: uid, WordID: id, OperationKey: "review", Rating: domainsrs.RatingHard, OccurredAt: grad.DueAt}
+	_, err = s.SubmitReview(ctx, review)
+	check(t, err)
+	for i := range 3 {
+		changed := review
+		switch i {
+		case 0:
+			changed.AllowEarly = true
+		case 1:
+			changed.Rating = domainsrs.RatingAgain
+		case 2:
+			changed.DurationMS = new(99)
+		}
+		if _, err = s.SubmitReview(ctx, changed); err != domainstudy.ErrConflict {
+			t.Fatal(i, err)
+		}
 	}
 }

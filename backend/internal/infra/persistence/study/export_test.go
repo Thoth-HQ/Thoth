@@ -122,17 +122,14 @@ SELECT $1, id, 'cap note' FROM words WHERE lemma LIKE 'zzcap%'`, uid)
 	_, err = tx.Exec(ctx, `INSERT INTO user_favorite_examples(user_id,nl)
 SELECT $1, 'cap sentence ' || n FROM generate_series(1, 10005) AS n`, uid)
 	check(t, err)
-	repo := &ProgressRepository{queries: sqlcdb.New(tx)}
-	words, err := repo.ExportWords(ctx, uid, "learned")
-	if err != nil || len(words) != 10000 {
-		t.Fatal("words", len(words), err)
-	}
-	notes, err := repo.ExportNotes(ctx, uid)
-	if err != nil || len(notes) != 10000 {
-		t.Fatal("notes", len(notes), err)
-	}
-	sentences, err := repo.ExportSentences(ctx, uid)
-	if err != nil || len(sentences) != 10000 {
-		t.Fatal("sentences", len(sentences), err)
+	for scope, want := range map[string][3]int{
+		"learned": {10000, 0, 0}, "notes": {0, 10000, 0}, "sentences": {0, 0, 10000}, "all": {10000, 10000, 10000},
+	} {
+		result, err := readExport(ctx, sqlcdb.New(tx), uid, scope)
+		check(t, err)
+		got := [3]int{len(result.Words), len(result.Notes), len(result.Sentences)}
+		if !result.Truncated || got != want {
+			t.Fatal(scope, result.Truncated, got)
+		}
 	}
 }

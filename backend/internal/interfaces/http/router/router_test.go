@@ -810,7 +810,7 @@ func TestDictionaryAndExport(t *testing.T) {
 	raw := get[json.RawMessage](t, a, "export")
 	var data interfaceshttpstudy.ExportResult
 	check(t, json.Unmarshal(raw, &data))
-	if strings.Contains(string(raw), "user_id") || strings.Contains(string(raw), "email") || data.Scope != "all" || len(data.Words) != 1 || !data.Words[0].IsFavorite || data.Words[0].Lemma != "eten" {
+	if !bytes.Contains(raw, []byte(`"truncated":false`)) || strings.Contains(string(raw), "user_id") || strings.Contains(string(raw), "email") || data.Scope != "all" || len(data.Words) != 1 || !data.Words[0].IsFavorite || data.Words[0].Lemma != "eten" {
 		t.Fatal(string(raw))
 	}
 }
@@ -856,7 +856,7 @@ func TestCaptureEndpoints(t *testing.T) {
 	pool := testPool(t)
 	dir := t.TempDir()
 	startService := func(vision a.Vision) client {
-		return startWithCaptures(t, true, pool, a.New(captures.New(pool), images.NewLocalImageStore(dir), vision, 1, time.UTC))
+		return startWithCaptures(t, true, pool, a.New(captures.New(pool), images.NewLocalImageStore(dir), vision, 1, 500, time.UTC))
 	}
 	guest := startService(testVision{})
 	for _, route := range []string{"GET captures/capabilities", "GET captures", "POST captures", "GET captures/1", "PATCH captures/1", "DELETE captures/1", "POST captures/1/enhance", "POST captures/1/commit", "GET captures/1/image", "GET words/1/captures"} {
@@ -1027,7 +1027,7 @@ func captureWord(detail dto.CaptureDetail, lemma string) *dto.CaptureWord {
 func TestCaptureContractAndEdges(t *testing.T) {
 	pool := testPool(t)
 	dir := t.TempDir()
-	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), testVision{}, 2, time.UTC)
+	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), testVision{}, 2, 500, time.UTC)
 	server := startWithCaptures(t, true, pool, service)
 	owner := server.register(t, rand.Text())
 	other := server.register(t, rand.Text())
@@ -1198,7 +1198,7 @@ func TestCaptureContractAndEdges(t *testing.T) {
 func TestCaptureDisabledVision(t *testing.T) {
 	pool := testPool(t)
 	dir := t.TempDir()
-	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), images.NoopVisionClient{}, 1, time.UTC)
+	service := a.New(captures.New(pool), images.NewLocalImageStore(dir), images.NoopVisionClient{}, 1, 500, time.UTC)
 	c := startWithCaptures(t, true, pool, service).register(t, rand.Text())
 	caps := get[map[string]any](t, c, "captures/capabilities")
 	if caps["vision_enabled"] != false || caps["daily_limit"] != float64(1) || caps["remaining_today"] != float64(0) {
@@ -1211,5 +1211,98 @@ func TestCaptureDisabledVision(t *testing.T) {
 	multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}, {"enhance", "true"}}, "image", "photo.png", testPNG(t), 503)
 	if caps := get[map[string]any](t, c, "captures/capabilities"); caps["remaining_today"] != float64(0) {
 		t.Fatal(caps)
+	}
+}
+
+func TestAuthRateLimits(t *testing.T) {
+	c := start(t, false)
+	post := func(c client, path, email string, attempt, want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"email":%q,"password":%q}`, email, strings.Repeat("x", 73))
+		req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/auth/"+path, strings.NewReader(body))
+		check(t, err)
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("192.0.2.%d", attempt))
+		res, err := c.server.Client().Do(req)
+		check(t, err)
+		defer res.Body.Close()
+		if res.StatusCode != want || want == 429 && res.Header.Get("Retry-After") == "" {
+			t.Fatal(path, attempt, res.StatusCode, res.Header)
+		}
+	}
+	for i := range 10 {
+		post(c, "login", " User@example.invalid ", i, 401)
+	}
+	post(c, "login", "user@EXAMPLE.invalid", 11, 429)
+	for i := range 9 {
+		post(c, "login", fmt.Sprintf("test%d@example.invalid", i), 12+i, 401)
+	}
+	post(c, "login", "unique@example.invalid", 21, 429)
+	for i := range 10 {
+		post(c, "register", "", i, 403)
+	}
+	post(c, "register", "", 11, 429)
+	post(start(t, false), "login", "user@example.invalid", 1, 401)
+}
+
+func TestCaptureCommitKey(t *testing.T) {
+	pool := testPool(t)
+	svc := a.New(captures.New(pool), images.NewLocalImageStore(t.TempDir()), testVision{}, 1, 1, time.UTC)
+	c := startWithCaptures(t, true, pool, svc).register(t, rand.Text())
+	photo := upload(t, c, false, 201)
+	upload(t, c, false, 429)
+	path := fmt.Sprintf("captures/%d/commit", photo.ID)
+	a, b := *photo.Words[0].WordID, *photo.Words[1].WordID
+	body := fmt.Sprintf(`{"word_ids":[%d,%d]}`, a, b)
+	for _, key := range []string{"  ", strings.Repeat("é", 65)} {
+		c.key = key
+		c.request(t, "POST", path, body, 400, nil)
+	}
+	c.key = strings.Repeat("k", 128)
+	var first, again json.RawMessage
+	c.request(t, "POST", path, body, 200, &first)
+	c.request(t, "POST", path, fmt.Sprintf(`{"word_ids":[%d,%d]}`, b, a), 200, &again)
+	if !bytes.Equal(first, again) {
+		t.Fatal("commit replay changed")
+	}
+	c.request(t, "POST", path, fmt.Sprintf(`{"word_ids":[%d]}`, b), 409, nil)
+	c.request(t, "POST", path, fmt.Sprintf(`{"word_ids":[%d,%d],"deck_id":123}`, a, b), 409, nil)
+	c.request(t, "POST", fmt.Sprintf("captures/%d/commit", photo.ID+1), body, 409, nil)
+}
+
+type deadlineVision struct {
+	onAnalyze chan func()
+	remaining chan time.Duration
+}
+
+func (deadlineVision) Enabled() bool { return true }
+func (v *deadlineVision) Analyze(ctx context.Context, _ []byte) (d.Analysis, error) {
+	deadline, _ := ctx.Deadline()
+	v.remaining <- time.Until(deadline)
+	select {
+	case fn := <-v.onAnalyze:
+		fn()
+	default:
+	}
+	return d.Analysis{Category: "other", Text: "fiets"}, nil
+}
+
+func TestCaptureDeadlinesAndConflict(t *testing.T) {
+	pool := testPool(t)
+	v := &deadlineVision{onAnalyze: make(chan func(), 1), remaining: make(chan time.Duration, 2)}
+	service := a.New(captures.New(pool), images.NewLocalImageStore(t.TempDir()), v, 2, 5, time.UTC)
+	c := startWithCaptures(t, true, pool, service).register(t, rand.Text())
+	photo := upload(t, c, true, 201)
+	path := fmt.Sprintf("captures/%d", photo.ID)
+	v.onAnalyze <- func() {
+		_, err := service.Patch(t.Context(), c.id, photo.ID, new("edited"), nil)
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	c.request(t, "POST", path+"/enhance", "", 409, nil)
+	for range 2 {
+		if left := <-v.remaining; left <= 30*time.Second || left > 40*time.Second {
+			t.Fatal(left)
+		}
 	}
 }

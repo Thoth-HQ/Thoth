@@ -2,13 +2,13 @@
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(operation_key), $1));
 
 -- name: FindStudyOperation :one
-SELECT operation, word_id, response
+SELECT operation, word_id, response, request_hash
 FROM study_operations
 WHERE user_id = $1 AND operation_key = $2;
 
 -- name: InsertStudyOperation :exec
-INSERT INTO study_operations (user_id, operation_key, operation, word_id, response)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash)
+VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: LockUserDeckSettings :exec
 SELECT pg_advisory_xact_lock(hashtext('thoth.user_deck_settings'), hashtext(sqlc.arg(user_id)::bigint::text));
@@ -194,7 +194,7 @@ SET status = 'learned', fsrs_card = sqlc.arg(fsrs_card), due_at = sqlc.arg(due_a
     sync_seq = nextval('user_progress_sync_seq'),
     last_review_at = sqlc.arg(occurred_at)::timestamptz, updated_at = sqlc.arg(occurred_at)
 WHERE user_id = sqlc.arg(user_id) AND word_id = sqlc.arg(word_id)
-RETURNING sync_seq;
+RETURNING sync_seq, consecutive_lapses;
 
 -- name: InsertReviewLog :exec
 INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
@@ -471,15 +471,15 @@ WHERE up.user_id = sqlc.arg(user_id) AND CASE sqlc.arg(scope)::text
     WHEN 'mastered' THEN up.status = 'mastered'
     WHEN 'weak' THEN up.status = 'learned' AND up.consecutive_lapses >= 2
     ELSE false END
-ORDER BY up.updated_at DESC, up.word_id LIMIT 10000;
+ORDER BY up.updated_at DESC, up.word_id LIMIT 10001;
 
 -- name: ExportNotes :many
 SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = sqlc.arg(user_id)
-ORDER BY n.updated_at DESC, n.word_id LIMIT 10000;
+ORDER BY n.updated_at DESC, n.word_id LIMIT 10001;
 
 -- name: ExportSentences :many
 SELECT id, word_id, nl, en, source_type, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
-ORDER BY created_at DESC, id DESC LIMIT 10000;
+ORDER BY created_at DESC, id DESC LIMIT 10001;

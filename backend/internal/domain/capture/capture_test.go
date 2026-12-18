@@ -39,3 +39,18 @@ func TestCategoryAndValid(t *testing.T) {
 		t.Fatal("validity rules")
 	}
 }
+
+func TestDutchShortForms(t *testing.T) {
+	for _, quote := range []string{"'", "’"} {
+		got := Extract(quote + "t " + quote + "s, o.a. A.U.B. d.w.z. m.b.t. t.o.v. z.s.m. 'straat' foto’s")
+		want := strings.Fields("'t 's o.a. a.u.b. d.w.z. m.b.t. t.o.v. z.s.m. straat foto's")
+		if len(got) != len(want) {
+			t.Fatal(got)
+		}
+		for i, tok := range got {
+			if tok.Lemma != want[i] {
+				t.Fatal(tok)
+			}
+		}
+	}
+}
