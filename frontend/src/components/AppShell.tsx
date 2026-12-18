@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Backdrop } from './Backdrop'
+import { ErrorBoundary } from './ErrorBoundary'
 import { Icon } from './Icons'
 
 const destinations = [['/', 'Learn', 'book'], ['/decks', 'Content', 'decks'], ['/stats', 'My Study', 'stats']] as const
@@ -18,7 +19,9 @@ export function AppShell() {
         <div className={inSession
           ? 'mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col px-4 pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:p-5'
           : 'mx-auto flex min-h-full max-w-2xl flex-col gap-3 p-4 md:p-5'}>
-          <Outlet />
+          <ErrorBoundary resetKey={pathname} variant="inline">
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
       <nav aria-label="Primary navigation" className={(inSession ? 'hidden md:flex' : 'flex') +
