@@ -70,10 +70,16 @@ it('keeps distinct normalized POS and meaning pairs, preferring the active deck 
   expect(choices.map(c => c.word_id).sort()).toEqual([1, 4, 5, 6])
 })
 
-it('skips repeated glosses and fills the remaining slots from the next tier', () => {
-  const duplicates = [2, 3, 4].map(id => ({ ...candidate(id), en: 'same' }))
+it('skips repeated glosses with collapsed internal whitespace and fills from the next tier', () => {
+  const duplicates = [
+    { ...candidate(2), en: 'give up' },
+    { ...candidate(3), en: ' give   up ' },
+    { ...candidate(4), pos: ' verb ', en: 'give\tup' },
+  ]
   const choices = selectChoicesLocal(target, [], [...duplicates, candidate(5, false), candidate(6, false)])
-  expect(choices.map(c => c.en).sort()).toEqual(['answer', 'meaning5', 'meaning6', 'same'])
+  expect(choices.map(c => c.en.trim().replace(/\s+/g, ' ').toLowerCase()).sort()).toEqual([
+    'answer', 'give up', 'meaning5', 'meaning6',
+  ])
 })
 
 it('combines lexical data with only the progress fields exposed by Word', () => {

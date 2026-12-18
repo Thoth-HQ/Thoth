@@ -17,8 +17,12 @@ function shuffle<T>(values: T[]) {
   return values
 }
 
+function normalizeGloss(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
 function glossKey({ pos, en }: Choice) {
-  return pos.trim().toLowerCase() + '\0' + en.trim().toLowerCase()
+  return normalizeGloss(pos) + '\0' + normalizeGloss(en)
 }
 
 export function selectChoicesLocal(target: Choice, synonyms: readonly string[], pool: readonly Candidate[]): Choice[] {
@@ -28,11 +32,12 @@ export function selectChoicesLocal(target: Choice, synonyms: readonly string[], 
     excluded.add(lemma)
     excluded.add(lemma.replace(/^zich /, '').replace(/ \(zich\)$/, ''))
   }
+  const targetPos = normalizeGloss(target.pos)
   const tiers: Candidate[][] = [[], [], [], []]
   for (const candidate of pool) {
     const { word_id, pos, en, lemma, sameDeck } = candidate
     if (!en.trim() || word_id === target.word_id || excluded.has(lemma.toLowerCase())) continue
-    const tier = tiers[(sameDeck ? 0 : 2) + (pos !== target.pos ? 1 : 0)]
+    const tier = tiers[(sameDeck ? 0 : 2) + (normalizeGloss(pos) !== targetPos ? 1 : 0)]
     tier.push(candidate)
   }
   const choices = [target]

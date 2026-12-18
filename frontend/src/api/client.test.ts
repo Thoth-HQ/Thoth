@@ -74,6 +74,7 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['PUT', '/words/7/note', () => client.saveWordNote(7, ''), { note: '' }],
   ['GET', '/notes?page=1&limit=20', client.listWordNotes],
   ['GET', '/notes?page=3&limit=100', () => client.listWordNotes(3, 100)],
+  ['GET', '/notes?after_id=42&limit=20', () => client.listWordNotes(1, 20, 42)],
   ['GET', '/corpus/search?q=wachten+op', () => client.searchCorpus('wachten op')],
   ['GET', '/corpus/search?q=wachten+op&register=spoken&limit=10&offset=20',
     () => client.searchCorpus('wachten op', { register: 'spoken', limit: 10, offset: 20 })],
@@ -85,6 +86,7 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/words/7/examples?limit=5', () => client.getWordExamples(7, { limit: 5, offset: 0 })],
   ['GET', '/sentences?page=1&limit=20', client.listSentences],
   ['GET', '/sentences?page=2&limit=10', () => client.listSentences(2, 10)],
+  ['GET', '/sentences?after_id=0&limit=10', () => client.listSentences(1, 10, 0)],
   ['POST', '/sentences', () => client.saveSentence(sentence), sentence],
   ['POST', '/sentences', () => client.saveSentence({
     nl: 'Dag!', word_id: null, audio_url: null, en: undefined, source_type: undefined,
@@ -172,6 +174,7 @@ it('sends the caller’s key unchanged on retries of study submissions', async (
     (key: string) => client.submitReview(7, 'again', key),
     (key: string) => client.finishArticleSprint(sprint, key),
     (key: string) => client.finishPracticeSession(sprint, key),
+    (key: string) => client.commitCaptureWords(4, [7], 2, key),
   ]) {
     const key = client.newIdempotencyKey()
     fetchMock.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json({}))

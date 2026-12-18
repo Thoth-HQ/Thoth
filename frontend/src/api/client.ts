@@ -182,8 +182,8 @@ export const updatePreferencesApi = ({ auto_play, article_colors, syllable_break
 export const getWordNote = (wordId: number) => request<WordNote>(`/words/${wordId}/note`)
 export const saveWordNote = (wordId: number, note: string) =>
   request<WordNote>(`/words/${wordId}/note`, 'PUT', { note })
-export const listWordNotes = (page = 1, limit = 20) =>
-  request<WordNoteListResult>(`/notes?page=${page}&limit=${limit}`)
+export const listWordNotes = (page = 1, limit = 20, afterId?: number) =>
+  request<WordNoteListResult>(afterId === undefined ? `/notes?page=${page}&limit=${limit}` : `/notes?after_id=${afterId}&limit=${limit}`)
 
 function corpusParams(base: Record<string, string>, options?: CorpusQueryOptions) {
   const params = new URLSearchParams(base)
@@ -202,8 +202,8 @@ export function getWordExamples(wordId: number, options?: CorpusQueryOptions) {
   return request<WordExamplesResult>(`/words/${wordId}/examples` + (qs ? '?' + qs : ''))
 }
 
-export const listSentences = (page = 1, limit = 20) =>
-  request<SavedSentenceListResult>(`/sentences?page=${page}&limit=${limit}`)
+export const listSentences = (page = 1, limit = 20, afterId?: number) =>
+  request<SavedSentenceListResult>(afterId === undefined ? `/sentences?page=${page}&limit=${limit}` : `/sentences?after_id=${afterId}&limit=${limit}`)
 export const saveSentence = ({ nl, word_id, en, audio_url, source_type }: CreateSentenceInput) =>
   request<SavedSentence>('/sentences', 'POST', definedFields({ nl, word_id, en, audio_url, source_type }))
 export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')
@@ -284,6 +284,6 @@ export const updateCapture = (id: number, patch: { extracted_text?: string; cate
   request<CaptureDetail>(`/captures/${id}`, 'PATCH', patch)
 export const deleteCapture = (id: number) => request<{ deleted: boolean }>(`/captures/${id}`, 'DELETE')
 export const enhanceCapture = (id: number) => request<CaptureDetail>(`/captures/${id}/enhance`, 'POST', {})
-export const commitCaptureWords = (id: number, wordIds: number[], deckId?: number) =>
-  request<CaptureCommitResult>(`/captures/${id}/commit`, 'POST', { word_ids: wordIds, deck_id: deckId })
+export const commitCaptureWords = (id: number, wordIds: number[], deckId?: number, idempotencyKey?: string) =>
+  request<CaptureCommitResult>(`/captures/${id}/commit`, 'POST', { word_ids: wordIds, deck_id: deckId }, idempotencyKey)
 export const getWordCaptures = (wordId: number) => request<WordCapturesResult>(`/words/${wordId}/captures`)

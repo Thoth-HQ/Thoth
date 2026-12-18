@@ -37,7 +37,9 @@ it('shares concurrent reads for the active account and clears both subscriptions
     expect(syncUserExtras(1)).toBe(pending)
     await pending
   })
-  expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/notes?page=1&limit=100', '/api/sentences?page=1&limit=100'])
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    '/api/notes?after_id=0&limit=100', '/api/sentences?after_id=0&limit=100',
+  ])
   expect(result.current).toEqual(['plural', 21])
   act(() => setExtrasUser(1))
   expect(result.current).toEqual(['plural', 21])
@@ -45,32 +47,68 @@ it('shares concurrent reads for the active account and clears both subscriptions
   expect(result.current).toEqual(['', undefined])
 })
 
-it('hydrates every page of notes and sentences and stops each list at its total', async () => {
-  const notes = Array.from({ length: 101 }, (_, i) => ({ ...note, word_id: i + 1, note: 'note' + i }))
+it('hydrates every cursor page without losing items deleted on earlier pages', async () => {
+  let notes = Array.from({ length: 101 }, (_, i) => ({ ...note, word_id: i + 1, note: 'note' + i }))
   const sentences = Array.from({ length: 200 }, (_, i) => ({ ...sentence, id: i + 1, nl: 'zin' + i }))
   request.mockImplementation(async url => {
     const { pathname, searchParams } = new URL(String(url), 'https://test')
-    const rows = pathname === '/api/notes' ? notes : sentences
-    const start = (Number(searchParams.get('page')) - 1) * 100
-    return Response.json({ items: rows.slice(start, start + 100), total: rows.length })
+    const afterId = Number(searchParams.get('after_id') ?? '0')
+    if (pathname === '/api/notes') {
+      const page = notes.filter(item => item.word_id > afterId).slice(0, 100)
+      // Simulate concurrent deletion of note 1 between cursor pages.
+      notes = notes.filter(item => item.word_id !== 1)
+      return Response.json({ items: page, total: notes.length })
+    }
+    const page = sentences.filter(item => item.id > afterId).slice(0, 100)
+    return Response.json({ items: page, total: sentences.length })
   })
   await syncUserExtras(1)
   expect(request.mock.calls.map(([url]) => url).sort()).toEqual([
-    '/api/notes?page=1&limit=100', '/api/notes?page=2&limit=100',
-    '/api/sentences?page=1&limit=100', '/api/sentences?page=2&limit=100',
+    '/api/notes?after_id=0&limit=100', '/api/notes?after_id=100&limit=100',
+    '/api/sentences?after_id=0&limit=100', '/api/sentences?after_id=100&limit=100', '/api/sentences?after_id=200&limit=100',
   ])
   for (const row of notes) expect(getCachedWordNote(row.word_id)).toBe(row.note)
   for (const row of sentences) expect(getSavedSentenceId(row.nl)).toBe(row.id)
 })
 
-it('caps a list at 50 pages when the server keeps returning full pages', async () => {
+it('caps cursor loops and does not mark truncated hydration complete', async () => {
+  request.mockImplementation(async url => {
+    const { pathname, searchParams } = new URL(String(url), 'https://test')
+    if (pathname === '/api/sentences') return Response.json({ items: [], total: 0 })
+    const afterId = Number(searchParams.get('after_id') ?? '0')
+    return Response.json({
+      items: Array.from({ length: 100 }, (_, i) => ({ ...note, word_id: afterId + i + 1 })),
+      total: 25000,
+    })
+  })
+  await ensureUserExtrasSynced(1)
+  expect(request.mock.calls.filter(([u]) => String(u).startsWith('/api/notes')).at(-1)?.[0]).toBe(
+    '/api/notes?after_id=19900&limit=100',
+  )
+  // Truncated read is not marked hydrated, so another ensureUserExtrasSynced retries.
+  request.mockClear()
+  request.mockResolvedValueOnce(Response.json({ items: [note], total: 1 }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(2)
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('stops pagination on non-increasing cursors without marking complete', async () => {
   request.mockImplementation(async url => String(url).startsWith('/api/notes')
-    ? Response.json({ items: Array(100).fill(note), total: 5100 })
+    ? Response.json({ items: Array(100).fill({ ...note, word_id: 5 }), total: 200 })
     : Response.json({ items: [], total: 0 }))
-  await syncUserExtras(1)
-  expect(request).toHaveBeenCalledTimes(51)
-  expect(request.mock.calls.at(-1)?.[0]).toBe('/api/notes?page=50&limit=100')
-  expect(getCachedWordNote(note.word_id)).toBe(note.note)
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(request.mock.calls.filter(([u]) => String(u).startsWith('/api/notes')).map(([u]) => u)).toEqual([
+    '/api/notes?after_id=0&limit=100',
+    '/api/notes?after_id=5&limit=100',
+  ])
+  request.mockClear()
+  request.mockImplementation(async () => Response.json({ items: [], total: 0 }))
+  await ensureUserExtrasSynced(1)
+  expect(request).toHaveBeenCalledTimes(2)
 })
 
 it('stops pagination when the account changes before the first page arrives', async () => {

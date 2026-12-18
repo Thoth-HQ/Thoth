@@ -46,7 +46,6 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   const [refreshTick, setRefreshTick] = useState(0)
   const [newCaptureFile, setNewCaptureFile] = useState<File | null>(null)
   const captureInputRef = useRef<HTMLInputElement>(null)
-  if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
   const rawView = params.get('view')
   const section = rawView === 'sentences' || rawView === 'notes' || rawView === 'captures' ? rawView : 'words'
   const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
@@ -57,6 +56,12 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   useEffect(() => {
     if (section !== 'captures') setNewCaptureFile(null)
   }, [section])
+
+  const changeCapturesPage = useCallback((value: number) => {
+    setParams({ view: 'captures', page: String(value) })
+  }, [setParams])
+
+  if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }
@@ -139,7 +144,7 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
         <CapturesSection userId={userId} page={page} newFile={newCaptureFile}
           onClearNewFile={() => setNewCaptureFile(null)}
           onPickPhoto={() => captureInputRef.current?.click()}
-          changePage={value => setParams({ view: 'captures', page: String(value) })} />
+          changePage={changeCapturesPage} />
       )}
       {lookupToken && (
         <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')}

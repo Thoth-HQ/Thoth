@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ApiError, commitCaptureWords, createCapture, deleteCapture, enhanceCapture, getDecks, updateCapture,
+  ApiError, commitCaptureWords, createCapture, deleteCapture, enhanceCapture, getDecks, newIdempotencyKey, updateCapture,
 } from '../api/client'
 import { invalidateStudyCache } from '../session/cache'
 import {
@@ -22,11 +22,15 @@ function formatShortDate(iso: string) {
   return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-function captureErrorMessage(error: unknown, fallback: string) {
+function captureErrorMessage(error: unknown, fallback: string, storageCapFallback = false) {
   if (error instanceof ApiError) {
     if (error.status === 413) return 'Photo is too large'
     if (error.status === 409) return 'Capture changed. Reopen to refresh.'
-    if (error.status === 429) return 'Daily limit reached'
+    if (error.status === 429) {
+      return storageCapFallback || error.message.toLowerCase().includes('storage')
+        ? 'Capture limit reached. Delete old captures to save more.'
+        : 'Daily limit reached'
+    }
     if (error.status === 503) return 'Enhance unavailable right now'
   }
   return fallback
@@ -141,7 +145,7 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
       })
       onCreated(detail)
     } catch (error) {
-      setSaveError(captureErrorMessage(error, 'Could not save capture. Try again.'))
+      setSaveError(captureErrorMessage(error, 'Could not save capture. Try again.', !enhance))
     } finally {
       setSaving(false)
     }
@@ -241,6 +245,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
+  const pendingCommitRef = useRef<{ signature: string; key: string } | null>(null)
   const decks = useLoad(getDecks)
 
   const seed = useMemo(() => (
@@ -355,21 +360,28 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
 
   async function commitSelected() {
     if (busy || !selectedIds.length) return
+    const sortedIds = [...selectedIds].sort((a, b) => a - b)
+    const signature = `${capture.id}:${targetDeckId}:${sortedIds.join(',')}`
+    if (pendingCommitRef.current?.signature !== signature) {
+      pendingCommitRef.current = { signature, key: newIdempotencyKey() }
+    }
     setBusy(true)
     setError('')
     setStatus('')
     try {
       const res = await commitCaptureWords(
         capture.id,
-        selectedIds,
+        sortedIds,
         targetDeckId ? Number(targetDeckId) : undefined,
+        pendingCommitRef.current.key,
       )
+      pendingCommitRef.current = null
       if (userId !== undefined) await evictPrivateDeckPack(userId, res.deck_id)
       invalidateStudyCache()
       onUpdated(res.capture)
       setStatus(`Added to ${res.deck_name}`)
-    } catch {
-      setError('Could not add words. Try again.')
+    } catch (reason) {
+      setError(captureErrorMessage(reason, 'Could not add words. Try again.'))
     } finally {
       setBusy(false)
     }

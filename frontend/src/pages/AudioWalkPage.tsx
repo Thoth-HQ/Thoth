@@ -45,7 +45,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
   const [loading, setLoading] = useState(() => sampleLocalAudioWalkTracks(userId, 'learned', 50) === null)
   const [failed, setFailed] = useState(false)
   const [savingStar, setSavingStar] = useState(false)
-  const [starError, setStarError] = useState(false)
+  const [starErrorWordId, setStarErrorWordId] = useState<number | null>(null)
 
   const hydratedKeyRef = useRef(tracks.length > 0 ? `${userId}:learned:0` : '')
   const snapshotRef = useRef({ tracks, walk })
@@ -110,7 +110,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
 
   const selectSource = useCallback((next: AudioWalkSource) => {
     if (next === source) return
-    setStarError(false)
+    setStarErrorWordId(null)
     controllerRef.current?.stop()
     const local = sampleLocalAudioWalkTracks(userId, next, 50)
     if (local) {
@@ -142,26 +142,27 @@ export function AudioWalkPage({ userId }: { userId: number }) {
   const track = tracks[walk.index]
 
   useEffect(() => {
-    setStarError(false)
+    setStarErrorWordId(null)
   }, [walk.index])
 
   async function toggleStar() {
     if (!track || savingStar) return
+    const targetWordId = track.word_id
     setSavingStar(true)
-    setStarError(false)
+    setStarErrorWordId(null)
     try {
-      const saved = await updateWordFlags(track.word_id, { is_favorite: !track.is_favorite })
+      const saved = await updateWordFlags(targetWordId, { is_favorite: !track.is_favorite })
       recordStudyMutation({
-        word_id: saved.word_id ?? track.word_id,
+        word_id: saved.word_id ?? targetWordId,
         status: saved.status,
         is_favorite: saved.is_favorite,
         sync_seq: saved.sync_seq,
       })
       setTracks(list => list.map(item =>
-        item.word_id === track.word_id ? { ...item, is_favorite: saved.is_favorite } : item))
-      controllerRef.current?.setFavorite(track.word_id, saved.is_favorite)
+        item.word_id === targetWordId ? { ...item, is_favorite: saved.is_favorite } : item))
+      controllerRef.current?.setFavorite(targetWordId, saved.is_favorite)
     } catch {
-      setStarError(true)
+      setStarErrorWordId(targetWordId)
     } finally {
       setSavingStar(false)
     }
@@ -252,7 +253,9 @@ export function AudioWalkPage({ userId }: { userId: number }) {
               <div className="mt-3 flex justify-center">
                 <AudioStatus url={walk.activeUrl ?? track.audio_word_url} />
               </div>
-              {starError && <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>}
+              {track && starErrorWordId === track.word_id && (
+                <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>
+              )}
             </section>
           )}
         </div>

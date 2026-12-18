@@ -182,8 +182,8 @@ async function warmPack(count = 5) {
   request.mockImplementation(async url => {
     switch (url) {
       case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 2, preferences })
-      case '/api/notes?page=1&limit=100': return Response.json({ items: [{ word_id: 1, note: 'note' }] })
-      case '/api/sentences?page=1&limit=100': return Response.json({ items: [{ nl: 'Hoi!', id: 4 }] })
+      case '/api/notes?after_id=0&limit=100': return Response.json({ items: [{ word_id: 1, note: 'note' }] })
+      case '/api/sentences?after_id=0&limit=100': return Response.json({ items: [{ nl: 'Hoi!', id: 4 }] })
       case '/api/packs/manifest': return Response.json({ packs: [] })
       case '/api/decks/8/pack': return Response.json(pack)
       case '/api/sync/pull?since_seq=0&limit=500':
@@ -230,13 +230,13 @@ it('ignores a previous account’s home response even when it arrives after logi
 
 it('loads extras after the pack, refreshes them on unchanged progress and clears them on user switch', async () => {
   const summary = await warmPack()
-  expect(requestedPaths().slice(-2)).toEqual(['/api/notes?page=1&limit=100', '/api/sentences?page=1&limit=100'])
+  expect(requestedPaths().slice(-2)).toEqual(['/api/notes?after_id=0&limit=100', '/api/sentences?after_id=0&limit=100'])
   expect(getCachedWordNote(1)).toBe('note')
   expect(getSavedSentenceId('Hoi!')).toBe(4)
   request.mockClear()
   await syncHomePacks(summary)
   expect(requestedPaths()).toEqual([
-    '/api/sync/pull?since_seq=5&limit=500', '/api/notes?page=1&limit=100', '/api/sentences?page=1&limit=100',
+    '/api/sync/pull?since_seq=5&limit=500', '/api/notes?after_id=0&limit=100', '/api/sentences?after_id=0&limit=100',
   ])
   setCacheUser(2)
   expect(getCachedWordNote(1)).toBe('')
