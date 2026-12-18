@@ -177,3 +177,25 @@ func TestPlanReview(t *testing.T) {
 		t.Fatal(retry, update, err)
 	}
 }
+
+func TestUniqueGlossAcrossTiers(t *testing.T) {
+	target := Choice{1, "noun", "a car"}
+	pool := []Candidate{
+		{Choice{2, " NOUN ", "A  Car "}, "auto", true},
+		{Choice{3, "noun", "a bike"}, "fiets", true},
+		{Choice{4, "Noun", " A BIKE"}, "rijwiel", false},
+		{Choice{5, "verb", "to say"}, "zeggen", false},
+		{Choice{6, "noun", "book"}, "boek", false},
+	}
+	for range 20 {
+		got := SelectChoices(target, nil, pool)
+		if len(got) != 4 {
+			t.Fatal(got)
+		}
+		for _, c := range got {
+			if c.WordID == 2 || c.WordID == 4 {
+				t.Fatal(got)
+			}
+		}
+	}
+}

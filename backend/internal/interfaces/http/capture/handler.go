@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -89,10 +90,15 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 			return
 		case errors.Is(err, d.Invalid):
 			code = 400
+		case errors.Is(err, d.Conflict):
+			code = 409
 		case errors.Is(err, d.Missing):
 			code = 404
 		case errors.As(err, &large), errors.Is(err, d.TooLarge):
 			code = 413
+		case errors.Is(err, d.StorageFull):
+			respond.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Capture storage limit reached"})
+			return
 		case errors.Is(err, d.Quota):
 			code = 429
 		case errors.Is(err, d.Unavailable):
@@ -104,15 +110,15 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 	}
 }
 
-func Register(r chi.Router, s *a.Service) {
+func Register(r, slow chi.Router, s *a.Service) {
 	h := handler{s}
 	r.Get("/api/captures/capabilities", bind(200, h.capabilities))
-	r.Post("/api/captures", bind(201, h.create))
+	slow.Post("/api/captures", bind(201, h.create))
 	r.Get("/api/captures", bind(200, h.list))
 	r.Get("/api/captures/{id}", bind(200, h.get))
 	r.Patch("/api/captures/{id}", bind(200, h.patch))
 	r.Delete("/api/captures/{id}", bind(200, h.remove))
-	r.Post("/api/captures/{id}/enhance", bind(200, h.enhance))
+	slow.Post("/api/captures/{id}/enhance", bind(200, h.enhance))
 	r.Post("/api/captures/{id}/commit", bind(200, h.commit))
 	r.Get("/api/captures/{id}/image", bind(200, h.image))
 	r.Get("/api/words/{id}/captures", bind(200, h.anchors))
@@ -216,7 +222,11 @@ func (h handler) commit(w http.ResponseWriter, r *http.Request, u, id int64) (an
 	if !respond.DecodeStrict(w, r, &p) {
 		return nil, d.Invalid
 	}
-	c, err := h.s.Commit(r.Context(), u, id, p.IDs, p.Deck)
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if keys := r.Header.Values("Idempotency-Key"); len(keys) > 0 && (len(keys) != 1 || key == "" || len(key) > 128 || !d.Valid(key, 128)) {
+		return nil, d.Invalid
+	}
+	c, err := h.s.Commit(r.Context(), u, a.CommitRequest{CaptureID: id, WordIDs: p.IDs, DeckID: p.Deck, OperationKey: key})
 	if err != nil {
 		return nil, err
 	}

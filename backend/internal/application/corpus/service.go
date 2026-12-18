@@ -126,7 +126,8 @@ func (s *Service) search(ctx context.Context, query string, forms []string, filt
 		}
 		merge(rows)
 	}
-	hasMore := len(items) >= filter.Limit
+	pageLimit := filter.Limit - 1 - offset
+	hasMore := len(items) >= filter.Limit && offset+pageLimit <= 200
 	items = items[min(offset, len(items)):min(len(items), filter.Limit-1)]
 	for i := range items {
 		items[i].Highlights = domaincorpus.FindHighlights(items[i].NL, []string{query}, forms)

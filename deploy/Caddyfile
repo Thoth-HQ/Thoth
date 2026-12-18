@@ -1,9 +1,23 @@
+{
+	servers {
+		trusted_proxies static {$TRUSTED_PROXY_CIDR:127.0.0.1/32}
+		trusted_proxies_strict
+	}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
 
 	handle /api/* {
 		header ?Cache-Control "no-store"
-		reverse_proxy thoth-backend:8080
+		reverse_proxy thoth-backend:8080 {
+			header_up X-Real-IP {client_ip}
+		}
 	}
 
 	handle_path /audio/* {

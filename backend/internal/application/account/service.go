@@ -32,7 +32,7 @@ func (s *Service) EnsureSeedAdmin(ctx context.Context, email, password string) e
 	if err := domainaccount.ValidateSeedPassword(password); err != nil {
 		return err
 	}
-	hash, err := s.hasher.Hash(password)
+	hash, err := s.hasher.Hash(ctx, password)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (s *Service) Register(ctx context.Context, email, password, displayName str
 	if err := domainaccount.ValidatePassword(password); err != nil {
 		return AuthResult{}, err
 	}
-	hash, err := s.hasher.Hash(password)
+	hash, err := s.hasher.Hash(ctx, password)
 	if err != nil {
 		return AuthResult{}, err
 	}
@@ -67,13 +67,19 @@ func (s *Service) Login(ctx context.Context, email, password string) (AuthResult
 	}
 	credentials, err := s.repo.FindByEmail(ctx, domainaccount.NormalizeEmail(email))
 	if errors.Is(err, domainaccount.ErrNotFound) {
-		s.hasher.CompareDummy(password)
+		s.hasher.CompareDummy(ctx, password)
+		if ctx.Err() != nil {
+			return AuthResult{}, ctx.Err()
+		}
 		return AuthResult{}, domainaccount.ErrInvalidCredentials
 	}
 	if err != nil {
 		return AuthResult{}, err
 	}
-	if s.hasher.Compare(credentials.PasswordHash, password) != nil {
+	if err = s.hasher.Compare(ctx, credentials.PasswordHash, password); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return AuthResult{}, err
+		}
 		return AuthResult{}, domainaccount.ErrInvalidCredentials
 	}
 	return s.issue(credentials.User)

@@ -19,11 +19,13 @@ chmod 600 .env
 - 用 `openssl rand -hex 32` 生成独立的 `JWT_SECRET`。禁止记录密钥或提交 `.env`。
 - `ALLOW_REGISTRATION=false` 关闭公开注册。`SEED_ADMIN_EMAIL` 和 `SEED_ADMIN_PASSWORD` 设置初始管理员邮箱和强密码，启动时不覆盖已有密码。
 - `DOMAIN` 填写完整域名，不含协议和路径。按需配置 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`，缺少密钥时停用在线语音合成。
+- 拍照增强仅使用 `VISION_API_KEY`，留空时关闭。按需配置 `VISION_BASE_URL`、`VISION_MODEL`。`CAPTURE_DAILY_LIMIT` 默认 20，调用前计费，失败不返还额度。`CAPTURE_MAX_PER_USER` 限制每个账号保存的照片数，默认 500，允许 1 至 10000。
+- Compose 内部后端启用 `TRUST_CADDY`，仅读取 Caddy 覆盖的 `X-Real-IP`。后端端口禁止直接对外开放。独立运行且直接接收客户端请求时保持默认关闭。
 
 ## 3. 首次部署
 
 ```bash
-mkdir -p data/pgdata data/audio/lookup data/backups
+mkdir -p data/pgdata data/audio/lookup data/backups data/captures data/packs
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
@@ -35,7 +37,8 @@ docker compose --env-file .env -f deploy/docker-compose.yml ps
 当宿主机 `80`/`443` 端口已由现有反向代理占用时（需 Docker Compose v2.24.4 及以上版本），启动命令追加 `-f deploy/docker-compose.proxy.yml`：
 
 - 该覆盖文件将 `thoth-caddy` 的 `DOMAIN` 覆盖为 `:80` 并覆盖端口映射，使其仅监听 `127.0.0.1:${THOTH_HTTP_PORT:-8088}:80`（`thoth-db` 与 `thoth-backend` 本身不暴露宿主机端口）。
-- 仅在首次部署或更新后启动时追加覆盖文件：
+- 在 `.env` 中将 `TRUSTED_PROXY_CIDR` 设为容器实际看到的宿主机代理地址（单个 IPv4 地址使用 `/32`），使限流区分真实客户端。不得信任任意来源。直接对外提供 HTTPS 的部署保留默认值。
+- 首次部署与升级均需加载覆盖文件。
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build
@@ -87,28 +90,72 @@ docker compose --env-file .env -f deploy/docker-compose.yml restart
 15 3 * * * /opt/thoth/deploy/backup.sh
 ```
 
-归档仅包含数据库。归档、`data/audio/` 和 `.env` 分别加密异地保存，定期在隔离数据库试恢复。
+当 `data/captures/` 非空时，脚本同时生成同时间戳的 `thoth_captures_YYYYMMDD_HHMMSS.tar.gz`，以 `captures/` 为归档根目录。归档经 `tar -tzf` 验证后原子发布，与数据库备份使用相同保留期。数据库快照与文件打包并非原子操作，严格一致的备份需暂停写入。两份归档、`data/audio/` 和 `.env` 分别加密异地保存，定期在隔离环境试恢复。
 
-**恢复会覆盖归档中的同名数据库对象。** 确认目标库、可信归档及对应音频版本，暂停其他写入，将待恢复归档置于清理目录之外。以下命令在维护窗口内停止后端，另存当前库，再以单事务恢复。失败时保持后端停止，排查后重试。
+**恢复会替换目标数据库及对应的照片目录。** 确认目标库、可信归档、配套音频版本及对应软件版本，暂停其他写入，将待恢复归档置于清理目录之外。以下命令在维护窗口内停止后端，另存当前库，在干净的临时库（`${POSTGRES_DB}_restore`）中以单事务完成恢复后再切换库名（避免原地 `--clean` 被旧版本尚未包含的外键表阻塞），并恢复配套照片归档；如需回退到迁移前的历史备份，启动后端前先将后端镜像回退到与该迁移版本匹配的版本。切换失败时保持后端停止，排查并清理临时库后重试。
 
 ```bash
 (
-  set -eu
+  set -euo pipefail
   DUMP=/srv/recovery/thoth_YYYYMMDD_HHMMSS.dump
   compose=(docker compose --env-file .env -f deploy/docker-compose.yml)
   "${compose[@]}" exec -T thoth-db pg_restore --list < "$DUMP" >/dev/null
   "${compose[@]}" stop thoth-backend
   BACKUP_DIR="$PWD/data/backups/pre-restore" deploy/backup.sh
-  "${compose[@]}" exec -T thoth-db sh -c 'pg_restore --single-transaction --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$DUMP"
-  "${compose[@]}" start thoth-backend
+  "${compose[@]}" exec -T thoth-db sh -ec '
+    set -eu
+    RESTORE_DB="${POSTGRES_DB}_restore"
+    PREV_DB="${POSTGRES_DB}_prev"
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -v restore="$RESTORE_DB" -c 'DROP DATABASE IF EXISTS :"restore";'
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -v restore="$RESTORE_DB" -v owner="$POSTGRES_USER" -c 'CREATE DATABASE :"restore" OWNER :"owner";'
+    pg_restore --single-transaction --no-owner -U "$POSTGRES_USER" -d "$RESTORE_DB"
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+      -v target="$POSTGRES_DB" -v restore="$RESTORE_DB" -v prev="$PREV_DB" <<\SQL
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname IN (:'\''target'\'', :'\''prev'\'') AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS :"prev";
+ALTER DATABASE :"target" RENAME TO :"prev";
+ALTER DATABASE :"restore" RENAME TO :"target";
+SQL
+  ' < "$DUMP"
+  ARCHIVE="${DUMP%/*}/thoth_captures_${DUMP##*/thoth_}"
+  ARCHIVE="${ARCHIVE%.dump}.tar.gz"
+  restore=$(mktemp -d data/restore.XXXXXXXX)
+  if [[ -f "$ARCHIVE" ]]; then
+    tar -tzf "$ARCHIVE" >/dev/null
+    tar -xzf "$ARCHIVE" -C "$restore" --no-same-owner
+  else
+    test "$("${compose[@]}" exec -T thoth-db sh -c 'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM user_captures"')" = 0
+    mkdir "$restore/captures"
+  fi
+  test -d "$restore/captures"
+  if [[ -d data/captures ]]; then mv data/captures "$restore/previous"; fi
+  mv "$restore/captures" data/captures
 )
 ```
 
-恢复后按第 4 节复核服务、账号、学习进度与音频。
+**每次恢复数据库后，必须在恢复流量前轮换 `JWT_SECRET`。** 使用新的独立随机值更新部署密钥，重建后端容器，使恢复前签发的令牌全部失效。仅重启既有容器不会重新加载密钥。恢复库含照片记录但缺少对应归档时，保持后端停止，补齐文件后再重建。
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate thoth-backend
+```
+
+恢复后按第 4 节复核登录、学习进度、照片及音频。验证完成后再删除保留库 `${POSTGRES_DB}_prev`，并按备份保留策略清理 `data/restore.*/previous`（包含历史归档生成的照片文件，必要时以宿主机清理命令或容器权限移除）。
+
+### 5.1 公共词包
+
+词包引用数据库中的词书 ID 和词条 ID。使用 `scripts/sync_public.sh --sync-remote` 时，源库与目标库的 ID 或词书版本不一致会跳过词包传输。**恢复、迁移或同步后只要 ID 不一致，必须连接目标数据库重新生成全部词包。** 在可访问目标库且已安装 psycopg 的环境中，通过环境变量注入目标库 `DATABASE_URL`，将产物写入目标部署挂载的目录。
+
+```bash
+python3 scripts/build_packs.py --output-dir data/packs
+```
+
+核对 `manifest.json` 中的 `deck_id`、`content_version` 与目标库一致。
 
 ## 6. 升级
 
-升级前执行 `deploy/backup.sh`，记录当前版本。更新源码后本地重建：
+升级前执行 `deploy/backup.sh`，记录当前版本。源码部署和镜像部署均须同步本版本的 `deploy/docker-compose.yml`、`deploy/backup.sh` 与 `scripts/sync_public.sh`，执行 `mkdir -p data/captures data/packs`，确认后端挂载照片目录。镜像更新不会替换宿主机上的编排文件。更新源码后本地重建。
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
@@ -121,7 +168,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml pull &&
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --no-build
 ```
 
-保留 `data/pgdata/`、`data/audio/` 和 Caddy 证书卷。宿主机共享反向代理部署时，在上述 `pull` 与 `up` 命令中保留 `-f deploy/docker-compose.proxy.yml`。升级后重复第 4 节验证。
+保留 `data/pgdata/`、`data/audio/`、`data/captures/`、`data/packs/` 和 Caddy 证书卷。宿主机共享反向代理部署时，在上述 `pull` 与 `up` 命令中保留 `-f deploy/docker-compose.proxy.yml`。升级后重复第 4 节验证。
 
 ## 7. CI/CD 自动构建与发布
 

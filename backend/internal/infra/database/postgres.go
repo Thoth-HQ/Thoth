@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,6 +46,8 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+var sqlState = regexp.MustCompile("^[0-9A-Z]{5}$")
+
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	files, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
@@ -55,6 +59,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '120000'; SET LOCAL lock_timeout = '15000'"); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('thoth.schema_migrations'))`); err != nil {
 				return err
 			}
@@ -74,6 +81,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		})
 		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && sqlState.MatchString(pgErr.Code) {
+				return fmt.Errorf("database migration %s failed (SQLSTATE %s)", version, pgErr.Code)
+			}
 			return fmt.Errorf("database migration %s failed", version)
 		}
 	}

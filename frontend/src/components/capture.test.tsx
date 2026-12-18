@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setToken } from '../api/client'
 import { audioPlayer } from '../audio/player'
@@ -84,10 +85,17 @@ beforeEach(() => {
     clear: () => storage.clear(),
   })
   let urlCount = 0
-  vi.stubGlobal('URL', {
-    createObjectURL: vi.fn(() => `blob:test-${++urlCount}`),
-    revokeObjectURL: vi.fn(),
-  })
+  const RealURL = globalThis.URL
+  vi.stubGlobal('URL', Object.assign(
+    function MockURL(input: string | URL, base?: string | URL) {
+      return new RealURL(input, base)
+    } as unknown as typeof URL,
+    RealURL,
+    {
+      createObjectURL: vi.fn(() => `blob:test-${++urlCount}`),
+      revokeObjectURL: vi.fn(),
+    },
+  ))
   setToken('tok')
   setCacheUser(null)
   setCacheUser(1)
@@ -298,4 +306,320 @@ it('opens WordPhotoSheet lazily from WordDetail Photo pill and renders empty sta
   fetchMock.mockResolvedValueOnce(jsonReply({ items: [] }))
   render(<WordPhotoSheet word={sampleWord} onClose={onClose} />)
   expect(await screen.findByText('No saved photos for this word')).toBeVisible()
+})
+
+it('handles OCR abort/failure, 413/409 errors, filter failure recovery, category eviction, and file cleanup on tab switch', async () => {
+  const compressedBlob = new Blob(['jpeg-bytes'], { type: 'image/jpeg' })
+  vi.spyOn(captureMedia, 'compressCaptureImage').mockResolvedValue(compressedBlob)
+  let capturedSignal: AbortSignal | undefined
+  let rejectOcr!: (err: unknown) => void
+  vi.spyOn(captureMedia, 'runLocalDutchOcr').mockImplementationOnce((_blob, _progress, _loader, signal) => {
+    capturedSignal = signal
+    return new Promise((_resolve, reject) => {
+      rejectOcr = reject
+    })
+  })
+
+  const file = new File(['raw'], 'large.png', { type: 'image/png' })
+  const { unmount } = render(
+    <NewCaptureSheet file={file} capabilities={capsOff} onCreated={vi.fn()} onClose={vi.fn()} />,
+  )
+
+  expect(await screen.findByRole('button', { name: 'Save without text' })).toBeVisible()
+  await waitFor(() => expect(capturedSignal).toBeDefined())
+  expect(capturedSignal!.aborted).toBe(false)
+  unmount()
+  expect(capturedSignal!.aborted).toBe(true)
+  rejectOcr(new DOMException('Aborted', 'AbortError'))
+
+  vi.spyOn(captureMedia, 'runLocalDutchOcr').mockRejectedValueOnce(new Error('offline cdn'))
+  fetchMock.mockResolvedValueOnce(jsonReply({}, 413))
+  render(<NewCaptureSheet file={file} capabilities={capsOff} onCreated={vi.fn()} onClose={vi.fn()} />)
+  expect(await screen.findByText('Could not read text')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Photo is too large')
+  cleanup()
+
+  const renamedCapturedDeck: DeckSummary = { ...capturedDeck, name: 'Saved Captures' }
+  fetchMock.mockImplementation(async (url, init) => {
+    const u = String(url)
+    const method = init?.method ?? 'GET'
+    if (u.startsWith('/api/decks')) return jsonReply({ decks: [sampleDeck, customDeck, renamedCapturedDeck] })
+    if (u.startsWith('/api/captures/7/image')) return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 })
+    if (u.startsWith('/api/captures/7/enhance') && method === 'POST') return jsonReply({}, 409)
+    return jsonReply({})
+  })
+  function DetailHarness() {
+    const [detail, setDetail] = useState(sampleDetail)
+    return (
+      <MemoryRouter>
+        <CaptureDetailSheet capture={detail} capabilities={capsOn} userId={1}
+          onUpdated={setDetail} onDeleted={vi.fn()} onClose={vi.fn()} />
+      </MemoryRouter>
+    )
+  }
+
+  render(<DetailHarness />)
+  await waitFor(() => expect(screen.getByRole('option', { name: 'Work Dutch' })).toBeInTheDocument())
+  expect(screen.queryByRole('option', { name: 'Saved Captures' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  expect(screen.getByLabelText('Extracted text')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Enhance' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Capture changed. Reopen to refresh.')
+  cleanup()
+
+  fetchMock.mockImplementation(async url => {
+    const u = String(url)
+    if (u.startsWith('/api/captures/capabilities')) return jsonReply(capsOn)
+    if (u.startsWith('/api/captures/7/image')) return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 })
+    if (u.startsWith('/api/captures') && u.includes('category=menu')) return jsonReply({}, 500)
+    if (u.startsWith('/api/captures')) {
+      return jsonReply({
+        items: [{
+          id: 7, category: 'packaging', excerpt: 'Plasticvrije doekjes', word_count: 3, added_count: 0,
+          enhanced: false, image_url: '/api/captures/7/image', created_at: '2026-12-17T12:00:00Z',
+        }],
+        total: 1, page: 1, limit: 20,
+      })
+    }
+    if (u.startsWith('/api/words')) return jsonReply({ items: [], total: 0, page: 1, limit: 20 })
+    return jsonReply({})
+  })
+  render(
+    <MemoryRouter initialEntries={['/decks?view=captures']}>
+      <Routes>
+        <Route path="/decks" element={<DecksPage userId={1} />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+  expect(await screen.findByText('Plasticvrije doekjes')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Menu' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+  expect(screen.queryByText('Plasticvrije doekjes')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'All' }))
+  expect(await screen.findByText('Plasticvrije doekjes')).toBeVisible()
+
+  const input = screen.getByLabelText('Choose capture photo') as HTMLInputElement
+  fireEvent.change(input, { target: { files: [file] } })
+  expect(await screen.findByRole('heading', { name: 'New capture' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Words' }))
+  await screen.findByText('No favorite words yet')
+  fireEvent.click(screen.getByRole('button', { name: 'Captures' }))
+  await screen.findByText('Plasticvrije doekjes')
+  expect(screen.queryByRole('heading', { name: 'New capture' })).toBeNull()
+})
+
+it('does not revert to Loading when a deletion refresh resolves after switching filters, and handles plan redirect without hook crashes', async () => {
+  let resolveMenu!: (value: Response) => void
+  let listCalls = 0
+  let currentList = [{
+    id: 7, category: 'packaging', excerpt: 'Plasticvrije doekjes', word_count: 3, added_count: 0,
+    enhanced: false, image_url: '/api/captures/7/image', created_at: '2026-12-17T12:00:00Z',
+  }]
+  fetchMock.mockImplementation(async (url, init) => {
+    const u = String(url)
+    if (u.startsWith('/api/captures/capabilities')) return jsonReply(capsOn)
+    if (u.startsWith('/api/captures/7/image')) return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 })
+    if (u.startsWith('/api/captures/7') && init?.method === 'DELETE') {
+      currentList = []
+      return jsonReply({ deleted: true })
+    }
+    if (u.startsWith('/api/captures/7')) return jsonReply(sampleDetail)
+    if (u.startsWith('/api/captures') && u.includes('category=menu')) {
+      return new Promise(resolve => { resolveMenu = resolve })
+    }
+    if (u.startsWith('/api/captures')) {
+      listCalls++
+      if (listCalls === 2) {
+        return new Promise(resolve => setTimeout(() => resolve(jsonReply({ items: currentList, total: currentList.length, page: 1, limit: 20 })), 30))
+      }
+      return jsonReply({ items: currentList, total: currentList.length, page: 1, limit: 20 })
+    }
+    if (u.startsWith('/api/decks')) return jsonReply({ decks: [sampleDeck] })
+    return jsonReply({})
+  })
+
+  render(
+    <MemoryRouter initialEntries={['/decks?view=captures']}>
+      <Link to="/decks?tab=plan">Go plan</Link>
+      <Routes>
+        <Route path="/decks" element={<DecksPage userId={1} />} />
+        <Route path="/stats" element={<h1>Stats target</h1>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  expect(await screen.findByText('Plasticvrije doekjes')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /Plasticvrije doekjes/ }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete capture' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'Menu' }))
+  resolveMenu(jsonReply({
+    items: [{
+      id: 8, category: 'menu', excerpt: 'Dagmenu', word_count: 1, added_count: 0,
+      enhanced: false, image_url: '/api/captures/7/image', created_at: '2026-12-17T13:00:00Z',
+    }],
+    total: 1, page: 1, limit: 20,
+  }))
+  expect(await screen.findByText('Dagmenu')).toBeVisible()
+  await new Promise(resolve => setTimeout(resolve, 40))
+  expect(screen.getByText('Dagmenu')).toBeVisible()
+  expect(screen.queryByText('Loading')).toBeNull()
+
+  fireEvent.click(screen.getByRole('link', { name: 'Go plan' }))
+  expect(await screen.findByRole('heading', { name: 'Stats target' })).toBeVisible()
+})
+
+it('reconciles empty page after category move and refreshes active search when text edits exclude an item', async () => {
+  let rows = Array.from({ length: 21 }, (_, idx) => ({
+    id: 100 - idx,
+    category: 'packaging' as const,
+    excerpt: idx === 20 ? 'Biologisch afbreekbaar' : `Item ${idx + 1}`,
+    word_count: 1,
+    added_count: 0,
+    enhanced: false,
+    image_url: '/api/captures/7/image',
+    created_at: '2026-12-17T12:00:00Z',
+    extracted_text: idx === 20 ? 'Biologisch afbreekbaar' : `Item ${idx + 1}`,
+    context: '',
+  }))
+  fetchMock.mockImplementation(async (url, init) => {
+    const u = String(url)
+    if (u.startsWith('/api/captures/capabilities')) return jsonReply(capsOn)
+    if (u.endsWith('/image')) return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 })
+    if (u.startsWith('/api/captures/') && init?.method === 'PATCH') {
+      const id = Number(u.split('/').pop())
+      const patch = JSON.parse(String(init.body))
+      rows = rows.map(r => r.id === id ? {
+        ...r,
+        category: patch.category ?? r.category,
+        extracted_text: patch.extracted_text ?? r.extracted_text,
+        excerpt: (patch.extracted_text ?? r.excerpt).slice(0, 160),
+      } : r)
+      const found = rows.find(r => r.id === id)!
+      return jsonReply({
+        ...sampleDetail, id: found.id, category: found.category,
+        extracted_text: found.extracted_text, updated_at: '2026-12-17T12:05:00Z',
+      })
+    }
+    if (u.startsWith('/api/captures/')) {
+      const id = Number(u.split('/').pop())
+      const found = rows.find(r => r.id === id)!
+      return jsonReply({
+        ...sampleDetail, id: found.id, category: found.category, extracted_text: found.extracted_text,
+      })
+    }
+    if (u.startsWith('/api/captures')) {
+      const parsed = new URL(u, 'https://test')
+      const cat = parsed.searchParams.get('category') ?? 'all'
+      const q = (parsed.searchParams.get('q') ?? '').toLowerCase()
+      const p = Number(parsed.searchParams.get('page') ?? '1')
+      const matched = rows.filter(r => (cat === 'all' || r.category === cat) && (!q || r.extracted_text.toLowerCase().includes(q)))
+      return jsonReply({ items: matched.slice((p - 1) * 20, p * 20), total: matched.length, page: p, limit: 20 })
+    }
+    if (u.startsWith('/api/decks')) return jsonReply({ decks: [sampleDeck] })
+    return jsonReply({})
+  })
+
+  render(
+    <MemoryRouter initialEntries={['/decks?view=captures&page=2']}>
+      <Routes>
+        <Route path="/decks" element={<DecksPage userId={1} />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Packaging' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
+  expect(await screen.findByText('Biologisch afbreekbaar')).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: /Biologisch afbreekbaar/ }))
+  const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.change(dialog.getByLabelText('Category'), { target: { value: 'menu' } })
+  expect(await screen.findByText('Item 1')).toBeVisible()
+  expect(screen.queryByText('No matching captures')).toBeNull()
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  fireEvent.click(screen.getByRole('button', { name: 'All' }))
+  fireEvent.change(screen.getByLabelText('Search captures'), { target: { value: 'biologisch' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  expect(await screen.findByText('Biologisch afbreekbaar')).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: /Biologisch afbreekbaar/ }))
+  const searchDialog = within(await screen.findByRole('dialog'))
+  fireEvent.click(searchDialog.getByRole('button', { name: 'Edit' }))
+  fireEvent.change(searchDialog.getByLabelText('Extracted text'), { target: { value: 'Anders tekst' } })
+  fireEvent.click(searchDialog.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('No matching captures')).toBeVisible()
+})
+
+it('reuses idempotency key on commit retry, mints a new key when selection changes, and separates storage cap 429 copy', async () => {
+  const keys: (string | null)[] = []
+  fetchMock.mockImplementation(async (url, init) => {
+    const u = String(url)
+    if (u === '/api/decks') return jsonReply({ decks: [sampleDeck, customDeck] })
+    if (u.startsWith('/api/captures/7/image')) return new Response(new Blob(['img'], { type: 'image/jpeg' }), { status: 200 })
+    if (u === '/api/captures/7/commit') {
+      keys.push(new Headers(init?.headers).get('Idempotency-Key'))
+      if (keys.length === 1) throw new TypeError('network down')
+      return jsonReply({
+        deck_id: 15, deck_name: 'Captured', added_count: 1, content_version: 2,
+        capture: {
+          ...sampleDetail,
+          updated_at: '2026-12-17T12:10:00Z',
+          words: sampleDetail.words.map((w, i) => i === 0 ? { ...w, added_deck_id: 15 } : w),
+        },
+      })
+    }
+    return jsonReply({})
+  })
+
+  function DetailHarness() {
+    const [detail, setDetail] = useState(sampleDetail)
+    return (
+      <MemoryRouter>
+        <CaptureDetailSheet capture={detail} capabilities={capsOn} userId={1}
+          onUpdated={setDetail} onDeleted={vi.fn()} onClose={vi.fn()} />
+      </MemoryRouter>
+    )
+  }
+
+  render(<DetailHarness />)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add 1 word' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not add words. Try again.')
+  fireEvent.click(screen.getByRole('button', { name: 'Add 1 word' }))
+  await screen.findByText('Added to Captured')
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select fris' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add 1 word' }))
+  await waitFor(() => expect(keys).toHaveLength(3))
+  expect(keys[2]).not.toBe(keys[0])
+  cleanup()
+
+  vi.spyOn(captureMedia, 'compressCaptureImage').mockResolvedValue(new Blob(['jpeg-bytes'], { type: 'image/jpeg' }))
+  vi.spyOn(captureMedia, 'runLocalDutchOcr').mockResolvedValue('')
+  fetchMock.mockReset()
+  fetchMock.mockResolvedValueOnce(jsonReply({ error: 'Capture storage limit reached' }, 429))
+    .mockResolvedValueOnce(jsonReply({ error: 'Too Many Requests' }, 429))
+
+  render(
+    <NewCaptureSheet file={new File(['raw'], 'sign.png', { type: 'image/png' })}
+      capabilities={capsOn} onCreated={vi.fn()} onClose={vi.fn()} />,
+  )
+  const saveBtn = await screen.findByRole('button', { name: 'Save' })
+  fireEvent.click(saveBtn)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Capture limit reached. Delete old captures to save more.')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Enhance' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Daily limit reached')
 })

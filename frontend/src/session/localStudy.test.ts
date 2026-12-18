@@ -61,6 +61,27 @@ it('excludes the target, empty English senses and normalized reflexive synonyms'
   expect(choices.map(c => c.word_id).sort()).toEqual([1, 7])
 })
 
+it('keeps distinct normalized POS and meaning pairs, preferring the active deck for duplicates', () => {
+  const choices = selectChoicesLocal(target, [], [
+    { ...candidate(2, true, ' VERB '), en: ' Answer ' },
+    { ...candidate(3, false, 'Verb'), en: ' MEANING4 ' },
+    candidate(4), { ...candidate(5, true, 'noun'), en: 'answer' }, candidate(6, false, 'noun'),
+  ])
+  expect(choices.map(c => c.word_id).sort()).toEqual([1, 4, 5, 6])
+})
+
+it('skips repeated glosses with collapsed internal whitespace and fills from the next tier', () => {
+  const duplicates = [
+    { ...candidate(2), en: 'give up' },
+    { ...candidate(3), en: ' give   up ' },
+    { ...candidate(4), pos: ' verb ', en: 'give\tup' },
+  ]
+  const choices = selectChoicesLocal(target, [], [...duplicates, candidate(5, false), candidate(6, false)])
+  expect(choices.map(c => c.en.trim().replace(/\s+/g, ' ').toLowerCase()).sort()).toEqual([
+    'answer', 'give up', 'meaning5', 'meaning6',
+  ])
+})
+
 it('combines lexical data with only the progress fields exposed by Word', () => {
   expect(hydrateWordWithProgress(words[0])).toEqual({
     ...words[0], status: 'new', reps: 0, lapses: 0, due_at: null, is_favorite: false,

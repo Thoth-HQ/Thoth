@@ -13,6 +13,13 @@ func NormalizeExportScope(scope string) (string, error) {
 	}
 }
 
+type ExportSnapshot struct {
+	Words     []ExportWord
+	Notes     []ExportNote
+	Sentences []ExportSentence
+	Truncated bool
+}
+
 type ExportWord struct {
 	WordID            int64
 	Lemma             string

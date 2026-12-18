@@ -91,7 +91,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -463,5 +463,91 @@ func TestCapturesMigration(t *testing.T) {
 		AND NOT EXISTS(SELECT 1 FROM capture_words WHERE user_id=1)
 		AND NOT EXISTS(SELECT 1 FROM capture_daily_usage WHERE user_id=1)`).Scan(&state); err != nil || !state {
 		t.Fatal("capture cascade cleanup", err)
+	}
+}
+
+func TestMigrationSQLState(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	if _, err := pool.Exec(t.Context(), "CREATE TABLE schema_migrations(private_info text)"); err != nil {
+		t.Fatal(err)
+	}
+	err := Migrate(t.Context(), pool)
+	if err == nil || err.Error() != "database migration 001_init.sql failed (SQLSTATE 42703)" {
+		t.Fatal(err)
+	}
+}
+
+func TestV01HardeningMigration(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	ctx := t.Context()
+	for _, name := range []string{
+		"001_init.sql", "002_study_operations.sql", "003_multi_deck_packs.sql",
+		"004_study_boosters.sql", "005_corpus_sentences.sql", "006_dictionary_search_index.sql",
+		"007_captures.sql", "008_v01_hardening.sql", "008_v01_hardening.sql",
+	} {
+		ddl, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	for _, tc := range []struct{ table, index string }{
+		{"dict_forms", "idx_dict_forms_lower_lemma_form"},
+		{"capture_commit_operations", "idx_capture_commit_ops_capture"},
+		{"user_favorite_examples", "idx_user_fav_examples_user_id"},
+	} {
+		var valid bool
+		err := pool.QueryRow(ctx, `SELECT indisvalid FROM pg_index WHERE indrelid=$1::regclass AND indexrelid=$2::regclass`, tc.table, tc.index).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatal(tc.table, tc.index, valid, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users(email,password_hash) VALUES ('h@example.invalid','');
+		INSERT INTO user_captures(user_id,image_path) VALUES (1,'a.jpg');
+		INSERT INTO capture_commit_operations(user_id,operation_key,capture_id,request_hash,response) VALUES (1,'k',1,'h','{}');
+		DELETE FROM user_captures WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM capture_commit_operations WHERE user_id=1`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatal("expected cascade deletion of capture_commit_operations:", remaining, err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ index, query string }{
+		{"idx_user_fav_examples_user_id", `SELECT id FROM user_favorite_examples WHERE user_id = 1 AND id > 0 ORDER BY id ASC LIMIT 20`},
+		{"idx_capture_commit_ops_capture", `DELETE FROM capture_commit_operations WHERE user_id = 1 AND capture_id = 1`},
+	} {
+		rows, err := tx.Query(ctx, "EXPLAIN (COSTS OFF) "+tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			lines = append(lines, line)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, tc.index) {
+			t.Fatalf("expected plan to use %s, got:\n%s", tc.index, plan)
+		}
 	}
 }

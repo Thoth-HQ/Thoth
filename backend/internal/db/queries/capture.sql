@@ -104,3 +104,34 @@ ON CONFLICT DO NOTHING;
 
 -- name: BumpCaptureDeck :one
 UPDATE decks SET content_version=content_version+1 WHERE owner_user_id=$1 AND id=$2 AND NOT is_public RETURNING content_version;
+
+-- name: LockCaptureCapacity :exec
+SELECT pg_advisory_xact_lock(hashtext('thoth.user_captures'), hashtext(sqlc.arg(user_id)::bigint::text));
+
+-- name: CountUserCaptures :one
+SELECT count(*) FROM user_captures WHERE user_id = $1;
+
+-- name: ClearCapturedDeckWord :exec
+UPDATE capture_words SET added_deck_id = NULL
+WHERE user_id = $1 AND added_deck_id = $2 AND word_id = $3;
+
+-- name: FindCaptureCommit :one
+SELECT request_hash, response FROM capture_commit_operations
+WHERE user_id = $1 AND operation_key = $2;
+
+-- name: InsertCaptureCommit :exec
+INSERT INTO capture_commit_operations (user_id, operation_key, capture_id, request_hash, response)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: DeleteCaptureCommits :exec
+DELETE FROM capture_commit_operations WHERE user_id = $1 AND capture_id = $2;
+
+-- name: EnqueueCaptureDelete :one
+INSERT INTO capture_pending_deletes (user_id, image_path) VALUES ($1, $2) RETURNING id;
+
+-- name: FinishCaptureDelete :exec
+DELETE FROM capture_pending_deletes WHERE user_id = $1 AND id = $2;
+
+-- name: ListPendingCaptureDeletes :many
+-- Startup maintenance only. Each file and acknowledgement is scoped to the queued owner.
+SELECT id, user_id, image_path FROM capture_pending_deletes WHERE id > $1 ORDER BY id LIMIT 100;

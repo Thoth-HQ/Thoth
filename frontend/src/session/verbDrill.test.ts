@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Conjugations, LexicalWord, VerbPracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 import { diffSpelling } from './spelling'
 import {
   buildVerbCard, buildVerbSession, checkVerbAnswer, expandVerbTargets, primaryVerbTarget, sampleLocalVerbPractice,
 } from './verbDrill'
 
 vi.mock('./cache', () => ({ getCachedActiveDeckId: vi.fn() }))
-vi.mock('./packStore', () => ({ getCachedDistractorPool: vi.fn(), getCachedProgress: vi.fn() }))
+vi.mock('./packStore', () => ({ getAllCachedWords: vi.fn(), getCachedProgress: vi.fn() }))
 afterEach(() => vi.resetAllMocks())
 
 function verb(forms: Partial<Conjugations> = {}): VerbPracticeItem {
@@ -97,7 +97,7 @@ function candidate(id: number, sameDeck = false) {
 
 it('prioritizes weak, seen, active deck and other verbs without replacement', () => {
   vi.mocked(getCachedActiveDeckId).mockReturnValue(8)
-  vi.mocked(getCachedDistractorPool).mockReturnValue([
+  vi.mocked(getAllCachedWords).mockReturnValue([
     candidate(1), candidate(2, true), candidate(3), candidate(4), candidate(5),
   ])
   vi.mocked(getCachedProgress).mockImplementation((_, id) => id < 3 ? undefined : {
@@ -105,12 +105,19 @@ it('prioritizes weak, seen, active deck and other verbs without replacement', ()
     reps: 3, lapses: 2, is_favorite: false, due_at: null, sync_seq: 1, updated_at: '',
   })
   const items = sampleLocalVerbPractice(7)!
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(7, 8)
+  expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)
   expect(getCachedProgress).toHaveBeenCalledWith(7, 4)
   expect(items[0]).toMatchObject({ word_id: 4, lemma: 'wagen', en: 'to risk', audio_word_url: null })
   expect(items.slice(1, 3).map(i => i.word_id).sort()).toEqual([3, 5])
   expect(items.slice(3).map(i => i.word_id)).toEqual([2, 1])
   expect(sampleLocalVerbPractice(7, 1)?.[0].word_id).toBe(4)
+})
+
+it('finds a complete verb beyond the first 250 active deck words', () => {
+  const pool = Array.from({ length: 301 }, (_, i) => candidate(i + 1, true))
+  for (const { word } of pool.slice(0, 300)) word.conjugations = null
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
+  expect(sampleLocalVerbPractice(7, 1)?.[0].word_id).toBe(301)
 })
 
 it('requires five complete verbs or the smaller requested limit', () => {
@@ -120,8 +127,8 @@ it('requires five complete verbs or the smaller requested limit', () => {
   pool[2].word.conjugations!.past_sg = ' '
   pool[3].word.conjugations!.past_pl = ''
   pool[4].word.conjugations!.past_participle = ''
-  vi.mocked(getCachedDistractorPool).mockReturnValue(pool)
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
   expect(sampleLocalVerbPractice(7)).toBeNull()
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(7, 0)
+  expect(getAllCachedWords).toHaveBeenCalledWith(7, 0)
   expect(sampleLocalVerbPractice(7, 4)?.map(i => i.word_id).sort()).toEqual([5, 6, 7, 8])
 })

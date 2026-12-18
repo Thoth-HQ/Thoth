@@ -16,12 +16,14 @@ type Config struct {
 	VisionBaseURL     string
 	VisionModel       string
 	CaptureDailyLimit int
+	CaptureMaxPerUser int
 	DatabaseURL       string
 	Port              string
 	AppTZ             string
 	Location          *time.Location
 	JWTSecret         string
 	AllowRegistration bool
+	TrustCaddy        bool
 	SeedAdminEmail    string
 	SeedAdminPassword string
 	AudioDir          string
@@ -44,9 +46,9 @@ func env(key, fallback string) string {
 func Load() (Config, error) {
 	c := Config{
 		CapturesDir:       env("CAPTURES_DIR", "./data/captures"),
-		VisionAPIKey:      env("VISION_API_KEY", os.Getenv("LLM_API_KEY")),
-		VisionBaseURL:     env("VISION_BASE_URL", env("LLM_BASE_URL", "https://api.openai.com/v1")),
-		VisionModel:       env("VISION_MODEL", env("LLM_MODEL", "gpt-4o-mini")),
+		VisionAPIKey:      os.Getenv("VISION_API_KEY"),
+		VisionBaseURL:     env("VISION_BASE_URL", "https://api.openai.com/v1"),
+		VisionModel:       env("VISION_MODEL", "gpt-4o-mini"),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		Port:              env("PORT", "8080"),
 		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
@@ -70,12 +72,20 @@ func Load() (Config, error) {
 	if err != nil || c.CaptureDailyLimit < 0 || c.CaptureDailyLimit > 1000 {
 		return Config{}, errors.New("CAPTURE_DAILY_LIMIT must be between 0 and 1000")
 	}
+	c.CaptureMaxPerUser, err = strconv.Atoi(env("CAPTURE_MAX_PER_USER", "500"))
+	if err != nil || c.CaptureMaxPerUser < 1 || c.CaptureMaxPerUser > 10000 {
+		return Config{}, errors.New("CAPTURE_MAX_PER_USER must be between 1 and 10000")
+	}
 	c.Location, err = time.LoadLocation(c.AppTZ)
 	if err != nil {
 		return Config{}, errors.New("invalid APP_TZ")
 	}
 	if utf8.RuneCountInString(strings.TrimSpace(c.JWTSecret)) < 16 {
 		return Config{}, errors.New("JWT_SECRET requires at least 16 characters")
+	}
+	c.TrustCaddy, err = strconv.ParseBool(env("TRUST_CADDY", "false"))
+	if err != nil {
+		return Config{}, errors.New("TRUST_CADDY must be boolean")
 	}
 	c.AllowRegistration, err = strconv.ParseBool(env("ALLOW_REGISTRATION", "false"))
 	if err != nil {

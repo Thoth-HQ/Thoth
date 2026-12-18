@@ -52,16 +52,36 @@ export function syncUserExtras(userId: number): Promise<void> {
   if (userId !== currentUserId) return Promise.resolve()
   if (syncPromise) return syncPromise
   const generation = epoch
-  syncPromise = Promise.all([listWordNotes(1, 100), listSentences(1, 100)])
-    .then(([notes, sentences]) => {
+  async function loadPages<T>(
+    list: (page: number, limit: number, afterId?: number) => Promise<{ items: T[] }>,
+    getId: (item: T) => number,
+  ): Promise<{ rows: T[]; complete: boolean }> {
+    const rows: T[] = []
+    const limit = 100
+    let afterId = 0
+    for (let page = 1; page <= 200; page++) {
+      if (!current(userId, generation)) return { rows, complete: false }
+      const result = await list(1, limit, afterId)
+      const items = Array.isArray(result?.items) ? result.items : []
+      rows.push(...items)
+      if (items.length < limit) return { rows, complete: true }
+      const nextAfterId = getId(items[items.length - 1])
+      if (!Number.isFinite(nextAfterId) || nextAfterId <= afterId) return { rows, complete: false }
+      afterId = nextAfterId
+    }
+    return { rows, complete: false }
+  }
+  syncPromise = Promise.all([
+    loadPages(listWordNotes, item => item.word_id),
+    loadPages(listSentences, item => item.id),
+  ])
+    .then(([noteResult, sentenceResult]) => {
       if (!current(userId, generation)) return
-      const noteItems = Array.isArray(notes?.items) ? notes.items : []
-      const sentenceItems = Array.isArray(sentences?.items) ? sentences.items : []
-      const nextNotes = new Map(noteItems.map(item => [item.word_id, item.note]))
-      const nextSentences = new Map(sentenceItems.map(item => [item.nl, item.id]))
+      const nextNotes = new Map(noteResult.rows.map(item => [item.word_id, item.note]))
+      const nextSentences = new Map(sentenceResult.rows.map(item => [item.nl, item.id]))
       notesByWordId = preserveEdits(nextNotes, notesByWordId, editedNotes)
       sentenceIdByNl = preserveEdits(nextSentences, sentenceIdByNl, editedSentences)
-      hydrated = true
+      hydrated = noteResult.complete && sentenceResult.complete
       emit()
     })
     .catch(() => {

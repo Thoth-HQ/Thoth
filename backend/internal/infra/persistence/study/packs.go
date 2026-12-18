@@ -17,33 +17,36 @@ import (
 var packSlug = regexp.MustCompile("^[a-z0-9-]+$")
 
 type staticPack struct {
-	Slug    string `json:"slug"`
-	Version int    `json:"content_version"`
-	SHA256  string `json:"sha256"`
-	Bytes   *int64 `json:"bytes"`
+	DeckID    int64  `json:"deck_id"`
+	Slug      string `json:"slug"`
+	Version   int    `json:"content_version"`
+	WordCount int    `json:"word_count"`
+	SHA256    string `json:"sha256"`
+	Bytes     *int64 `json:"bytes"`
 }
 
 func packFilename(slug string, version int) string {
 	return fmt.Sprintf("%s.v%d.json", slug, version)
 }
 
-func staticMetadata(root *os.Root) map[string]staticPack {
+func staticMetadata(root *os.Root) (string, map[string]staticPack) {
 	info, err := root.Stat("manifest.json")
 	if err != nil || !info.Mode().IsRegular() {
-		return nil
+		return "", nil
 	}
 	data, err := root.ReadFile("manifest.json")
 	var manifest struct {
-		Packs []staticPack `json:"packs"`
+		PackIdentity string       `json:"pack_identity"`
+		Packs        []staticPack `json:"packs"`
 	}
 	if err != nil || json.Unmarshal(data, &manifest) != nil {
-		return nil
+		return "", nil
 	}
 	index := make(map[string]staticPack, len(manifest.Packs))
 	for _, pack := range manifest.Packs {
 		index[packFilename(pack.Slug, pack.Version)] = pack
 	}
-	return index
+	return manifest.PackIdentity, index
 }
 
 func (r *CatalogRepository) PacksManifest(ctx context.Context, userID int64) ([]domainstudy.PackInfo, error) {
@@ -55,7 +58,15 @@ func (r *CatalogRepository) PacksManifest(ctx context.Context, userID int64) ([]
 	root, err := os.OpenRoot(r.packsDir)
 	if err == nil {
 		defer root.Close()
-		meta = staticMetadata(root)
+		var manifestIdentity string
+		manifestIdentity, meta = staticMetadata(root)
+		if manifestIdentity != "" {
+			identity, idErr := r.queries.PackIdentity(ctx)
+			if idErr != nil || identity != manifestIdentity {
+				root = nil
+				meta = nil
+			}
+		}
 	}
 	packs := make([]domainstudy.PackInfo, len(rows))
 	for i, row := range rows {
@@ -65,10 +76,18 @@ func (r *CatalogRepository) PacksManifest(ctx context.Context, userID int64) ([]
 			continue
 		}
 		name := packFilename(row.Slug, int(row.ContentVersion))
-		if stat, err := root.Stat(name); err == nil && stat.Mode().IsRegular() {
-			packs[i].PackURL = "/packs/" + name
-			packs[i].SHA256, packs[i].Bytes = meta[name].SHA256, meta[name].Bytes
+		stat, err := root.Stat(name)
+		if err != nil || !stat.Mode().IsRegular() {
+			continue
 		}
+		entry, hasMeta := meta[name]
+		if hasMeta && ((entry.DeckID != 0 && entry.DeckID != row.ID) ||
+			(entry.WordCount != 0 && entry.WordCount != int(row.WordCount)) ||
+			(entry.Bytes != nil && *entry.Bytes != stat.Size())) {
+			continue
+		}
+		packs[i].PackURL = "/packs/" + name
+		packs[i].SHA256, packs[i].Bytes = entry.SHA256, entry.Bytes
 	}
 	return packs, nil
 }

@@ -9,7 +9,7 @@ ORDER BY (lemma = sqlc.arg(lemma)) DESC LIMIT 1;
 
 -- name: ListWordFormsForLemma :many
 SELECT DISTINCT form FROM dict_forms
-WHERE (lemma = $1 OR lower(lemma) = lower($1)) AND btrim(form) <> ''
+WHERE lower(lemma) = lower($1) AND btrim(form) <> ''
 ORDER BY form LIMIT 24;
 
 -- name: SearchCorpusFTS :many

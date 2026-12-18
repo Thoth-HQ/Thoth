@@ -69,12 +69,12 @@ func (q *Queries) FindWordCorpusContext(ctx context.Context, id int64) (FindWord
 
 const listWordFormsForLemma = `-- name: ListWordFormsForLemma :many
 SELECT DISTINCT form FROM dict_forms
-WHERE (lemma = $1 OR lower(lemma) = lower($1)) AND btrim(form) <> ''
+WHERE lower(lemma) = lower($1) AND btrim(form) <> ''
 ORDER BY form LIMIT 24
 `
 
-func (q *Queries) ListWordFormsForLemma(ctx context.Context, lemma string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listWordFormsForLemma, lemma)
+func (q *Queries) ListWordFormsForLemma(ctx context.Context, lower string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listWordFormsForLemma, lower)
 	if err != nil {
 		return nil, err
 	}

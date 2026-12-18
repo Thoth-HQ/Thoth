@@ -196,3 +196,40 @@ it('loads Deck source synchronously from IndexedDB pack without remote fetches',
   expect(screen.queryByText('Loading')).toBeNull()
   expect(request).not.toHaveBeenCalled()
 })
+
+it('shows an error alert when toggling favorite fails in AudioWalkPage and clears it on navigation', async () => {
+  reply({ items: learnedWords, total: 2, page: 1, limit: 50 })
+  reply({}, 500)
+
+  render(<MemoryRouter><AudioWalkPage userId={1} /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'fiets' })
+
+  fireEvent.click(screen.getByLabelText('Star fiets'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not update favorite. Try again.')
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Next word' }))
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('does not show a rejected favorite error from a previous track after advancing', async () => {
+  reply({ items: learnedWords, total: 2, page: 1, limit: 50 })
+  let rejectStar!: (reason: unknown) => void
+  request.mockReturnValueOnce(new Promise((_, reject) => { rejectStar = reject }))
+
+  render(<MemoryRouter><AudioWalkPage userId={1} /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'fiets' })
+
+  fireEvent.click(screen.getByLabelText('Star fiets'))
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Next word' }))
+  })
+  await screen.findByRole('heading', { name: 'huis' })
+
+  await act(async () => {
+    rejectStar(new TypeError('offline'))
+    await Promise.resolve()
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+})

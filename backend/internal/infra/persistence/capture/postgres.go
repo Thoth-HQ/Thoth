@@ -2,6 +2,7 @@ package infrapersistencecapture
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -13,6 +14,7 @@ import (
 	a "thoth/backend/internal/application/capture"
 	db "thoth/backend/internal/db/sqlc"
 	d "thoth/backend/internal/domain/capture"
+	"thoth/backend/internal/infra/persistence"
 )
 
 type Repository struct {
@@ -34,9 +36,24 @@ func (r *Repository) Usage(ctx context.Context, u int64, day time.Time) (int, er
 	return int(n), err
 }
 
-func (r *Repository) Delete(ctx context.Context, u, id int64) (string, error) {
-	path, err := r.q.DeleteCapture(ctx, db.DeleteCaptureParams{UserID: u, ID: id})
-	return path, translate(err)
+func (r *Repository) SpendCaptureQuota(ctx context.Context, u int64, day time.Time, limit int) error {
+	if limit <= 0 {
+		return d.Quota
+	}
+	return r.transaction(ctx, func(q *db.Queries) error {
+		n, err := q.SpendCaptureQuota(ctx, db.SpendCaptureQuotaParams{UserID: u, UsageDate: pgtype.Date{Time: day, Valid: true}, DailyLimit: int32(limit)})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return d.Quota
+		}
+		return nil
+	})
+}
+
+func (r *Repository) CountUserCaptures(ctx context.Context, u int64) (int64, error) {
+	return r.q.CountUserCaptures(ctx, u)
 }
 
 func (r *Repository) List(ctx context.Context, u int64, f a.Filter) ([]d.Summary, int64, error) {
@@ -88,32 +105,34 @@ func (r *Repository) Save(ctx context.Context, u int64, c a.Change) (result d.Ca
 		var e error
 		enhance := c.Context != nil
 		refresh := c.ID == 0 || enhance
-		if c.ID != 0 {
-			old, e := q.LockCapture(ctx, db.LockCaptureParams{UserID: u, ID: c.ID})
-			if e != nil {
-				return e
-			}
-			refresh = refresh || c.Text != nil && *c.Text != old.ExtractedText
-		}
-		if enhance {
-			if c.Limit <= 0 {
-				return d.Quota
-			}
-			n, e := q.SpendCaptureQuota(ctx, db.SpendCaptureQuotaParams{UserID: u, UsageDate: pgtype.Date{Time: c.Day, Valid: true}, DailyLimit: int32(c.Limit)})
-			if e != nil {
-				return e
-			}
-			if n == 0 {
-				return d.Quota
-			}
-		}
 		if c.ID == 0 {
+			// Recheck after serialization because another upload may have filled the last slot.
+			if e = q.LockCaptureCapacity(ctx, u); e != nil {
+				return e
+			}
+			var count int64
+			count, e = q.CountUserCaptures(ctx, u)
+			if e != nil {
+				return e
+			}
+			if count >= int64(c.MaxPerUser) {
+				return d.StorageFull
+			}
 			p := db.CreateCaptureParams{UserID: u, ImagePath: c.Path, Category: *c.Category, ExtractedText: *c.Text, Enhanced: enhance}
 			if enhance {
 				p.Context = *c.Context
 			}
 			row, e = q.CreateCapture(ctx, p)
 		} else {
+			var old db.UserCapture
+			old, e = q.LockCapture(ctx, db.LockCaptureParams{UserID: u, ID: c.ID})
+			if e != nil {
+				return e
+			}
+			if c.ExpectedUpdatedAt != nil && !old.UpdatedAt.Equal(*c.ExpectedUpdatedAt) {
+				return d.Conflict
+			}
+			refresh = refresh || c.Text != nil && *c.Text != old.ExtractedText
 			row, e = q.UpdateCapture(ctx, db.UpdateCaptureParams{UserID: u, ID: c.ID, Category: c.Category, ExtractedText: c.Text, Context: c.Context, Enhance: enhance})
 		}
 		if e != nil {
@@ -136,48 +155,83 @@ func (r *Repository) Save(ctx context.Context, u int64, c a.Change) (result d.Ca
 	return
 }
 
-func (r *Repository) Commit(ctx context.Context, u, id int64, ids []int64, deck *int64) (result d.Commit, err error) {
+func (r *Repository) Commit(ctx context.Context, u int64, req a.CommitRequest) (result d.Commit, err error) {
 	err = r.transaction(ctx, func(q *db.Queries) error {
-		c, e := q.LockCapture(ctx, db.LockCaptureParams{UserID: u, ID: id})
-		if e != nil {
-			return e
-		}
-		var target db.LockCaptureDeckRow
-		if deck == nil {
-			v, e := q.DefaultCaptureDeck(ctx, db.DefaultCaptureDeckParams{OwnerUserID: &u, Slug: fmt.Sprintf("user-%d-captured", u)})
+		var hash string
+		var e error
+		if req.OperationKey != "" {
+			hash, e = infrapersistence.RequestHash(req.CaptureID, req.WordIDs, req.DeckID)
 			if e != nil {
 				return e
 			}
-			target = db.LockCaptureDeckRow(v)
-			if e = q.EnsureCaptureSettings(ctx, db.EnsureCaptureSettingsParams{UserID: u, DeckID: v.ID}); e != nil {
+			key := db.LockIdempotencyKeyParams{UserID: u, OperationKey: req.OperationKey}
+			if e = q.LockIdempotencyKey(ctx, key); e != nil {
 				return e
 			}
-		} else {
-			target, e = q.LockCaptureDeck(ctx, db.LockCaptureDeckParams{OwnerUserID: &u, ID: *deck})
-			if e != nil {
+			saved, e := q.FindCaptureCommit(ctx, db.FindCaptureCommitParams(key))
+			if e == nil {
+				if saved.RequestHash != hash {
+					return d.Conflict
+				}
+				return json.Unmarshal(saved.Response, &result)
+			}
+			if !errors.Is(e, pgx.ErrNoRows) {
 				return e
 			}
 		}
-		n, e := q.MarkCapturedWords(ctx, db.MarkCapturedWordsParams{UserID: u, CaptureID: id, AddedDeckID: &target.ID, WordIds: ids})
+		result, e = commitWords(ctx, q, u, req)
+		if e != nil || req.OperationKey == "" {
+			return e
+		}
+		raw, e := json.Marshal(result)
 		if e != nil {
 			return e
 		}
-		if n != int64(len(ids)) {
-			return d.Invalid
-		}
-		added, e := q.AddCapturedWords(ctx, db.AddCapturedWordsParams{OwnerUserID: &u, ID: target.ID, CaptureID: id, WordIds: ids})
-		if e != nil {
-			return e
-		}
-		if added > 0 {
-			target.ContentVersion, e = q.BumpCaptureDeck(ctx, db.BumpCaptureDeckParams{OwnerUserID: &u, ID: target.ID})
-			if e != nil {
-				return e
-			}
-		}
-		result = d.Commit{DeckID: target.ID, Name: target.Name, Version: target.ContentVersion, Added: added}
-		result.Capture, e = detail(ctx, q, c)
-		return e
+		return q.InsertCaptureCommit(ctx, db.InsertCaptureCommitParams{UserID: u, OperationKey: req.OperationKey, CaptureID: req.CaptureID, RequestHash: hash, Response: raw})
 	})
 	return
+}
+
+func commitWords(ctx context.Context, q *db.Queries, u int64, req a.CommitRequest) (d.Commit, error) {
+	id, ids, deck := req.CaptureID, req.WordIDs, req.DeckID
+	c, e := q.LockCapture(ctx, db.LockCaptureParams{UserID: u, ID: id})
+	if e != nil {
+		return d.Commit{}, e
+	}
+	var target db.LockCaptureDeckRow
+	if deck == nil {
+		v, e := q.DefaultCaptureDeck(ctx, db.DefaultCaptureDeckParams{OwnerUserID: &u, Slug: fmt.Sprintf("user-%d-captured", u)})
+		if e != nil {
+			return d.Commit{}, e
+		}
+		target = db.LockCaptureDeckRow(v)
+		if e = q.EnsureCaptureSettings(ctx, db.EnsureCaptureSettingsParams{UserID: u, DeckID: v.ID}); e != nil {
+			return d.Commit{}, e
+		}
+	} else {
+		target, e = q.LockCaptureDeck(ctx, db.LockCaptureDeckParams{OwnerUserID: &u, ID: *deck})
+		if e != nil {
+			return d.Commit{}, e
+		}
+	}
+	n, e := q.MarkCapturedWords(ctx, db.MarkCapturedWordsParams{UserID: u, CaptureID: id, AddedDeckID: &target.ID, WordIds: ids})
+	if e != nil {
+		return d.Commit{}, e
+	}
+	if n != int64(len(ids)) {
+		return d.Commit{}, d.Invalid
+	}
+	added, e := q.AddCapturedWords(ctx, db.AddCapturedWordsParams{OwnerUserID: &u, ID: target.ID, CaptureID: id, WordIds: ids})
+	if e != nil {
+		return d.Commit{}, e
+	}
+	if added > 0 {
+		target.ContentVersion, e = q.BumpCaptureDeck(ctx, db.BumpCaptureDeckParams{OwnerUserID: &u, ID: target.ID})
+		if e != nil {
+			return d.Commit{}, e
+		}
+	}
+	result := d.Commit{DeckID: target.ID, Name: target.Name, Version: target.ContentVersion, Added: added}
+	result.Capture, e = detail(ctx, q, c)
+	return result, e
 }

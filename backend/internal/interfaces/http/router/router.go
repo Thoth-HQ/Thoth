@@ -31,22 +31,25 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	lookup := interfaceshttpdictionary.New(dictionary)
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(30*time.Second))
+	r.Use(middleware.RequestID, middleware.Recoverer)
+	standard := middleware.Timeout(30 * time.Second)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusNotFound)
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusMethodNotAllowed)
 	})
-	r.Get("/api/health", interfaceshttphealth.New(db, accounts.AllowRegistration()))
-	r.Post("/api/auth/login", auth.Login)
-	r.Post("/api/auth/register", auth.Register)
+	r.With(standard).Get("/api/health", interfaceshttphealth.New(db, accounts.AllowRegistration()))
+	r.With(standard).Post("/api/auth/login", auth.Login)
+	r.With(standard).Post("/api/auth/register", auth.Register)
 	r.Group(func(r chi.Router) {
 		r.Use(interfaceshttpmiddleware.Auth(verifier))
+		slow := r.With(middleware.Timeout(40 * time.Second))
+		r = r.With(standard)
 		for _, service := range services {
 			switch svc := service.(type) {
 			case *applicationcapture.Service:
-				interfaceshttpcapture.Register(r, svc)
+				interfaceshttpcapture.Register(r, slow, svc)
 			case *applicationcorpus.Service:
 				examples := interfaceshttpcorpus.New(svc)
 				r.Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))

@@ -1,6 +1,6 @@
 import type { ArticlePracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 
 export function getArticleHint(lemma: string, article: 'de' | 'het'): string | null {
   const word = lemma.trim().toLowerCase()
@@ -26,7 +26,7 @@ export function getArticleHint(lemma: string, article: 'de' | 'het'): string | n
 export function sampleLocalArticleSprint(userId: number, limit = 30): ArticlePracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
   const tiers: ArticlePracticeItem[][] = [[], [], [], []]
-  for (const { word, sameDeck } of getCachedDistractorPool(userId, deckId)) {
+  for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     if (word.article !== 'de' && word.article !== 'het') continue
     const progress = getCachedProgress(userId, word.id)
     const weak = progress?.status === 'learned' && progress.consecutive_lapses >= 2

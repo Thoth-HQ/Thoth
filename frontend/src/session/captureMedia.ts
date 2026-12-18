@@ -36,9 +36,11 @@ async function renderJpeg(image: DecodedImage, width: number, height: number, qu
 }
 
 async function hasImageSignature(file: Blob) {
-  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-  return [[255, 216, 255], [137, 80, 78, 71, 13, 10, 26, 10]].some(signature =>
-    signature.every((byte, index) => bytes[index] === byte))
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+  const matches = (signature: number[], offset = 0) =>
+    signature.every((byte, index) => bytes[offset + index] === byte)
+  return matches([255, 216, 255]) || matches([137, 80, 78, 71, 13, 10, 26, 10])
+    || (matches([0x52, 0x49, 0x46, 0x46]) && matches([0x57, 0x45, 0x42, 0x50], 8))
 }
 
 export async function compressCaptureImage(file: Blob, {
@@ -83,18 +85,34 @@ type OcrModule = {
 export async function runLocalDutchOcr(
   image: Blob, onProgress?: (progress: number) => void,
   loadTesseract: () => Promise<OcrModule> = () => import('tesseract.js'),
+  signal?: AbortSignal,
 ): Promise<string> {
+  const abortError = () => new DOMException('Aborted', 'AbortError')
+  if (signal?.aborted) throw abortError()
   const tesseract = await loadTesseract()
+  if (signal?.aborted) throw abortError()
   const worker = await tesseract.createWorker('nld', undefined, {
     logger: ({ progress }) => {
-      if (Number.isFinite(progress)) onProgress?.(Math.min(1, Math.max(0, progress)))
+      if (!signal?.aborted && Number.isFinite(progress)) onProgress?.(Math.min(1, Math.max(0, progress)))
     },
   })
+  let onAbort: (() => void) | undefined
   try {
-    const result = await worker.recognize(image)
+    if (signal?.aborted) throw abortError()
+    // Terminating the worker can leave the recognition promise pending.
+    const aborted = signal && new Promise<never>((_, reject) => {
+      onAbort = () => {
+        reject(abortError())
+        void worker.terminate().catch(() => {})
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    const recognition = worker.recognize(image)
+    const result = await (aborted ? Promise.race([recognition, aborted]) : recognition)
     return normalizeOcrText(result.data.text)
   } finally {
-    await worker.terminate()
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    if (!onAbort || !signal?.aborted) await worker.terminate()
   }
 }
 

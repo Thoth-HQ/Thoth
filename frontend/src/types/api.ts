@@ -270,6 +270,7 @@ export interface ReviewSessionResult {
 }
 
 export interface ReviewResult extends ProgressResult {
+  consecutive_lapses?: number
   already_reviewed: boolean
   intervals?: ReviewIntervals
 }
@@ -518,6 +519,7 @@ export interface ExportWord extends ExportNote {
 export type ExportSentence = Omit<SavedSentence, 'audio_url'>
 
 export interface ExportResult {
+  truncated?: boolean
   exported_at: string
   scope: ExportScope
   words: ExportWord[]

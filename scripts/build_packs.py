@@ -64,10 +64,23 @@ def build_pack(conn, deck):
 
 def build_packs(conn, directory, requested):
     conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    identity_row = conn.execute("""
+        SELECT encode(sha256(convert_to(jsonb_build_array(
+            (SELECT jsonb_agg(jsonb_build_array(id, slug, content_version) ORDER BY id) FROM decks WHERE is_public AND owner_user_id IS NULL),
+            (SELECT jsonb_agg(jsonb_build_array(id, lemma) ORDER BY id) FROM words)
+        )::text, 'UTF8')), 'hex') AS pack_identity
+    """).fetchone()
+    pack_identity = identity_row["pack_identity"]
     decks = conn.execute("""
         SELECT id AS deck_id, slug, content_version FROM decks
         WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY id ASC
     """).fetchall()
+    words_by_id = None
+    if requested:
+        words_by_id = {
+            row["id"]: row["lemma"]
+            for row in conn.execute("SELECT id, lemma FROM words")
+        }
     for deck in decks:
         if not re.fullmatch(r"[a-z0-9-]+", deck["slug"]):
             raise ValueError(f"Invalid public deck slug: {deck['slug']!r}")
@@ -85,10 +98,25 @@ def build_packs(conn, directory, requested):
             pack = build_pack(conn, deck)
             data = encode(pack)
             write_atomic(path, data)
-        elif path.is_file():
+        elif not path.is_symlink() and path.is_file():
             data = path.read_bytes()
             pack = json.loads(data)
-            if pack.get("schema_version") != 1 or any(pack.get(k) != v for k, v in deck.items()):
+            words = pack.get("words") if isinstance(pack, dict) else None
+            word_ids = pack.get("word_ids") if isinstance(pack, dict) else None
+            if (
+                not isinstance(pack, dict)
+                or pack.get("schema_version") != 1
+                or any(pack.get(k) != v for k, v in deck.items())
+                or not isinstance(word_ids, list)
+                or not isinstance(words, list)
+                or word_ids != [w.get("id") if isinstance(w, dict) else None for w in words]
+                or any(
+                    not isinstance(w, dict)
+                    or type(w.get("id")) is not int
+                    or words_by_id.get(w["id"]) != w.get("lemma")
+                    for w in words
+                )
+            ):
                 continue
         else:
             continue
@@ -98,7 +126,7 @@ def build_packs(conn, directory, requested):
         })
     conn.commit()
     generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    write_atomic(manifest, encode({"generated_at": generated_at, "packs": packs}))
+    write_atomic(manifest, encode({"generated_at": generated_at, "pack_identity": pack_identity, "packs": packs}))
 
 
 def main():

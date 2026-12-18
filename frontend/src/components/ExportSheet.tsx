@@ -97,7 +97,9 @@ function Dialog({ defaultScope, onClose }: { defaultScope: ExportScope; onClose:
         return
       }
       downloadExportFile(buildExportFile(data, format))
-      setStatus(`Exported ${count} ${count === 1 ? 'item' : 'items'}`)
+      setStatus(data.truncated
+        ? `Exported first ${count} ${count === 1 ? 'item' : 'items'}`
+        : `Exported ${count} ${count === 1 ? 'item' : 'items'}`)
     } catch {
       if (active.current) setError(true)
     } finally {

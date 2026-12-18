@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/joho/godotenv"
 
 	"thoth/backend/internal/application/account"
@@ -71,11 +72,20 @@ func run(ctx context.Context) error {
 	if strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0 {
 		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel)
 	}
-	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.NewLocalImageStore(cfg.CapturesDir), vision, cfg.CaptureDailyLimit, cfg.Location)
+	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.NewLocalImageStore(cfg.CapturesDir), vision, cfg.CaptureDailyLimit, cfg.CaptureMaxPerUser, cfg.Location)
+	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	if err := captures.DrainPendingDeletes(drainCtx); err != nil {
+		log.Print("capture file cleanup pending")
+	}
+	cancel()
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures)
+	if cfg.TrustCaddy {
+		router = middleware.ClientIPFromHeader("X-Real-IP")(router)
+	}
 	server := &http.Server{
 		Addr: ":" + cfg.Port, Handler: router,
-		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
@@ -83,7 +93,7 @@ func run(ctx context.Context) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
 			_ = server.Close()

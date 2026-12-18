@@ -1,6 +1,6 @@
 import type { SpellingPracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 
 export type SpellingOutcome = 'exact' | 'accent' | 'wrong'
 
@@ -100,7 +100,7 @@ export function buildSpellingHint(lemma: string, revealCount: number): string {
 export function sampleLocalSpelling(userId: number, limit = 15): SpellingPracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
   const tiers: SpellingPracticeItem[][] = [[], [], [], []]
-  for (const { word, sameDeck } of getCachedDistractorPool(userId, deckId)) {
+  for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     if (!word.audio_word_url?.trim()) continue
     const progress = getCachedProgress(userId, word.id)
     const weak = progress?.status === 'learned' && progress.consecutive_lapses >= 2

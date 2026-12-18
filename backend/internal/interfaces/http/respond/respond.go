@@ -1,6 +1,7 @@
 package interfaceshttprespond
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -78,6 +79,8 @@ func Respond(w http.ResponseWriter, code int, result any, err error) {
 	case errors.Is(err, domainaccount.ErrEmailTaken), errors.Is(err, domainstudy.ErrWordMastered), errors.Is(err, domainstudy.ErrNotLearned),
 		errors.Is(err, domainstudy.ErrNotDue), errors.Is(err, domainstudy.ErrDailyLimitReached), errors.Is(err, domainstudy.ErrConflict):
 		Failure(w, 409)
+	case errors.Is(err, context.DeadlineExceeded):
+		Failure(w, http.StatusServiceUnavailable)
 	default:
 		Failure(w, 500)
 	}

@@ -3,12 +3,54 @@ package infrastudy
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/study"
 )
 
-func (r *ProgressRepository) ExportWords(ctx context.Context, userID int64, scope string) ([]domainstudy.ExportWord, error) {
-	rows, err := r.queries.ExportWords(ctx, sqlcdb.ExportWordsParams{UserID: userID, Scope: scope})
+func (r *ProgressRepository) ExportSnapshot(ctx context.Context, userID int64, scope string) (domainstudy.ExportSnapshot, error) {
+	var result domainstudy.ExportSnapshot
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, r.pool, opts, func(tx pgx.Tx) error {
+		var err error
+		result, err = readExport(ctx, r.queries.WithTx(tx), userID, scope)
+		return err
+	})
+	return result, err
+}
+
+func readExport(ctx context.Context, q *sqlcdb.Queries, userID int64, scope string) (domainstudy.ExportSnapshot, error) {
+	var result domainstudy.ExportSnapshot
+	var err error
+	if scope != "notes" && scope != "sentences" {
+		result.Words, err = exportWords(ctx, q, userID, scope)
+		if err != nil {
+			return domainstudy.ExportSnapshot{}, err
+		}
+	}
+	if scope == "all" || scope == "notes" {
+		result.Notes, err = exportNotes(ctx, q, userID)
+		if err != nil {
+			return domainstudy.ExportSnapshot{}, err
+		}
+	}
+	if scope == "all" || scope == "sentences" {
+		result.Sentences, err = exportSentences(ctx, q, userID)
+		if err != nil {
+			return domainstudy.ExportSnapshot{}, err
+		}
+	}
+	const limit = 10000
+	result.Truncated = len(result.Words) > limit || len(result.Notes) > limit || len(result.Sentences) > limit
+	result.Words = result.Words[:min(limit, len(result.Words))]
+	result.Notes = result.Notes[:min(limit, len(result.Notes))]
+	result.Sentences = result.Sentences[:min(limit, len(result.Sentences))]
+	return result, nil
+}
+
+func exportWords(ctx context.Context, q *sqlcdb.Queries, userID int64, scope string) ([]domainstudy.ExportWord, error) {
+	rows, err := q.ExportWords(ctx, sqlcdb.ExportWordsParams{UserID: userID, Scope: scope})
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +78,8 @@ func (r *ProgressRepository) ExportWords(ctx context.Context, userID int64, scop
 	return items, nil
 }
 
-func (r *ProgressRepository) ExportNotes(ctx context.Context, userID int64) ([]domainstudy.ExportNote, error) {
-	rows, err := r.queries.ExportNotes(ctx, userID)
+func exportNotes(ctx context.Context, q *sqlcdb.Queries, userID int64) ([]domainstudy.ExportNote, error) {
+	rows, err := q.ExportNotes(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -55,8 +97,8 @@ func (r *ProgressRepository) ExportNotes(ctx context.Context, userID int64) ([]d
 	return items, nil
 }
 
-func (r *ProgressRepository) ExportSentences(ctx context.Context, userID int64) ([]domainstudy.ExportSentence, error) {
-	rows, err := r.queries.ExportSentences(ctx, userID)
+func exportSentences(ctx context.Context, q *sqlcdb.Queries, userID int64) ([]domainstudy.ExportSentence, error) {
+	rows, err := q.ExportSentences(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

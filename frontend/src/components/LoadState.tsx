@@ -1,27 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 
 export function useLoad<T>(load: () => Promise<T>) {
-  const [data, setData] = useState<T>()
-  const [failed, setFailed] = useState(false)
+  const [state, setState] = useState<{ load: () => Promise<T>; data: T | undefined; failed: boolean }>({
+    load, data: undefined, failed: false,
+  })
   const [revision, setRevision] = useState(0)
+  const latestLoad = useRef(load)
+  latestLoad.current = load
+
+  const stale = state.load !== load
+  const data = stale ? undefined : state.data
+  const failed = stale ? false : state.failed
 
   useEffect(() => {
     let current = true
     load().then(value => {
-      if (current) setData(value)
+      if (current) setState({ load, data: value, failed: false })
     }).catch(() => {
-      if (current) setFailed(true)
+      if (!current) return
+      setState(prev => (prev.load === load && prev.data !== undefined ? prev : { load, data: undefined, failed: true }))
     })
     return () => { current = false }
   }, [load, revision])
 
-  function retry() {
-    setFailed(false)
-    setData(undefined)
-    setRevision(value => value + 1)
-  }
+  const setData = useCallback((next: SetStateAction<T | undefined>) => {
+    if (latestLoad.current !== load) return
+    setState(prev => {
+      if (latestLoad.current !== load) return prev
+      const currentData = prev.load === load ? prev.data : undefined
+      const value = typeof next === 'function'
+        ? (next as (previous: T | undefined) => T | undefined)(currentData)
+        : next
+      return { load, data: value, failed: false }
+    })
+  }, [load])
 
-  return { data, setData, failed, retry }
+  const retry = useCallback(() => {
+    setState({ load, data: undefined, failed: false })
+    setRevision(value => value + 1)
+  }, [load])
+
+  const refresh = useCallback(() => {
+    setRevision(value => value + 1)
+  }, [])
+
+  return { data, setData, failed, retry, refresh }
 }
 
 export function LoadState({ failed, retry }: { failed: boolean; retry: () => void }) {

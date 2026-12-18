@@ -3,6 +3,8 @@ package applicationcapture
 import (
 	"context"
 	"io"
+	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +18,20 @@ type Change struct {
 	Path                    string
 	Category, Text, Context *string
 	Tokens                  []d.Token
-	Day                     time.Time
-	Limit                   int
+	ExpectedUpdatedAt       *time.Time
+	MaxPerUser              int
+}
+
+type PendingDelete struct {
+	ID, UserID int64
+	ImagePath  string
+}
+
+type CommitRequest struct {
+	CaptureID    int64
+	WordIDs      []int64
+	DeckID       *int64
+	OperationKey string
 }
 
 type Filter struct {
@@ -26,17 +40,22 @@ type Filter struct {
 }
 
 type Repository interface {
+	SpendCaptureQuota(context.Context, int64, time.Time, int) error
+	CountUserCaptures(context.Context, int64) (int64, error)
 	Usage(context.Context, int64, time.Time) (int, error)
 	Get(context.Context, int64, int64) (d.Capture, error)
 	List(context.Context, int64, Filter) ([]d.Summary, int64, error)
 	Anchors(context.Context, int64, int64) ([]d.Anchor, error)
 	Save(context.Context, int64, Change) (d.Capture, error)
-	Delete(context.Context, int64, int64) (string, error)
-	Commit(context.Context, int64, int64, []int64, *int64) (d.Commit, error)
+	Delete(context.Context, int64, int64) (PendingDelete, error)
+	EnqueueDelete(context.Context, int64, string) error
+	PendingDeletes(context.Context, int64) ([]PendingDelete, error)
+	FinishDelete(context.Context, int64, int64) error
+	Commit(context.Context, int64, CommitRequest) (d.Commit, error)
 }
 
 type Images interface {
-	Save(int64, io.Reader) (string, []byte, error)
+	Save(context.Context, int64, io.Reader) (string, []byte, error)
 	Read(int64, string) ([]byte, error)
 	Delete(int64, string) error
 }
@@ -47,15 +66,15 @@ type Vision interface {
 }
 
 type Service struct {
-	repo     Repository
-	images   Images
-	vision   Vision
-	limit    int
-	location *time.Location
+	repo              Repository
+	images            Images
+	vision            Vision
+	limit, maxPerUser int
+	location          *time.Location
 }
 
-func New(repo Repository, images Images, vision Vision, limit int, location *time.Location) *Service {
-	return &Service{repo, images, vision, limit, location}
+func New(repo Repository, images Images, vision Vision, limit, maxPerUser int, location *time.Location) *Service {
+	return &Service{repo, images, vision, limit, maxPerUser, location}
 }
 
 func (s *Service) day() time.Time {
@@ -77,14 +96,8 @@ func (s *Service) analyze(ctx context.Context, u int64, b []byte, c Change) (d.C
 	if !s.vision.Enabled() || s.limit == 0 {
 		return d.Capture{}, d.Unavailable
 	}
-	c.Day = s.day()
-	c.Limit = s.limit
-	used, err := s.repo.Usage(ctx, u, c.Day)
-	if err != nil {
+	if err := s.repo.SpendCaptureQuota(ctx, u, s.day(), s.limit); err != nil {
 		return d.Capture{}, err
-	}
-	if used >= s.limit {
-		return d.Capture{}, d.Quota
 	}
 	a, err := s.vision.Analyze(ctx, b)
 	if err != nil || !d.Category(a.Category) || !d.Valid(a.Text, 4000) || !d.Valid(a.Context, 1000) || len(a.Lemmas) > 500 {
@@ -111,11 +124,18 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 	if !d.Category(category) || !d.Valid(text, 4000) {
 		return d.Capture{}, d.Invalid
 	}
-	path, b, err := s.images.Save(u, r)
+	count, err := s.repo.CountUserCaptures(ctx, u)
 	if err != nil {
 		return d.Capture{}, err
 	}
-	c := Change{Path: path, Text: &text, Category: &category}
+	if count >= int64(s.maxPerUser) {
+		return d.Capture{}, d.StorageFull
+	}
+	path, b, err := s.images.Save(ctx, u, r)
+	if err != nil {
+		return d.Capture{}, err
+	}
+	c := Change{MaxPerUser: s.maxPerUser, Path: path, Text: &text, Category: &category}
 	var result d.Capture
 	if enhance {
 		result, err = s.analyze(ctx, u, b, c)
@@ -125,7 +145,11 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 	}
 	if err != nil {
 		if cleanup := s.images.Delete(u, path); cleanup != nil {
-			return d.Capture{}, cleanup
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if s.repo.EnqueueDelete(cleanupCtx, u, path) != nil {
+				log.Print("capture file cleanup could not be queued")
+			}
 		}
 	}
 	return result, err
@@ -155,19 +179,53 @@ func (s *Service) Image(ctx context.Context, u, id int64) ([]byte, error) {
 }
 
 func (s *Service) Enhance(ctx context.Context, u, id int64) (d.Capture, error) {
-	b, err := s.Image(ctx, u, id)
+	capture, err := s.Get(ctx, u, id)
 	if err != nil {
 		return d.Capture{}, err
 	}
-	return s.analyze(ctx, u, b, Change{ID: id})
+	b, err := s.images.Read(u, capture.Path)
+	if err != nil {
+		return d.Capture{}, err
+	}
+	return s.analyze(ctx, u, b, Change{ID: id, ExpectedUpdatedAt: &capture.UpdatedAt})
 }
 
 func (s *Service) Delete(ctx context.Context, u, id int64) error {
-	path, err := s.repo.Delete(ctx, u, id)
+	item, err := s.repo.Delete(ctx, u, id)
 	if err != nil {
 		return err
 	}
-	return s.images.Delete(u, path)
+	return s.finishDelete(ctx, item)
+}
+
+func (s *Service) finishDelete(ctx context.Context, item PendingDelete) error {
+	if err := s.images.Delete(item.UserID, item.ImagePath); err != nil {
+		return err
+	}
+	return s.repo.FinishDelete(ctx, item.UserID, item.ID)
+}
+
+func (s *Service) DrainPendingDeletes(ctx context.Context) error {
+	var after int64
+	var first error
+	for {
+		rows, err := s.repo.PendingDeletes(ctx, after)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return first
+		}
+		for _, item := range rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.finishDelete(ctx, item); err != nil && first == nil {
+				first = err
+			}
+			after = item.ID
+		}
+	}
 }
 
 func (s *Service) List(ctx context.Context, u int64, f Filter) ([]d.Summary, int64, error) {
@@ -181,16 +239,14 @@ func (s *Service) Anchors(ctx context.Context, u, id int64) ([]d.Anchor, error) 
 	return s.repo.Anchors(ctx, u, id)
 }
 
-func (s *Service) Commit(ctx context.Context, u, id int64, ids []int64, deck *int64) (d.Commit, error) {
-	if len(ids) < 1 || len(ids) > 100 || deck != nil && *deck <= 0 {
+func (s *Service) Commit(ctx context.Context, u int64, req CommitRequest) (d.Commit, error) {
+	if len(req.WordIDs) < 1 || len(req.WordIDs) > 100 || req.DeckID != nil && *req.DeckID <= 0 {
 		return d.Commit{}, d.Invalid
 	}
-	seen := map[int64]bool{}
-	for _, v := range ids {
-		if v <= 0 || seen[v] {
-			return d.Commit{}, d.Invalid
-		}
-		seen[v] = true
+	req.WordIDs = slices.Clone(req.WordIDs)
+	slices.Sort(req.WordIDs)
+	if req.WordIDs[0] <= 0 || len(slices.Compact(req.WordIDs)) != len(req.WordIDs) {
+		return d.Commit{}, d.Invalid
 	}
-	return s.repo.Commit(ctx, u, id, ids, deck)
+	return s.repo.Commit(ctx, u, req)
 }

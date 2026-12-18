@@ -172,3 +172,35 @@ it('ends the round automatically after the 30 second countdown', async () => {
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][0]).toBe('/api/practice/sprint/finish')
 })
+
+it('preserves duration_ms on retry and shows an alert when starring a missed sprint word fails', async () => {
+  vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(3500).mockReturnValue(9000)
+  reply({ items })
+  reply({}, 503)
+  reply({}, 500)
+  reply({ recorded: true, study_seconds: 3, already_recorded: false })
+
+  render(<MemoryRouter><ArticleSprintPage userId={1} /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'huis' })
+  fireEvent.click(screen.getByRole('button', { name: 'de' }))
+  await screen.findByRole('button', { name: 'Continue' })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByRole('heading', { name: 'be·we·ging' })
+  fireEvent.click(screen.getByRole('button', { name: 'de' }))
+
+  await screen.findByRole('heading', { name: '1 / 2' })
+  await screen.findByText(/Could not save sprint/)
+  const firstCall = request.mock.calls[1]
+  const firstKey = new Headers(firstCall[1]?.headers).get('Idempotency-Key')
+  const firstDuration = JSON.parse(String(firstCall[1]?.body)).duration_ms
+
+  fireEvent.click(screen.getByLabelText('Star huis'))
+  await waitFor(() => expect(request.mock.calls[2][0]).toBe('/api/words/10/flags'))
+  expect(await screen.findByText('Could not update favorite. Try again.')).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.queryByText(/Could not save sprint/)).toBeNull())
+  const retryCall = request.mock.calls[3]
+  expect(new Headers(retryCall[1]?.headers).get('Idempotency-Key')).toBe(firstKey)
+  expect(JSON.parse(String(retryCall[1]?.body)).duration_ms).toBe(firstDuration)
+})

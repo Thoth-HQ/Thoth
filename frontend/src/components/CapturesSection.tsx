@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { getCapture, getCaptureCapabilities, listCaptures } from '../api/client'
 import { formatCaptureCategory } from '../session/captureMedia'
 import type { CaptureCategory, CaptureDetail, CaptureSummary } from '../types/api'
@@ -40,8 +40,14 @@ export function CapturesSection({
     page,
     limit,
   }), [category, activeQuery, page])
-  const { data, failed, retry, setData } = useLoad(loadList)
+  const { data, failed, retry, refresh, setData } = useLoad(loadList)
   const caps = useLoad(getCaptureCapabilities)
+
+  useEffect(() => {
+    if (!data || data.items.length > 0 || page <= 1) return
+    const lastPage = Math.max(1, Math.ceil(data.total / limit))
+    if (page > lastPage) changePage(lastPage)
+  }, [data, page, changePage])
 
   async function openCapture(item: CaptureSummary) {
     setOpenError(false)
@@ -74,31 +80,45 @@ export function CapturesSection({
   function handleCreated(detail: CaptureDetail) {
     onClearNewFile()
     setSelected(detail)
-    void loadList().then(setData).catch(() => {})
-    void caps.retry()
+    refresh()
+    caps.refresh()
   }
 
   function handleUpdated(detail: CaptureDetail) {
+    const becameEnhanced = detail.enhanced && !selected?.enhanced
+    const categoryMismatch = category !== 'all' && detail.category !== category
+    const searchChanged = activeQuery !== '' && (
+      detail.extracted_text !== selected?.extracted_text ||
+      detail.context !== selected?.context ||
+      detail.enhanced !== selected?.enhanced
+    )
     setSelected(detail)
-    setData(current => current ? {
-      ...current,
-      items: current.items.map(item => item.id === detail.id ? {
-        ...item,
-        category: detail.category,
-        excerpt: detail.extracted_text.slice(0, 160),
-        enhanced: detail.enhanced,
-        word_count: detail.words.length,
-        added_count: detail.words.filter(w => w.added_deck_id !== null).length,
-      } : item),
-    } : current)
-    if (detail.enhanced) void caps.retry()
+    if (categoryMismatch) {
+      if (data && data.items.length === 1 && page > 1) changePage(page - 1)
+      else refresh()
+    } else if (searchChanged) {
+      refresh()
+    } else {
+      setData(current => current ? {
+        ...current,
+        items: current.items.map(item => item.id === detail.id ? {
+          ...item,
+          category: detail.category,
+          excerpt: detail.extracted_text.slice(0, 160),
+          enhanced: detail.enhanced,
+          word_count: detail.words.length,
+          added_count: detail.words.filter(w => w.added_deck_id !== null).length,
+        } : item),
+      } : current)
+    }
+    if (becameEnhanced) caps.refresh()
   }
 
-  function handleDeleted(id: number) {
+  function handleDeleted(_id: number) {
     setSelected(null)
     if (!data) return
     if (data.items.length === 1 && page > 1) changePage(page - 1)
-    else void loadList().then(setData).catch(() => {})
+    else refresh()
   }
 
   return (
@@ -134,42 +154,44 @@ export function CapturesSection({
 
       {!data ? (
         <LoadState failed={failed} retry={retry} />
-      ) : !data.items.length ? (
-        <section className="paper-card flex flex-col items-center gap-3 rounded-md p-8 text-center">
-          <p className="text-sm text-[var(--ink-muted)]">
-            {activeQuery || category !== 'all' ? 'No matching captures' : 'No captures yet'}
-          </p>
-          {!activeQuery && category === 'all' && (
-            <button type="button" onClick={onPickPhoto}
-              className="rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white">
-              Add photo
-            </button>
-          )}
-        </section>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3">
-            {data.items.map(item => (
-              <button key={item.id} type="button" onClick={() => void openCapture(item)}
-                className="paper-card flex min-w-0 flex-col overflow-hidden rounded-md text-left">
-                <AuthorizedImage src={item.image_url} alt={item.excerpt || formatCaptureCategory(item.category)}
-                  className="aspect-[4/3] w-full object-cover" />
-                <div className="flex w-full min-w-0 flex-col gap-1.5 p-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-muted)]">
-                      {formatCaptureCategory(item.category)}
-                    </span>
-                    <span className="shrink-0 text-xs text-[var(--ink-soft)] tabular-nums">
-                      {item.word_count} {item.word_count === 1 ? 'word' : 'words'}
-                    </span>
+          {!data.items.length ? (
+            <section className="paper-card flex flex-col items-center gap-3 rounded-md p-8 text-center">
+              <p className="text-sm text-[var(--ink-muted)]">
+                {activeQuery || category !== 'all' ? 'No matching captures' : 'No captures yet'}
+              </p>
+              {!activeQuery && category === 'all' && page <= 1 && (
+                <button type="button" onClick={onPickPhoto}
+                  className="rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white">
+                  Add photo
+                </button>
+              )}
+            </section>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              {data.items.map(item => (
+                <button key={item.id} type="button" onClick={() => void openCapture(item)}
+                  className="paper-card flex min-w-0 flex-col overflow-hidden rounded-md text-left">
+                  <AuthorizedImage src={item.image_url} alt={item.excerpt || formatCaptureCategory(item.category)}
+                    className="aspect-[4/3] w-full object-cover" />
+                  <div className="flex w-full min-w-0 flex-col gap-1.5 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-muted)]">
+                        {formatCaptureCategory(item.category)}
+                      </span>
+                      <span className="shrink-0 text-xs text-[var(--ink-soft)] tabular-nums">
+                        {item.word_count} {item.word_count === 1 ? 'word' : 'words'}
+                      </span>
+                    </div>
+                    <p lang="nl" className="truncate text-sm font-semibold text-[var(--ink)]">
+                      {item.excerpt || 'Untitled'}
+                    </p>
                   </div>
-                  <p lang="nl" className="truncate text-sm font-semibold text-[var(--ink)]">
-                    {item.excerpt || 'Untitled'}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
+                </button>
+              ))}
+            </div>
+          )}
           {(data.total > limit || page > 1) && (
             <div className="flex items-center justify-between border-t border-[var(--border-subtle)] py-2 text-sm">
               <button type="button" disabled={page <= 1} className="px-2 font-medium disabled:opacity-40"

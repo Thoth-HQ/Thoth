@@ -32,29 +32,33 @@ func SelectChoices(target Choice, synonyms []string, pool []Candidate) []Choice 
 		excluded[lemma] = true
 		excluded[strings.TrimSuffix(strings.TrimPrefix(lemma, "zich "), " (zich)")] = true
 	}
-	var tiers [4][]Choice
-	for _, i := range rand.Perm(len(pool)) {
-		c := pool[i]
-		if c.EN == "" || c.WordID == target.WordID || excluded[strings.ToLower(c.Lemma)] {
-			continue
-		}
-		tier := 0
-		if !c.SameDeck {
-			tier += 2
-		}
-		if target.POS != c.POS {
-			tier++
-		}
-		if len(tiers[tier]) < 3 {
-			tiers[tier] = append(tiers[tier], c.Choice)
-		}
-		if len(tiers[0]) == 3 {
-			break
-		}
-	}
+	normalize := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	gloss := func(c Choice) [2]string { return [2]string{normalize(c.POS), normalize(c.EN)} }
+	seen := map[[2]string]bool{gloss(target): true}
 	out := []Choice{target}
+	order := rand.Perm(len(pool))
+	// Within each deck tier, prefer a matching part of speech.
+	tiers := []struct{ sameDeck, samePOS bool }{{true, true}, {true, false}, {false, true}, {false, false}}
 	for _, tier := range tiers {
-		out = append(out, tier[:min(4-len(out), len(tier))]...)
+		for _, i := range order {
+			if len(out) == 4 {
+				break
+			}
+			c := pool[i]
+			if c.SameDeck != tier.sameDeck || c.WordID == target.WordID {
+				continue
+			}
+			samePOS := strings.EqualFold(strings.TrimSpace(target.POS), strings.TrimSpace(c.POS))
+			if samePOS != tier.samePOS || excluded[strings.ToLower(c.Lemma)] {
+				continue
+			}
+			key := gloss(c.Choice)
+			if seen[key] || key[1] == "" {
+				continue
+			}
+			seen[key] = true
+			out = append(out, c.Choice)
+		}
 	}
 	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
@@ -143,7 +147,7 @@ func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, n
 	if state.Status != "learned" {
 		return ReviewResult{}, nil, ErrNotLearned
 	}
-	result := ReviewResult{WordID: state.WordID, Status: state.Status}
+	result := ReviewResult{ConsecutiveLapses: state.ConsecutiveLapses, WordID: state.WordID, Status: state.Status}
 	early := allowEarly && state.ConsecutiveLapses >= 2
 	if state.DueAt == nil || (state.DueAt.After(now) && !early) {
 		if latestSameDayRating == nil || (allowEarly && *latestSameDayRating != domainsrs.RatingAgain) {
@@ -163,7 +167,9 @@ func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, n
 	if err != nil {
 		return ReviewResult{}, nil, err
 	}
+	result.ConsecutiveLapses = 0
 	if rating == domainsrs.RatingAgain {
+		result.ConsecutiveLapses = state.ConsecutiveLapses + 1
 		preview, err := engine.PreviewIntervals(next.CardJSON, now)
 		if err != nil {
 			return ReviewResult{}, nil, err
