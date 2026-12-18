@@ -2,15 +2,45 @@ package infraconfig
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
+
+	"thoth/backend/internal/infra/logging"
 )
 
+type AdminConfig struct {
+	DatabaseURL string
+	PacksDir    string
+	LogLevel    slog.Level
+	LogFormat   string
+}
+
+func (AdminConfig) String() string   { return "AdminConfig{redacted}" }
+func (AdminConfig) GoString() string { return "AdminConfig{redacted}" }
+
+func LoadAdmin() (AdminConfig, error) {
+	c := AdminConfig{DatabaseURL: os.Getenv("DATABASE_URL"), PacksDir: env("PACKS_DIR", "./data/packs")}
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		return AdminConfig{}, errors.New("DATABASE_URL is required")
+	}
+	var err error
+	if c.LogLevel, err = infralogging.ParseLevel(os.Getenv("LOG_LEVEL")); err != nil {
+		return AdminConfig{}, err
+	}
+	if c.LogFormat, err = infralogging.ParseFormat(os.Getenv("LOG_FORMAT")); err != nil {
+		return AdminConfig{}, err
+	}
+	return c, nil
+}
+
 type Config struct {
+	LogLevel          slog.Level
+	LogFormat         string
 	CapturesDir       string
 	VisionAPIKey      string
 	VisionBaseURL     string
@@ -44,25 +74,28 @@ func env(key, fallback string) string {
 }
 
 func Load() (Config, error) {
+	base, err := LoadAdmin()
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
+		LogLevel:          base.LogLevel,
+		LogFormat:         base.LogFormat,
 		CapturesDir:       env("CAPTURES_DIR", "./data/captures"),
 		VisionAPIKey:      os.Getenv("VISION_API_KEY"),
 		VisionBaseURL:     env("VISION_BASE_URL", "https://api.openai.com/v1"),
 		VisionModel:       env("VISION_MODEL", "gpt-4o-mini"),
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		DatabaseURL:       base.DatabaseURL,
 		Port:              env("PORT", "8080"),
 		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
 		SeedAdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
-		PacksDir:          env("PACKS_DIR", "./data/packs"),
+		PacksDir:          base.PacksDir,
 		AudioDir:          env("AUDIO_DIR", "./data/audio"),
 		AzureSpeechKey:    os.Getenv("AZURE_SPEECH_KEY"),
 		AzureSpeechRegion: env("AZURE_SPEECH_REGION", "westeurope"),
 		TTSVoice:          env("TTS_VOICE", "nl-NL-ColetteNeural"),
-	}
-	if strings.TrimSpace(c.DatabaseURL) == "" {
-		return Config{}, errors.New("DATABASE_URL is required")
 	}
 	port, err := strconv.ParseUint(c.Port, 10, 16)
 	if err != nil || port == 0 {

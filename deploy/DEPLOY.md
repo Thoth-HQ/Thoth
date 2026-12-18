@@ -17,6 +17,7 @@ chmod 600 .env
 - `POSTGRES_USER`、`POSTGRES_DB` 使用单行字面值，默认均为 `thoth`。替换 `POSTGRES_PASSWORD` 占位值。已有数据目录不会随环境变量变更重置账号或密码。
 - 容器内数据库地址为 `thoth-db:5432`。密码包含 URL 保留字符时，保留原始密码，另设 `DOCKER_DATABASE_URL=postgres://<user>:<encoded-password>@thoth-db:5432/<db>?sslmode=disable`，对密码部分做百分号编码。宿主机的 `DATABASE_URL` 和 `POSTGRES_PORT` 不控制生产容器连接。
 - 用 `openssl rand -hex 32` 生成独立的 `JWT_SECRET`。禁止记录密钥或提交 `.env`。
+- `LOG_LEVEL` 支持 `debug`、`info`（默认）、`warn` 和 `error`。`LOG_FORMAT` 支持 `json`（默认）和 `text`。服务日志写入标准输出。响应头 `X-Request-Id` 对应日志字段 `request_id`，成功的健康检查仅在 `debug` 级别记录。
 - `ALLOW_REGISTRATION=false` 关闭公开注册。`SEED_ADMIN_EMAIL` 和 `SEED_ADMIN_PASSWORD` 设置初始管理员邮箱和强密码，启动时不覆盖已有密码。
 - `DOMAIN` 填写完整域名，不含协议和路径。按需配置 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`，缺少密钥时停用在线语音合成。
 - 拍照增强仅使用 `VISION_API_KEY`，留空时关闭。按需配置 `VISION_BASE_URL`、`VISION_MODEL`。`CAPTURE_DAILY_LIMIT` 默认 20，调用前计费，失败不返还额度。`CAPTURE_MAX_PER_USER` 限制每个账号保存的照片数，默认 500，允许 1 至 10000。
@@ -79,6 +80,20 @@ curl -sS -D - -o /dev/null "https://$DOMAIN/audio/__missing__.mp3"
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml restart
 ```
+
+### 4.1 管理命令
+
+`thoth-server admin` 仅要求 `DATABASE_URL`，不执行迁移或种子账号初始化。容器内命令前缀为 `docker compose -f deploy/docker-compose.yml exec -T thoth-backend thoth-server admin`。所有命令支持 `--json`，结果写入标准输出，日志和错误写入标准错误。成功退出码为 0，运行或校验失败为 1，参数错误为 2。
+
+| 子命令 | 行为 |
+|---|---|
+| `user create --email EMAIL [--name NAME] [--role ROLE]` | 创建账号，角色支持 `user`（默认）和 `admin` |
+| `user reset-password --email EMAIL` | 重置现有账号密码 |
+| `user list` | 列出账号、角色、创建时间与已学词数 |
+| `packs verify [--packs-dir DIR]` | 核对清单标识、公共词书集合、版本、词数、文件大小与 SHA-256。默认目录为 `PACKS_DIR`，容器内为 `/data/packs` |
+| `db status` | 列出已应用和待应用的迁移及业务表计数。表结构尚未就绪时计数不可用 |
+
+创建和重置密码默认使用 `--generate-password`，生成 20 位 URL 安全随机密码，仅在成功时输出一次（JSON 字段 `generated_password`）。`--password-stdin` 从标准输入读取至 EOF，去除末尾 CR/LF，保留空格。两种选项互斥，禁止通过命令行传入明文密码。密码至少 8 个字符，最多 72 字节。
 
 ## 5. 备份、恢复与定时任务
 

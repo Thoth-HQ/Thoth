@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"thoth/backend/internal/interfaces/http/middleware"
 	"thoth/backend/internal/interfaces/http/respond"
 )
 
@@ -17,7 +18,8 @@ func New(db Pinger, allowRegistration bool) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		code, status, database := http.StatusOK, "ok", "ok"
-		if db.Ping(ctx) != nil {
+		if err := db.Ping(ctx); err != nil {
+			interfaceshttpmiddleware.RecordError(r.Context(), err)
 			code, status, database = http.StatusServiceUnavailable, "degraded", "error"
 		}
 		interfaceshttprespond.WriteJSON(w, code, map[string]any{

@@ -27,7 +27,7 @@ func (h Handler) CreateDeck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.service.CreateDeck(r.Context(), uid, domainstudy.CustomDeck{Name: input.Name, Description: string(input.Description), Level: string(input.Level)})
-	interfaceshttprespond.Respond(w, http.StatusCreated, deckSummary(result), err)
+	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusCreated, deckSummary(result), err)
 }
 
 func (h Handler) DeleteDeck(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -99,7 +99,7 @@ func (h Handler) DeckPack(w http.ResponseWriter, r *http.Request) {
 	header := strings.Join(r.Header.Values("If-None-Match"), ",")
 	pack, err := h.service.DeckPack(r.Context(), uid, id, func(v int) bool { return matchesTag(header, tag(v)) })
 	if err != nil {
-		interfaceshttprespond.Respond(w, http.StatusOK, nil, err)
+		interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, nil, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"regexp"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,7 +24,8 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, errors.New("invalid DATABASE_URL")
 	}
-	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
+	const statementTimeoutMS = 15000
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.Itoa(statementTimeoutMS)
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "15000"
 	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
 		conn.TypeMap().RegisterType(&pgtype.Type{
@@ -35,6 +39,8 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = time.Minute
+	start := time.Now()
+	slog.DebugContext(ctx, "database pool opening", "max_conns", cfg.MaxConns, "min_conns", cfg.MinConns, "statement_timeout_ms", statementTimeoutMS)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, errors.New("cannot create database pool")
@@ -43,6 +49,7 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, errors.New("database ping failed")
 	}
+	slog.DebugContext(ctx, "database pool ready", "duration_ms", time.Since(start).Milliseconds())
 	return pool, nil
 }
 
@@ -54,6 +61,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	for _, version := range files {
+		start := time.Now()
+		var applied bool
 		sql, err := migrations.FS.ReadFile(version)
 		if err != nil {
 			return err
@@ -70,7 +79,6 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			)`); err != nil {
 				return err
 			}
-			var applied bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&applied); err != nil || applied {
 				return err
 			}
@@ -87,6 +95,49 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			}
 			return fmt.Errorf("database migration %s failed", version)
 		}
+		if applied {
+			slog.DebugContext(ctx, "migration already applied", "version", version)
+		} else {
+			slog.InfoContext(ctx, "migration applied", "version", version, "duration_ms", time.Since(start).Milliseconds())
+		}
 	}
 	return nil
+}
+
+type MigrationInfo struct {
+	Applied []string
+	Pending []string
+}
+
+func MigrationStatus(ctx context.Context, pool *pgxpool.Pool) (MigrationInfo, error) {
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		return MigrationInfo{}, err
+	}
+	slices.Sort(files)
+	var exists bool
+	err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM information_schema.tables
+ WHERE table_schema=current_schema() AND table_name='schema_migrations')`).Scan(&exists)
+	if err != nil {
+		return MigrationInfo{}, err
+	}
+	if !exists {
+		return MigrationInfo{Applied: []string{}, Pending: files}, nil
+	}
+	rows, err := pool.Query(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return MigrationInfo{}, err
+	}
+	applied, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return MigrationInfo{}, err
+	}
+	if applied == nil {
+		applied = []string{}
+	}
+	pending := slices.DeleteFunc(files, func(v string) bool { return slices.Contains(applied, v) })
+	if pending == nil {
+		pending = []string{}
+	}
+	return MigrationInfo{Applied: applied, Pending: pending}, nil
 }

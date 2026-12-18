@@ -1,6 +1,7 @@
 package interfaceshttprouter
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -31,7 +32,13 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	lookup := interfaceshttpdictionary.New(dictionary)
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.Recoverer)
+	logger := slog.Default()
+	for _, service := range services {
+		if l, ok := service.(*slog.Logger); ok && l != nil {
+			logger = l
+		}
+	}
+	r.Use(interfaceshttpmiddleware.RequestID, interfaceshttpmiddleware.AccessLog(logger), interfaceshttpmiddleware.Recoverer(logger))
 	standard := middleware.Timeout(30 * time.Second)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusNotFound)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -549,5 +550,30 @@ func TestV01HardeningMigration(t *testing.T) {
 		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, tc.index) {
 			t.Fatalf("expected plan to use %s, got:\n%s", tc.index, plan)
 		}
+	}
+}
+
+func TestMigrationStatus(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	before, err := MigrationStatus(t.Context(), pool)
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 8 {
+		t.Fatal(before, err)
+	}
+	t.Run("empty schema_migrations table", func(t *testing.T) {
+		emptyPool, _ := isolatedSchema(t)
+		if _, err := emptyPool.Exec(t.Context(), `CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
+			t.Fatal(err)
+		}
+		empty, err := MigrationStatus(t.Context(), emptyPool)
+		if err != nil || empty.Applied == nil || len(empty.Applied) != 0 || !slices.Equal(empty.Pending, before.Pending) {
+			t.Fatal(empty, err)
+		}
+	})
+	if err := Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	after, err := MigrationStatus(t.Context(), pool)
+	if err != nil || after.Pending == nil || len(after.Pending) != 0 || !slices.Equal(before.Pending, after.Applied) {
+		t.Fatal(after, err)
 	}
 }

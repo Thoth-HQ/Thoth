@@ -27,7 +27,7 @@ func Protected(handler func(http.ResponseWriter, *http.Request, int64) (any, err
 			return
 		}
 		result, err := handler(w, r, uid)
-		Respond(w, 200, result, err)
+		RespondContext(r.Context(), w, 200, result, err)
 	}
 }
 
@@ -65,6 +65,10 @@ func QueryInt(q url.Values, key string, fallback int) (int, bool) {
 }
 
 func Respond(w http.ResponseWriter, code int, result any, err error) {
+	RespondContext(context.Background(), w, code, result, err)
+}
+
+func RespondContext(ctx context.Context, w http.ResponseWriter, code int, result any, err error) {
 	switch {
 	case err == nil:
 		WriteJSON(w, code, result)
@@ -80,8 +84,10 @@ func Respond(w http.ResponseWriter, code int, result any, err error) {
 		errors.Is(err, domainstudy.ErrNotDue), errors.Is(err, domainstudy.ErrDailyLimitReached), errors.Is(err, domainstudy.ErrConflict):
 		Failure(w, 409)
 	case errors.Is(err, context.DeadlineExceeded):
+		interfaceshttpmiddleware.RecordError(ctx, err)
 		Failure(w, http.StatusServiceUnavailable)
 	default:
+		interfaceshttpmiddleware.RecordError(ctx, err)
 		Failure(w, 500)
 	}
 }
