@@ -2,13 +2,14 @@ package infraconfig
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 )
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("PORT TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -21,7 +22,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
+	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
 		t.Fatal("unexpected configuration defaults")
 	}
 }
@@ -29,6 +30,7 @@ func TestDefaults(t *testing.T) {
 func TestInvalidConfig(t *testing.T) {
 	setDefaults(t)
 	for _, tc := range []struct{ name, key, value string }{
+		{"level", "LOG_LEVEL", "verbose"}, {"format", "LOG_FORMAT", "csv"},
 		{"no database", "DATABASE_URL", ""},
 		{"no secret", "JWT_SECRET", ""},
 		{"placeholder secret", "JWT_SECRET", "changeme"},
@@ -120,5 +122,42 @@ func TestCaptureConfig(t *testing.T) {
 		if (err == nil) != (v == "0" || v == "1000") {
 			t.Fatal(v)
 		}
+	}
+}
+
+func TestAdminConfig(t *testing.T) {
+	setDefaults(t)
+	c, err := LoadAdmin()
+	if err != nil || c.PacksDir != "./data/packs" || c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.DatabaseURL == "" {
+		t.Fatal(c, err)
+	}
+	if fmt.Sprintf("%v %#v", c, c) != "AdminConfig{redacted} AdminConfig{redacted}" {
+		t.Fatal("admin config leaked")
+	}
+	t.Setenv("LOG_FORMAT", "TeXt")
+	t.Setenv("PACKS_DIR", "/test")
+	for level, want := range map[string]slog.Level{"DEBUG": slog.LevelDebug, "inFo": slog.LevelInfo, "warn": slog.LevelWarn, "ERROR": slog.LevelError} {
+		t.Setenv("LOG_LEVEL", level)
+		cfg, err := Load()
+		if err != nil || cfg.LogLevel != want || cfg.LogFormat != "text" {
+			t.Fatal(cfg, err)
+		}
+	}
+	t.Setenv("LOG_LEVEL", "ERROR")
+	t.Setenv("PORT", "bad")
+	t.Setenv("APP_TZ", "bad")
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("SEED_ADMIN_EMAIL", "bad")
+	c, err = LoadAdmin()
+	if err != nil || c.PacksDir != "/test" || c.LogLevel != slog.LevelError || c.LogFormat != "text" {
+		t.Fatal(c, err)
+	}
+	for key, value := range map[string]string{"DATABASE_URL": "", "LOG_LEVEL": "trace", "LOG_FORMAT": "other"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			if _, err := LoadAdmin(); err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

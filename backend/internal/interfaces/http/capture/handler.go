@@ -106,6 +106,9 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 		default:
 			code = 500
 		}
+		if code >= 500 {
+			auth.RecordError(r.Context(), err)
+		}
 		respond.Failure(w, code)
 	}
 }

@@ -53,3 +53,19 @@ func ValidateSeedPassword(password string) error {
 	}
 	return ValidatePassword(password)
 }
+
+type UserSummary struct {
+	ID           int64
+	Email        string
+	DisplayName  string
+	Role         string
+	CreatedAt    time.Time
+	StudiedWords int64
+}
+
+func ValidateRole(role string) error {
+	if role != RoleUser && role != RoleAdmin {
+		return ErrInvalidInput
+	}
+	return nil
+}

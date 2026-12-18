@@ -125,7 +125,7 @@ func (h Handler) SaveFavoriteExample(w http.ResponseWriter, r *http.Request) {
 	if created {
 		code = http.StatusCreated
 	}
-	interfaceshttprespond.Respond(w, code, favoriteExample(item), err)
+	interfaceshttprespond.RespondContext(r.Context(), w, code, favoriteExample(item), err)
 }
 
 func (h Handler) DeleteFavoriteExample(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {

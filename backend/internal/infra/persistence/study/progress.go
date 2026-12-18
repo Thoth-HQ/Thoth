@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"time"
 
@@ -46,6 +47,9 @@ func lockSettings(ctx context.Context, q *sqlcdb.Queries, userID int64) (domains
 	row, err = q.FindActiveDeck(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domainstudy.ActiveDeck{}, domainstudy.ErrNotFound
+	}
+	if err == nil {
+		slog.DebugContext(ctx, "active deck fallback activated", "deck_id", row.ID)
 	}
 	return activeDeck(row), err
 }
@@ -162,8 +166,10 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 		saved, err := q.FindStudyOperation(ctx, sqlcdb.FindStudyOperationParams(key))
 		if err == nil {
 			if saved.Operation != kind || saved.WordID != op.WordID || (saved.RequestHash != "" && saved.RequestHash != hash) {
+				slog.WarnContext(ctx, "idempotent operation conflict", "kind", kind, "word_id", op.WordID)
 				return domainstudy.ErrConflict
 			}
+			slog.DebugContext(ctx, "idempotent operation replay", "kind", kind, "word_id", op.WordID)
 			return json.Unmarshal(saved.Response, response)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {

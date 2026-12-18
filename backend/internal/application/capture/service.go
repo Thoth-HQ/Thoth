@@ -3,7 +3,7 @@ package applicationcapture
 import (
 	"context"
 	"io"
-	"log"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -92,14 +92,21 @@ func (s *Service) Capabilities(ctx context.Context, u int64) (bool, int, int, er
 
 func tokens(text string) []d.Token { return d.Extract(norm.NFC.String(text)) }
 
-func (s *Service) analyze(ctx context.Context, u int64, b []byte, c Change) (d.Capture, error) {
+func (s *Service) analyze(ctx context.Context, u int64, b []byte, c *Change) (d.Capture, error) {
 	if !s.vision.Enabled() || s.limit == 0 {
 		return d.Capture{}, d.Unavailable
 	}
 	if err := s.repo.SpendCaptureQuota(ctx, u, s.day(), s.limit); err != nil {
 		return d.Capture{}, err
 	}
+	start := time.Now()
 	a, err := s.vision.Analyze(ctx, b)
+	duration := time.Since(start)
+	outcome := "unavailable"
+	id := c.ID
+	defer func() {
+		slog.DebugContext(ctx, "vision analysis finished", "capture_id", id, "image_bytes", len(b), "duration_ms", duration.Milliseconds(), "lemma_count", len(a.Lemmas), "outcome", outcome)
+	}()
 	if err != nil || !d.Category(a.Category) || !d.Valid(a.Text, 4000) || !d.Valid(a.Context, 1000) || len(a.Lemmas) > 500 {
 		return d.Capture{}, d.Unavailable
 	}
@@ -114,7 +121,13 @@ func (s *Service) analyze(ctx context.Context, u int64, b []byte, c Change) (d.C
 		c.Tokens = append(c.Tokens, t)
 	}
 	c.Tokens = append(c.Tokens, tokens(a.Text)...)
-	return s.repo.Save(ctx, u, c)
+	result, err := s.repo.Save(ctx, u, *c)
+	outcome = "save_failed"
+	if err == nil {
+		id = result.ID
+		outcome = "ok"
+	}
+	return result, err
 }
 
 func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, category string, enhance bool) (d.Capture, error) {
@@ -138,7 +151,7 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 	c := Change{MaxPerUser: s.maxPerUser, Path: path, Text: &text, Category: &category}
 	var result d.Capture
 	if enhance {
-		result, err = s.analyze(ctx, u, b, c)
+		result, err = s.analyze(ctx, u, b, &c)
 	} else {
 		c.Tokens = tokens(text)
 		result, err = s.repo.Save(ctx, u, c)
@@ -148,9 +161,13 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if s.repo.EnqueueDelete(cleanupCtx, u, path) != nil {
-				log.Print("capture file cleanup could not be queued")
+				slog.WarnContext(ctx, "capture file cleanup could not be queued")
 			}
 		}
+	}
+	if err == nil {
+		slog.DebugContext(ctx, "capture created", "capture_id", result.ID, "category", result.Category, "enhance", enhance,
+			"image_bytes", len(b), "token_count", len(c.Tokens), "word_count", len(result.Words))
 	}
 	return result, err
 }
@@ -187,7 +204,7 @@ func (s *Service) Enhance(ctx context.Context, u, id int64) (d.Capture, error) {
 	if err != nil {
 		return d.Capture{}, err
 	}
-	return s.analyze(ctx, u, b, Change{ID: id, ExpectedUpdatedAt: &capture.UpdatedAt})
+	return s.analyze(ctx, u, b, &Change{ID: id, ExpectedUpdatedAt: &capture.UpdatedAt})
 }
 
 func (s *Service) Delete(ctx context.Context, u, id int64) error {
@@ -206,6 +223,8 @@ func (s *Service) finishDelete(ctx context.Context, item PendingDelete) error {
 }
 
 func (s *Service) DrainPendingDeletes(ctx context.Context) error {
+	drained := 0
+	defer func() { slog.DebugContext(ctx, "capture delete cleanup finished", "drained_count", drained) }()
 	var after int64
 	var first error
 	for {
@@ -220,7 +239,9 @@ func (s *Service) DrainPendingDeletes(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.finishDelete(ctx, item); err != nil && first == nil {
+			if err := s.finishDelete(ctx, item); err == nil {
+				drained++
+			} else if first == nil {
 				first = err
 			}
 			after = item.ID
@@ -248,5 +269,9 @@ func (s *Service) Commit(ctx context.Context, u int64, req CommitRequest) (d.Com
 	if req.WordIDs[0] <= 0 || len(slices.Compact(req.WordIDs)) != len(req.WordIDs) {
 		return d.Commit{}, d.Invalid
 	}
-	return s.repo.Commit(ctx, u, req)
+	result, err := s.repo.Commit(ctx, u, req)
+	if err == nil {
+		slog.DebugContext(ctx, "capture committed", "capture_id", req.CaptureID, "requested_words", len(req.WordIDs), "deck_id", result.DeckID, "added_count", result.Added, "content_version", result.Version)
+	}
+	return result, err
 }

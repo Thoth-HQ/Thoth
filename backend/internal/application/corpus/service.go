@@ -3,6 +3,7 @@ package applicationcorpus
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -107,15 +108,18 @@ func (s *Service) search(ctx context.Context, query string, forms []string, filt
 			}
 		}
 	}
+	var ftsCount, trigramCount int
 	if ts := domaincorpus.BuildFTSQuery(forms); ts != "" {
 		rows, err := s.repo.SearchCorpusFTS(ctx, ts, filter)
 		if err != nil {
 			return Page{}, err
 		}
+		ftsCount = len(rows)
 		merge(rows)
 	}
 
-	if len(items) == 0 || (len(items) < filter.Limit && (literal || strings.Contains(query, " "))) {
+	trigramFallback := len(items) == 0 || (len(items) < filter.Limit && (literal || strings.Contains(query, " ")))
+	if trigramFallback {
 		// Short stop words such as "er" would also match fragments of "dokter".
 		if shortWord.MatchString(query) {
 			filter.MustPattern = filter.BoostPattern
@@ -124,6 +128,7 @@ func (s *Service) search(ctx context.Context, query string, forms []string, filt
 		if err != nil {
 			return Page{}, err
 		}
+		trigramCount = len(rows)
 		merge(rows)
 	}
 	pageLimit := filter.Limit - 1 - offset
@@ -132,5 +137,7 @@ func (s *Service) search(ctx context.Context, query string, forms []string, filt
 	for i := range items {
 		items[i].Highlights = domaincorpus.FindHighlights(items[i].NL, []string{query}, forms)
 	}
+	slog.DebugContext(ctx, "corpus search executed", "forms_count", len(forms), "fts_count", ftsCount, "trigram_fallback", trigramFallback,
+		"trigram_count", trigramCount, "returned_count", len(items), "has_more", hasMore)
 	return Page{Items: items, HasMore: hasMore}, nil
 }

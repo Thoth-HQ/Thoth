@@ -1,6 +1,7 @@
 package interfaceshttpaccount
 
 import (
+	"log/slog"
 	"net/http"
 
 	"thoth/backend/internal/application/account"
@@ -20,7 +21,7 @@ func New(service *applicationaccount.Service) Handler {
 
 func (h Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if !h.limits.Allow(w, "login:"+interfaceshttpmiddleware.ClientIP(r), 20) {
-		interfaceshttprespond.Failure(w, 429)
+		rateLimited(w, r, "login_ip")
 		return
 	}
 	var in loginRequest
@@ -29,16 +30,16 @@ func (h Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.limits.Allow(w, "email:"+domainaccount.NormalizeEmail(in.Email), 10) {
-		interfaceshttprespond.Failure(w, 429)
+		rateLimited(w, r, "login_email")
 		return
 	}
 	result, err := h.service.Login(r.Context(), in.Email, in.Password)
-	interfaceshttprespond.Respond(w, http.StatusOK, authResult(result), err)
+	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, authResult(result), err)
 }
 
 func (h Handler) Register(w http.ResponseWriter, r *http.Request) {
 	if !h.limits.Allow(w, "register:"+interfaceshttpmiddleware.ClientIP(r), 10) {
-		interfaceshttprespond.Failure(w, 429)
+		rateLimited(w, r, "register_ip")
 		return
 	}
 	var in registerRequest
@@ -47,5 +48,10 @@ func (h Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.service.Register(r.Context(), in.Email, in.Password, in.DisplayName)
-	interfaceshttprespond.Respond(w, http.StatusCreated, authResult(result), err)
+	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusCreated, authResult(result), err)
+}
+
+func rateLimited(w http.ResponseWriter, r *http.Request, scope string) {
+	slog.WarnContext(r.Context(), "rate limit exceeded", "scope", scope, "client_ip", interfaceshttpmiddleware.ClientIP(r), "retry_after", w.Header().Get("Retry-After"))
+	interfaceshttprespond.Failure(w, 429)
 }

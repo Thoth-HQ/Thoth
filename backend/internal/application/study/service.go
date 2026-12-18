@@ -3,6 +3,7 @@ package applicationstudy
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"thoth/backend/internal/domain/srs"
@@ -50,11 +51,15 @@ func (s *Service) Home(ctx context.Context, userID int64) (domainstudy.HomeSumma
 	}
 	learnCap := max(0, deck.DailyNewLimit-h.TodayLearned)
 	reviewCap := max(0, deck.DailyReviewLimit-h.TodayReviewed)
-	if learnCap == 0 && reviewCap == 0 {
-		return h, nil
+	if learnCap > 0 || reviewCap > 0 {
+		h.LearnRemaining, h.ReviewDue, err = s.progress.CountHomeBounded(ctx, userID, deck.ID, now, learnCap, reviewCap)
+		if err != nil {
+			return h, err
+		}
 	}
-	h.LearnRemaining, h.ReviewDue, err = s.progress.CountHomeBounded(ctx, userID, deck.ID, now, learnCap, reviewCap)
-	return h, err
+	slog.DebugContext(ctx, "home summary computed", "deck_id", deck.ID, "today_learned", h.TodayLearned, "today_reviewed", h.TodayReviewed,
+		"learn_remaining", h.LearnRemaining, "review_due", h.ReviewDue, "streak_days", h.StreakDays)
+	return h, nil
 }
 
 func (s *Service) ListDecks(ctx context.Context, userID int64) ([]domainstudy.DeckSummary, error) {
@@ -93,6 +98,11 @@ func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionR
 		return result, err
 	}
 	result.TodayLearned = today.LearnedCount
+	defer func() {
+		if err == nil {
+			slog.DebugContext(ctx, "learn session built", "deck_id", deck.ID, "today_learned", result.TodayLearned, "daily_new_limit", deck.DailyNewLimit, "items_count", len(result.Items))
+		}
+	}()
 	remaining := deck.DailyNewLimit - result.TodayLearned
 	if remaining <= 0 {
 		return result, nil
@@ -133,7 +143,12 @@ func (s *Service) GraduateLearn(ctx context.Context, in GraduateInput) (domainst
 	if err != nil {
 		return domainstudy.GraduateResult{}, err
 	}
-	return s.progress.GraduateLearn(ctx, op, in.HadErrors, s.engine)
+	result, err := s.progress.GraduateLearn(ctx, op, in.HadErrors, s.engine)
+	if err == nil {
+		slog.DebugContext(ctx, "learn graduate completed", "word_id", op.WordID, "had_errors", in.HadErrors, "has_op_key", op.OperationKey != "",
+			"status", result.Status, "due_at", result.DueAt, "sync_seq", result.SyncSeq)
+	}
+	return result, err
 }
 
 func (s *Service) validateDeck(ctx context.Context, userID int64, deckID *int64) error {
@@ -204,6 +219,8 @@ func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) 
 		}
 		result.Items = append(result.Items, ReviewItem{Word: candidate.Word, Intervals: intervals})
 	}
+	slog.DebugContext(ctx, "review queue built", "mode", mode, "compact", opts.Compact, "has_deck_filter", opts.DeckID != nil, "limit", limit,
+		"today_reviewed", result.TodayReviewed, "items_count", len(result.Items))
 	return result, nil
 }
 
@@ -216,7 +233,12 @@ func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy
 		return domainstudy.ReviewResult{}, err
 	}
 	op.AllowEarly = in.AllowEarly
-	return s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
+	result, err := s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
+	if err == nil {
+		slog.DebugContext(ctx, "review submit completed", "word_id", op.WordID, "rating", in.Rating, "allow_early", in.AllowEarly, "has_op_key", op.OperationKey != "",
+			"status", result.Status, "reps", result.Reps, "lapses", result.Lapses, "consecutive_lapses", result.ConsecutiveLapses, "due_at", result.DueAt, "sync_seq", result.SyncSeq)
+	}
+	return result, err
 }
 
 func (s *Service) ListWords(ctx context.Context, userID int64, filter string, deckID *int64, page, limit int) (WordListResult, error) {

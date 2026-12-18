@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -47,6 +48,7 @@ func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, er
 	req.Header.Set("Content-Type", "application/ssml+xml")
 	req.Header.Set("X-Microsoft-OutputFormat", "audio-24khz-48kbitrate-mono-mp3")
 	req.Header.Set("User-Agent", "thoth")
+	start := time.Now()
 	resp, err := p.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -55,10 +57,14 @@ func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, er
 		return nil, errors.New("speech request failed")
 	}
 	defer resp.Body.Close()
+	var data []byte
+	defer func() {
+		slog.DebugContext(ctx, "azure tts response", "voice", p.voice, "status", resp.StatusCode, "bytes", len(data), "duration_ms", time.Since(start).Milliseconds())
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("speech response status %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err = io.ReadAll(resp.Body)
 	if err != nil || len(data) == 0 {
 		return nil, errors.New("invalid speech response body")
 	}

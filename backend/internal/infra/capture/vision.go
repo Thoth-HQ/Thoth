@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -51,11 +52,15 @@ func (v *OpenAIVisionClient) Analyze(ctx context.Context, b []byte) (d.Analysis,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+v.key)
+	start := time.Now()
 	res, err := v.client.Do(req)
 	if err != nil {
 		return result, d.Unavailable
 	}
 	defer res.Body.Close()
+	defer func() {
+		slog.DebugContext(ctx, "vision api response", "model", v.model, "image_bytes", len(b), "status", res.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+	}()
 	var envelope struct {
 		Choices []struct{ Message struct{ Content string } }
 	}

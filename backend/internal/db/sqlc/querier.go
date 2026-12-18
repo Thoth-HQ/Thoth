@@ -12,6 +12,7 @@ type Querier interface {
 	ActivateDefaultDeckIfNone(ctx context.Context, userID int64) error
 	ActivateOwnedFallbackIfNone(ctx context.Context, arg ActivateOwnedFallbackIfNoneParams) error
 	AddCapturedWords(ctx context.Context, arg AddCapturedWordsParams) (int64, error)
+	AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsRow, error)
 	BumpCaptureDeck(ctx context.Context, arg BumpCaptureDeckParams) (int32, error)
 	BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error)
 	CaptureAnchors(ctx context.Context, arg CaptureAnchorsParams) ([]CaptureAnchorsRow, error)
@@ -29,6 +30,7 @@ type Querier interface {
 	CreateCapture(ctx context.Context, arg CreateCaptureParams) (UserCapture, error)
 	CreateCustomDeck(ctx context.Context, arg CreateCustomDeckParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
+	CreateUserWithRole(ctx context.Context, arg CreateUserWithRoleParams) (CreateUserWithRoleRow, error)
 	DeactivateOtherDecks(ctx context.Context, arg DeactivateOtherDecksParams) error
 	DeckAccessible(ctx context.Context, arg DeckAccessibleParams) (bool, error)
 	DefaultCaptureDeck(ctx context.Context, arg DefaultCaptureDeckParams) (DefaultCaptureDeckRow, error)
@@ -86,9 +88,11 @@ type Querier interface {
 	ListPacks(ctx context.Context, userID int64) ([]ListPacksRow, error)
 	// Startup maintenance only. Each file and acknowledgement is scoped to the queued owner.
 	ListPendingCaptureDeletes(ctx context.Context, id int64) ([]ListPendingCaptureDeletesRow, error)
+	ListPublicDecksForPackVerify(ctx context.Context) ([]ListPublicDecksForPackVerifyRow, error)
 	ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error)
 	ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error)
 	ListSpellingPracticeWords(ctx context.Context, arg ListSpellingPracticeWordsParams) ([]ListSpellingPracticeWordsRow, error)
+	ListUsersSummary(ctx context.Context) ([]ListUsersSummaryRow, error)
 	ListVerbPracticeWords(ctx context.Context, arg ListVerbPracticeWordsParams) ([]ListVerbPracticeWordsRow, error)
 	ListWeakReviewQueue(ctx context.Context, arg ListWeakReviewQueueParams) ([]ListWeakReviewQueueRow, error)
 	ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([]ListWeakWordsRow, error)
@@ -115,6 +119,7 @@ type Querier interface {
 	SpendCaptureQuota(ctx context.Context, arg SpendCaptureQuotaParams) (int64, error)
 	UpdateCapture(ctx context.Context, arg UpdateCaptureParams) (UserCapture, error)
 	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error)
+	UpdateUserPasswordByEmail(ctx context.Context, arg UpdateUserPasswordByEmailParams) (UpdateUserPasswordByEmailRow, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)
 	UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error
 	UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) (int64, error)

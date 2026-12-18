@@ -3,6 +3,8 @@ package applicationdictionary
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -41,6 +43,7 @@ func (s *Service) Lookup(ctx context.Context, rawToken string) (*domaindictionar
 			entry.AudioURL = domaindictionary.LookupAudioPrefix + filename
 		}
 	}
+	slog.DebugContext(ctx, "dictionary lookup", "in_words", entry.InWords, "has_audio", entry.AudioURL != "", "entry_count", len(entry.Entries))
 	return &entry, nil
 }
 
@@ -49,8 +52,15 @@ func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult
 	if err != nil {
 		return AudioResult{}, err
 	}
+	start := time.Now()
+	source := "unavailable"
+	shared := false
+	defer func() {
+		slog.DebugContext(ctx, "lookup audio resolved", "source", source, "shared", shared, "duration_ms", time.Since(start).Milliseconds())
+	}()
 	url, err := s.repo.FindWordAudio(ctx, lemma)
 	if err == nil {
+		source = "word_audio"
 		return AudioResult{Lemma: lemma, AudioURL: url, Available: true, Cached: true}, nil
 	}
 	if !errors.Is(err, domaindictionary.ErrNotFound) {
@@ -60,13 +70,14 @@ func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult
 	filename := domaindictionary.AudioFilename(lemma)
 	result := AudioResult{Lemma: lemma, AudioURL: domaindictionary.LookupAudioPrefix + filename, Available: true, Cached: true}
 	if s.store.Cached(filename) {
+		source = "local_cache"
 		return result, nil
 	}
 	if s.tts == nil {
 		return AudioResult{Lemma: lemma}, nil
 	}
 
-	value, err, _ := s.group.Do(filename, func() (any, error) {
+	value, err, shared := s.group.Do(filename, func() (any, error) {
 		if s.store.Cached(filename) {
 			return result, nil
 		}
@@ -89,7 +100,12 @@ func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult
 	if err != nil {
 		return AudioResult{}, err
 	}
-	return value.(AudioResult), nil
+	result = value.(AudioResult)
+	source = "synthesized"
+	if result.Cached {
+		source = "local_cache"
+	}
+	return result, nil
 }
 
 func (s *Service) LookupForUser(ctx context.Context, userID int64, rawToken string) (*domaindictionary.Entry, error) {
@@ -115,5 +131,8 @@ func (s *Service) Search(ctx context.Context, raw, rawLimit string) (string, []d
 		return "", nil, err
 	}
 	items, err := s.repo.SearchDictionary(ctx, q, prefix, limit)
+	if err == nil {
+		slog.DebugContext(ctx, "dictionary search", "limit", limit, "result_count", len(items))
+	}
 	return q, items, err
 }

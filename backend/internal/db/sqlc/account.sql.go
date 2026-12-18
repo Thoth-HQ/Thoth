@@ -43,6 +43,45 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
+const createUserWithRole = `-- name: CreateUserWithRole :one
+INSERT INTO users (email, password_hash, display_name, role)
+VALUES ($1, $2, $3, $4)
+RETURNING id, email, display_name, role, created_at
+`
+
+type CreateUserWithRoleParams struct {
+	Email        string
+	PasswordHash string
+	DisplayName  string
+	Role         string
+}
+
+type CreateUserWithRoleRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	Role        string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) CreateUserWithRole(ctx context.Context, arg CreateUserWithRoleParams) (CreateUserWithRoleRow, error) {
+	row := q.db.QueryRow(ctx, createUserWithRole,
+		arg.Email,
+		arg.PasswordHash,
+		arg.DisplayName,
+		arg.Role,
+	)
+	var i CreateUserWithRoleRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const ensureSeedAdmin = `-- name: EnsureSeedAdmin :exec
 INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, 'Admin', 'admin')
@@ -72,6 +111,81 @@ func (q *Queries) FindUserByEmail(ctx context.Context, email string) (User, erro
 		&i.ID,
 		&i.Email,
 		&i.PasswordHash,
+		&i.DisplayName,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listUsersSummary = `-- name: ListUsersSummary :many
+SELECT u.id, u.email, u.display_name, u.role, u.created_at,
+       count(p.word_id) FILTER (WHERE p.status IN ('learned', 'mastered'))::bigint AS studied_words
+FROM users u LEFT JOIN user_progress p ON p.user_id = u.id
+GROUP BY u.id
+ORDER BY u.id
+`
+
+type ListUsersSummaryRow struct {
+	ID           int64
+	Email        string
+	DisplayName  string
+	Role         string
+	CreatedAt    time.Time
+	StudiedWords int64
+}
+
+func (q *Queries) ListUsersSummary(ctx context.Context) ([]ListUsersSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listUsersSummary)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersSummaryRow{}
+	for rows.Next() {
+		var i ListUsersSummaryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.DisplayName,
+			&i.Role,
+			&i.CreatedAt,
+			&i.StudiedWords,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateUserPasswordByEmail = `-- name: UpdateUserPasswordByEmail :one
+UPDATE users SET password_hash = $2 WHERE email = $1
+RETURNING id, email, display_name, role, created_at
+`
+
+type UpdateUserPasswordByEmailParams struct {
+	Email        string
+	PasswordHash string
+}
+
+type UpdateUserPasswordByEmailRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	Role        string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) UpdateUserPasswordByEmail(ctx context.Context, arg UpdateUserPasswordByEmailParams) (UpdateUserPasswordByEmailRow, error) {
+	row := q.db.QueryRow(ctx, updateUserPasswordByEmail, arg.Email, arg.PasswordHash)
+	var i UpdateUserPasswordByEmailRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
 		&i.DisplayName,
 		&i.Role,
 		&i.CreatedAt,
