@@ -175,7 +175,7 @@ func TestVisionConflictAndFailedCallsSpendQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Create(ctx, u, nil, "", "", true); err != d.Quota || v.calls.Load() != 0 {
+	if _, err = s.Create(ctx, u, nil, "", "", true); err != d.StorageFull || v.calls.Load() != 0 {
 		t.Fatal(err)
 	}
 	v.analyze = func() (d.Analysis, error) {
@@ -211,7 +211,7 @@ func TestConcurrentCaptureCapacity(t *testing.T) {
 		}()
 	}
 	x, y := <-ch, <-ch
-	if !(x == nil && y == d.Quota || x == d.Quota && y == nil) {
+	if !(x == nil && y == d.StorageFull || x == d.StorageFull && y == nil) {
 		t.Fatal(x, y)
 	}
 }
@@ -259,4 +259,36 @@ func TestRecoverableDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	count(0)
+}
+
+func TestCaptureCommitPurgedOnDelete(t *testing.T) {
+	repo, u := newTestUser(t)
+	ctx := t.Context()
+	service := a.New(repo, fakeImages{}, &countingVision{}, 1, 5, time.UTC)
+	capture, err := service.Create(ctx, u, nil, "fiets", "other", false)
+	if err != nil || len(capture.Words) != 1 || capture.Words[0].WordID == nil {
+		t.Fatal(capture, err)
+	}
+	req := a.CommitRequest{CaptureID: capture.ID, WordIDs: []int64{*capture.Words[0].WordID}, OperationKey: "commit-key"}
+	first, err := service.Commit(ctx, u, req)
+	if err != nil || first.Added != 1 {
+		t.Fatal(first, err)
+	}
+	again, err := service.Commit(ctx, u, req)
+	if err != nil || again.DeckID != first.DeckID || again.Added != first.Added || again.Version != first.Version {
+		t.Fatal(again, err)
+	}
+	var ops int
+	if err = repo.pool.QueryRow(ctx, "SELECT count(*) FROM capture_commit_operations WHERE user_id=$1 AND capture_id=$2", u, capture.ID).Scan(&ops); err != nil || ops != 1 {
+		t.Fatal(ops, err)
+	}
+	if err = service.Delete(ctx, u, capture.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.pool.QueryRow(ctx, "SELECT count(*) FROM capture_commit_operations WHERE user_id=$1 AND capture_id=$2", u, capture.ID).Scan(&ops); err != nil || ops != 0 {
+		t.Fatal("commit snapshot survived capture delete:", ops, err)
+	}
+	if _, err = service.Commit(ctx, u, req); err != d.Missing {
+		t.Fatal("expected Missing after delete, got:", err)
+	}
 }

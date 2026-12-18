@@ -701,6 +701,54 @@ func TestManifestFiles(t *testing.T) {
 	}
 }
 
+func TestManifestPackIdentityChecks(t *testing.T) {
+	a := start(t, true).register(t, rand.Text())
+	var dbIdentity string
+	check(t, a.pool.QueryRow(t.Context(), `SELECT encode(sha256(convert_to(jsonb_build_array(
+		(SELECT jsonb_agg(jsonb_build_array(id, slug, content_version) ORDER BY id) FROM decks WHERE is_public AND owner_user_id IS NULL),
+		(SELECT jsonb_agg(jsonb_build_array(id, lemma) ORDER BY id) FROM words)
+	)::text, 'UTF8')), 'hex')`).Scan(&dbIdentity))
+	var generalID, generalWords int
+	for _, p := range get[interfaceshttpstudy.PacksManifest](t, a, "packs/manifest").Packs {
+		if p.Slug == "dutch-general" {
+			generalID, generalWords = int(p.DeckID), p.WordCount
+		}
+	}
+	check(t, os.WriteFile(filepath.Join(a.packsDir, "dutch-general.v1.json"), []byte("{}"), 0600))
+	writeManifest := func(identity string, deckID, wordCount, size int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"pack_identity":%q,"packs":[{"deck_id":%d,"slug":"dutch-general","content_version":1,"word_count":%d,"sha256":%q,"bytes":%d}]}`,
+			identity, deckID, wordCount, strings.Repeat("b", 64), size)
+		check(t, os.WriteFile(filepath.Join(a.packsDir, "manifest.json"), []byte(body), 0600))
+	}
+	generalURL := func() string {
+		for _, p := range get[interfaceshttpstudy.PacksManifest](t, a, "packs/manifest").Packs {
+			if p.Slug == "dutch-general" {
+				return p.PackURL
+			}
+		}
+		return ""
+	}
+	writeManifest(dbIdentity, generalID, generalWords, 2)
+	if got := generalURL(); got != "/packs/dutch-general.v1.json" {
+		t.Fatalf("got %s on valid manifest", got)
+	}
+	for name, tc := range map[string]struct {
+		id              string
+		deck, wc, bytes int
+	}{
+		"identity": {"wrong-identity", generalID, generalWords, 2},
+		"deck_id":  {dbIdentity, generalID + 999, generalWords, 2},
+		"words":    {dbIdentity, generalID, generalWords + 1, 2},
+		"bytes":    {dbIdentity, generalID, generalWords, 99},
+	} {
+		writeManifest(tc.id, tc.deck, tc.wc, tc.bytes)
+		if got, want := generalURL(), fmt.Sprintf("/api/decks/%d/pack", generalID); got != want {
+			t.Fatalf("%s mismatch: got %s, want %s", name, got, want)
+		}
+	}
+}
+
 func TestSyncPullAndReviewQueue(t *testing.T) {
 	server := start(t, true)
 	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
@@ -1249,7 +1297,10 @@ func TestCaptureCommitKey(t *testing.T) {
 	svc := a.New(captures.New(pool), images.NewLocalImageStore(t.TempDir()), testVision{}, 1, 1, time.UTC)
 	c := startWithCaptures(t, true, pool, svc).register(t, rand.Text())
 	photo := upload(t, c, false, 201)
-	upload(t, c, false, 429)
+	rawFull := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", "photo.png", testPNG(t), 429)
+	if !strings.Contains(string(rawFull), "Capture storage limit reached") {
+		t.Fatalf("expected distinct storage error message, got %s", rawFull)
+	}
 	path := fmt.Sprintf("captures/%d/commit", photo.ID)
 	a, b := *photo.Words[0].WordID, *photo.Words[1].WordID
 	body := fmt.Sprintf(`{"word_ids":[%d,%d]}`, a, b)

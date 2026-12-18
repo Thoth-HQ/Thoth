@@ -29,8 +29,8 @@ services:
       PACKS_DIR: /data/packs
       CAPTURES_DIR: /data/captures
       VISION_API_KEY: ${VISION_API_KEY:-}
-      VISION_BASE_URL: ${VISION_BASE_URL:-${LLM_BASE_URL:-https://api.openai.com/v1}}
-      VISION_MODEL: ${VISION_MODEL:-${LLM_MODEL:-gpt-4o-mini}}
+      VISION_BASE_URL: ${VISION_BASE_URL:-https://api.openai.com/v1}
+      VISION_MODEL: ${VISION_MODEL:-gpt-4o-mini}
       CAPTURE_DAILY_LIMIT: ${CAPTURE_DAILY_LIMIT:-20}
       CAPTURE_MAX_PER_USER: ${CAPTURE_MAX_PER_USER:-500}
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://${POSTGRES_USER:-thoth}:${POSTGRES_PASSWORD:-changeme}@thoth-db:5432/${POSTGRES_DB:-thoth}?sslmode=disable}

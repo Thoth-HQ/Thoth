@@ -38,7 +38,10 @@ exec 9< "$BACKUP_DIR"
 flock -n 9
 timestamp=$(date +%Y%m%d_%H%M%S)
 OUT_FILE="$BACKUP_DIR/thoth_$timestamp.dump"
-CAPTURE_DIR="$REPO_ROOT/data/captures"
+CAPTURE_DIR="${CAPTURE_DIR:-$REPO_ROOT/data/captures}"
+if [[ -d "$CAPTURE_DIR" ]]; then
+    CAPTURE_DIR="$(cd "$(dirname "$CAPTURE_DIR")" && pwd)/$(basename "$CAPTURE_DIR")"
+fi
 ARCHIVE="$BACKUP_DIR/thoth_captures_$timestamp.tar.gz"
 TMP_FILE="$OUT_FILE.tmp"
 [[ ! -e "$OUT_FILE" ]]
@@ -49,12 +52,17 @@ trap 'rm -f -- "$TMP_FILE"' EXIT
 [[ -s "$TMP_FILE" ]]
 "${compose[@]}" exec -T "$SERVICE" pg_restore --list < "$TMP_FILE" >/dev/null
 if [[ -d "$CAPTURE_DIR" ]]; then
-    first_entry=$(find "$CAPTURE_DIR" -mindepth 1 -print -quit)
-    if [[ -n "$first_entry" ]]; then
+    db_cid="$("${compose[@]}" ps -q "$SERVICE")"
+    [[ -n "$db_cid" ]] || { echo "Database service container is not running: $SERVICE" >&2; exit 1; }
+    db_image="$(docker inspect --format '{{.Image}}' "$db_cid")"
+    [[ -n "$db_image" ]] || { echo "Unable to resolve image for service container: $SERVICE" >&2; exit 1; }
+    has_captures="$(docker run --rm --user 0:0 --entrypoint sh -v "$CAPTURE_DIR:/data/captures:ro" "$db_image" -c 'ls -A /data/captures')"
+    if [[ -n "$has_captures" ]]; then
         [[ ! -e "$ARCHIVE" ]]
         (set -C; : > "$ARCHIVE.tmp")
         trap 'rm -f -- "$TMP_FILE" "$ARCHIVE.tmp"' EXIT
-        tar -czf "$ARCHIVE.tmp" -C "$REPO_ROOT/data" captures
+        docker run --rm --user 0:0 --entrypoint sh -v "$CAPTURE_DIR:/data/captures:ro" "$db_image" \
+            -c 'tar -czf - -C /data captures' > "$ARCHIVE.tmp"
         tar -tzf "$ARCHIVE.tmp" >/dev/null
         mv "$ARCHIVE.tmp" "$ARCHIVE"
         stat -c '%n %s bytes' "$ARCHIVE"

@@ -129,7 +129,7 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 		return d.Capture{}, err
 	}
 	if count >= int64(s.maxPerUser) {
-		return d.Capture{}, d.Quota
+		return d.Capture{}, d.StorageFull
 	}
 	path, b, err := s.images.Save(ctx, u, r)
 	if err != nil {

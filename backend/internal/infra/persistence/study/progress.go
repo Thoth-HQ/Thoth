@@ -243,7 +243,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if latest == nil && !op.AllowEarly {
+		if latest == nil && !(op.AllowEarly && state.ConsecutiveLapses >= 2) {
 			deck, e := q.FindActiveDeck(ctx, op.UserID)
 			if e == nil {
 				checkin, e := today(ctx, q, op.UserID, op.Day.Date)

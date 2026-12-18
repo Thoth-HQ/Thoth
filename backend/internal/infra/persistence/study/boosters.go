@@ -110,6 +110,24 @@ func (r *ProgressRepository) ListWordNotes(ctx context.Context, uid int64, page,
 	return items, int(total), nil
 }
 
+func (r *ProgressRepository) ListWordNotesAfter(ctx context.Context, uid, afterID int64, limit int) ([]domainstudy.WordNoteItem, int, error) {
+	total, err := r.queries.CountWordNotes(ctx, uid)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListWordNotesAfter(ctx, sqlcdb.ListWordNotesAfterParams{
+		UserID: uid, AfterID: afterID, PageSize: int32(limit),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]domainstudy.WordNoteItem, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.WordNoteItem(row)
+	}
+	return items, int(total), nil
+}
+
 func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64, page, limit int) ([]domainstudy.FavoriteExample, int, error) {
 	total, err := r.queries.CountFavoriteExamples(ctx, uid)
 	if err != nil {
@@ -117,6 +135,26 @@ func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64
 	}
 	rows, err := r.queries.ListFavoriteExamples(ctx, sqlcdb.ListFavoriteExamplesParams{
 		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: int32(limit),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]domainstudy.FavoriteExample, len(rows))
+	for i, row := range rows {
+		items[i] = domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
+			FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
+				EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+	}
+	return items, int(total), nil
+}
+
+func (r *ProgressRepository) ListFavoriteExamplesAfter(ctx context.Context, uid, afterID int64, limit int) ([]domainstudy.FavoriteExample, int, error) {
+	total, err := r.queries.CountFavoriteExamples(ctx, uid)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListFavoriteExamplesAfter(ctx, sqlcdb.ListFavoriteExamplesAfterParams{
+		UserID: uid, AfterID: afterID, PageSize: int32(limit),
 	})
 	if err != nil {
 		return nil, 0, err

@@ -423,6 +423,14 @@ WHERE n.user_id = sqlc.arg(user_id)
 ORDER BY n.updated_at DESC, w.id
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
+-- name: ListWordNotesAfter :many
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+       w.audio_word_url, n.note, n.updated_at
+FROM user_word_notes n JOIN words w ON w.id = n.word_id
+WHERE n.user_id = sqlc.arg(user_id) AND n.word_id > sqlc.arg(after_id)::bigint
+ORDER BY n.word_id ASC
+LIMIT sqlc.arg(page_size);
+
 -- name: CountFavoriteExamples :one
 SELECT count(*) FROM user_favorite_examples WHERE user_id = $1;
 
@@ -431,6 +439,13 @@ SELECT id, word_id, nl, en, audio_url, source_type, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
+
+-- name: ListFavoriteExamplesAfter :many
+SELECT id, word_id, nl, en, audio_url, source_type, created_at
+FROM user_favorite_examples
+WHERE user_id = sqlc.arg(user_id) AND id > sqlc.arg(after_id)::bigint
+ORDER BY id ASC
+LIMIT sqlc.arg(page_size);
 
 -- name: UpsertFavoriteExample :one
 INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type)

@@ -31,7 +31,8 @@ func TestBoosterHTTPValidation(t *testing.T) {
 		c.request(t, "GET", path+"?mode=weak&deck_id=9223372036854775807", "", 404, nil)
 	}
 	for _, path := range []string{"notes", "sentences"} {
-		for _, q := range []string{"page=0", "limit=101", "limit=0", "page=1&page=2", "limit=1&limit=1", "page=9223372036854775807"} {
+		for _, q := range []string{"page=0", "limit=101", "limit=0", "page=1&page=2", "limit=1&limit=1", "page=9223372036854775807",
+			"after_id=-1", "after_id=abc", "after_id=0&after_id=1", "after_id=0&page=1"} {
 			c.request(t, "GET", path+"?"+q, "", 400, nil)
 		}
 	}
@@ -268,5 +269,42 @@ func TestVerbPracticeHTTP(t *testing.T) {
 				t.Fatal(w)
 			}
 		}
+	}
+}
+
+func TestBoosterHTTPCursorPagination(t *testing.T) {
+	c := start(t, true).register(t, rand.Text())
+	words := get[interfaceshttpstudy.LearnSessionResult](t, c, "learn/session").Items
+	if len(words) < 2 {
+		t.Fatal("need at least 2 words")
+	}
+	w1, w2 := words[0].Word.ID, words[1].Word.ID
+	if w1 > w2 {
+		w1, w2 = w2, w1
+	}
+	for _, id := range []int64{w1, w2} {
+		c.request(t, "PUT", fmt.Sprintf("words/%d/note", id), fmt.Sprintf(`{"note":"n%d"}`, id), 200, new(any))
+	}
+	n1 := get[interfaceshttpstudy.Page[interfaceshttpstudy.WordNoteItem]](t, c, "notes?after_id=0&limit=1")
+	if n1.Total != 2 || len(n1.Items) != 1 || n1.Items[0].WordID != w1 {
+		t.Fatal(n1)
+	}
+	c.request(t, "PUT", fmt.Sprintf("words/%d/note", w1), `{"note":""}`, 200, new(any))
+	n2 := get[interfaceshttpstudy.Page[interfaceshttpstudy.WordNoteItem]](t, c, fmt.Sprintf("notes?after_id=%d&limit=1", w1))
+	if n2.Total != 1 || len(n2.Items) != 1 || n2.Items[0].WordID != w2 {
+		t.Fatal(n2)
+	}
+
+	var s1, s2 interfaceshttpstudy.FavoriteExample
+	c.request(t, "POST", "sentences", `{"nl":"Zin een."}`, 201, &s1)
+	c.request(t, "POST", "sentences", `{"nl":"Zin twee."}`, 201, &s2)
+	p1 := get[interfaceshttpstudy.Page[interfaceshttpstudy.FavoriteExample]](t, c, "sentences?after_id=0&limit=1")
+	if p1.Total != 2 || len(p1.Items) != 1 || p1.Items[0].ID != s1.ID {
+		t.Fatal(p1)
+	}
+	c.request(t, "DELETE", fmt.Sprintf("sentences/%d", s1.ID), "", 200, new(any))
+	p2 := get[interfaceshttpstudy.Page[interfaceshttpstudy.FavoriteExample]](t, c, fmt.Sprintf("sentences?after_id=%d&limit=1", s1.ID))
+	if p2.Total != 1 || len(p2.Items) != 1 || p2.Items[0].ID != s2.ID {
+		t.Fatal(p2)
 	}
 }

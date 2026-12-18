@@ -3,6 +3,7 @@ package interfaceshttpstudy
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -49,32 +50,60 @@ func (h Handler) SetWordNote(w http.ResponseWriter, r *http.Request, uid int64) 
 	return WordNote(note), err
 }
 
-func pagination(r *http.Request) (int, int, error) {
+func listParams(r *http.Request) (page int, afterID *int64, limit int, err error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	page, validPage := interfaceshttprespond.QueryInt(q, "page", 1)
-	limit, validLimit := interfaceshttprespond.QueryInt(q, "limit", 20)
-	if err != nil || !validPage || !validLimit {
-		return 0, 0, interfaceshttprespond.ErrBadRequest
+	if err != nil {
+		return 0, nil, 0, interfaceshttprespond.ErrBadRequest
 	}
-	return page, limit, nil
+	limit, validLimit := interfaceshttprespond.QueryInt(q, "limit", 20)
+	if !validLimit {
+		return 0, nil, 0, interfaceshttprespond.ErrBadRequest
+	}
+	if q.Has("after_id") {
+		if q.Has("page") || len(q["after_id"]) != 1 {
+			return 0, nil, 0, interfaceshttprespond.ErrBadRequest
+		}
+		v, parseErr := strconv.ParseInt(q.Get("after_id"), 10, 64)
+		if parseErr != nil || v < 0 {
+			return 0, nil, 0, interfaceshttprespond.ErrBadRequest
+		}
+		return 1, &v, limit, nil
+	}
+	page, validPage := interfaceshttprespond.QueryInt(q, "page", 1)
+	if !validPage {
+		return 0, nil, 0, interfaceshttprespond.ErrBadRequest
+	}
+	return page, nil, limit, nil
 }
 
 func (h Handler) ListWordNotes(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	page, limit, err := pagination(r)
+	page, afterID, limit, err := listParams(r)
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := h.service.ListWordNotes(r.Context(), uid, page, limit)
+	var items []domainstudy.WordNoteItem
+	var total int
+	if afterID != nil {
+		items, total, err = h.service.ListWordNotesAfter(r.Context(), uid, *afterID, limit)
+	} else {
+		items, total, err = h.service.ListWordNotes(r.Context(), uid, page, limit)
+	}
 	return Page[WordNoteItem]{Page: page, Limit: limit, Total: total,
 		Items: mapSlice(items, func(n domainstudy.WordNoteItem) WordNoteItem { return WordNoteItem(n) })}, err
 }
 
 func (h Handler) ListFavoriteExamples(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	page, limit, err := pagination(r)
+	page, afterID, limit, err := listParams(r)
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := h.service.ListFavoriteExamples(r.Context(), uid, page, limit)
+	var items []domainstudy.FavoriteExample
+	var total int
+	if afterID != nil {
+		items, total, err = h.service.ListFavoriteExamplesAfter(r.Context(), uid, *afterID, limit)
+	} else {
+		items, total, err = h.service.ListFavoriteExamples(r.Context(), uid, page, limit)
+	}
 	return Page[FavoriteExample]{Page: page, Limit: limit, Total: total, Items: mapSlice(items, favoriteExample)}, err
 }
 

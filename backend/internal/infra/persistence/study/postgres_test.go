@@ -1059,3 +1059,39 @@ func TestOperationPayloadMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowEarlyRespectsDailyReviewLimit(t *testing.T) {
+	s := testService(t)
+	u, ctx := user(t, s), t.Context()
+	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyReviewLimit: new(1)})
+	check(t, err)
+	a, b, c := idFor(t, s, "eten"), idFor(t, s, "fiets"), idFor(t, s, "wagen")
+	for _, id := range []int64{a, b, c} {
+		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
+		check(t, err)
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2`, u, c)
+	check(t, err)
+	now := s.now().AddDate(0, 1, 0)
+	s.now = func() time.Time { return now }
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: a, Rating: domainsrs.RatingAgain}); err != nil {
+		t.Fatal(err)
+	}
+	// Non-weak due card cannot bypass exhausted daily_review_limit using allow_early.
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: b, Rating: domainsrs.RatingGood, AllowEarly: true}); err != domainstudy.ErrConflict {
+		t.Fatalf("expected ErrConflict for non-weak card past daily limit, got %v", err)
+	}
+	// Same-day retest of an already reviewed card still succeeds.
+	if res, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: a, Rating: domainsrs.RatingGood}); err != nil || res.Reps != 3 {
+		t.Fatalf("same-day retest failed: %+v, err=%v", res, err)
+	}
+	// Weak card (consecutive_lapses >= 2) with allow_early still succeeds past daily limit.
+	if res, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: c, Rating: domainsrs.RatingGood, AllowEarly: true}); err != nil || res.Reps != 2 {
+		t.Fatalf("weak allow_early failed: %+v, err=%v", res, err)
+	}
+	var reviewed int
+	check(t, s.pool.QueryRow(ctx, `SELECT coalesce(sum(reviewed_count),0) FROM daily_checkins WHERE user_id=$1`, u).Scan(&reviewed))
+	if reviewed != 2 {
+		t.Fatalf("unexpected reviewed count: %d", reviewed)
+	}
+}

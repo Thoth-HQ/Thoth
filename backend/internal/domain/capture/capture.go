@@ -14,6 +14,7 @@ var (
 	Unavailable = errors.New("vision unavailable")
 	Conflict    = errors.New("capture conflict")
 	Quota       = errors.New("capture limit reached")
+	StorageFull = errors.New("capture storage limit reached")
 	TooLarge    = errors.New("image too large")
 )
 

@@ -47,8 +47,8 @@ func Load() (Config, error) {
 	c := Config{
 		CapturesDir:       env("CAPTURES_DIR", "./data/captures"),
 		VisionAPIKey:      os.Getenv("VISION_API_KEY"),
-		VisionBaseURL:     env("VISION_BASE_URL", env("LLM_BASE_URL", "https://api.openai.com/v1")),
-		VisionModel:       env("VISION_MODEL", env("LLM_MODEL", "gpt-4o-mini")),
+		VisionBaseURL:     env("VISION_BASE_URL", "https://api.openai.com/v1"),
+		VisionModel:       env("VISION_MODEL", "gpt-4o-mini"),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		Port:              env("PORT", "8080"),
 		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),

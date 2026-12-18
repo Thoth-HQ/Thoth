@@ -118,7 +118,7 @@ run_sql() (
             shift 3
             if [ "$mode" = export ]; then
                 psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f export.sql >&2
-                tar -cf - "$@" pack_identity
+                tar -cf - "$@" pack_identity pack_decks.tsv pack_words.tsv
             else
                 psql -X -w -q -v ON_ERROR_STOP=1 -U "$user" -d "$db" -f apply.sql
             fi
@@ -131,6 +131,8 @@ export_bundle() {
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path = pg_catalog, public;
 \copy ($pack_identity) TO 'pack_identity'
+\copy (SELECT id, slug, content_version FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY id) TO 'pack_decks.tsv' WITH (FORMAT csv, HEADER false)
+\copy (SELECT id, lemma FROM words ORDER BY id) TO 'pack_words.tsv' WITH (FORMAT csv, HEADER false)
 \copy (SELECT $decks FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $words FROM words ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order, dw.section FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id WHERE d.is_public = TRUE AND d.owner_user_id IS NULL ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
@@ -247,18 +249,29 @@ LEFT JOIN stg_words sw ON sw.lemma = s.word_lemma
 LEFT JOIN decks d ON d.slug = sd.slug AND d.is_public = TRUE AND d.owner_user_id IS NULL
 LEFT JOIN words w ON w.lemma = sw.lemma;
 
-DELETE FROM deck_words dw
-USING decks d, stg_decks s
-WHERE dw.deck_id = d.id AND d.slug = s.slug
-  AND d.is_public = TRUE AND d.owner_user_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM synced_links l WHERE l.deck_id = dw.deck_id AND l.word_id = dw.word_id);
-INSERT INTO deck_words (deck_id, word_id, sort_order, section) SELECT * FROM synced_links
-ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order, section = EXCLUDED.section
-WHERE (deck_words.sort_order, deck_words.section) IS DISTINCT FROM (EXCLUDED.sort_order, EXCLUDED.section);
+CREATE TEMP TABLE membership_changed_decks (deck_id bigint) ON COMMIT DROP;
+WITH removed AS (
+    DELETE FROM deck_words dw
+    USING decks d, stg_decks s
+    WHERE dw.deck_id = d.id AND d.slug = s.slug
+      AND d.is_public = TRUE AND d.owner_user_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM synced_links l WHERE l.deck_id = dw.deck_id AND l.word_id = dw.word_id)
+    RETURNING dw.deck_id
+)
+INSERT INTO membership_changed_decks (deck_id) SELECT deck_id FROM removed;
+WITH upserted AS (
+    INSERT INTO deck_words (deck_id, word_id, sort_order, section) SELECT * FROM synced_links
+    ON CONFLICT (deck_id, word_id) DO UPDATE SET sort_order = EXCLUDED.sort_order, section = EXCLUDED.section
+    WHERE (deck_words.sort_order, deck_words.section) IS DISTINCT FROM (EXCLUDED.sort_order, EXCLUDED.section)
+    RETURNING deck_id
+)
+INSERT INTO membership_changed_decks (deck_id) SELECT deck_id FROM upserted;
 
 -- 每本受影响的词书只递增一次，保留源端已发布的更高版本。
 CREATE TEMP TABLE affected_decks ON COMMIT DROP AS
-SELECT DISTINCT dw.deck_id FROM deck_words dw JOIN updated_words w ON w.id = dw.word_id;
+SELECT DISTINCT dw.deck_id FROM deck_words dw JOIN updated_words w ON w.id = dw.word_id
+UNION
+SELECT DISTINCT deck_id FROM membership_changed_decks;
 UPDATE decks d SET content_version = greatest(d.content_version, p.content_version + 1)
 FROM affected_decks a JOIN pre_decks p ON p.id = a.deck_id
 WHERE d.id = a.deck_id;
@@ -373,13 +386,98 @@ sync_remote() {
         tee "$work/apply.log"
 
     if "$packs" && [[ -d $packs_dir ]] && compgen -G "$packs_dir/*" >/dev/null; then
-        local source_identity
+        local source_identity expected_hex
         source_identity=$(<"$work/pack_identity")
         if [[ ! $source_identity =~ ^pack_identity=[0-9a-f]{64}$ ]] || ! grep -Fxq -- "$source_identity" "$work/apply.log"; then
             printf '%s\n' 'WARNING: Public deck/word IDs or deck versions differ or could not be verified. Skipping pack transfer. Rebuild packs against the target database with scripts/build_packs.py.' >&2
             return
         fi
-        rsync -avz -e "$transport" -- "$packs_dir/" "$host:$remote_path/data/packs/"
+        if ! command -v python3 >/dev/null 2>&1; then
+            printf '%s\n' 'WARNING: python3 is required to verify pack contents before transfer. Skipping pack transfer. Rebuild packs against the target database with scripts/build_packs.py.' >&2
+            return
+        fi
+        expected_hex=${source_identity#pack_identity=}
+        if ! python3 - "$packs_dir" "$expected_hex" "$work/pack_decks.tsv" "$work/pack_words.tsv" "$work/verified_packs.list" <<'PY'
+import csv
+import hashlib
+import json
+import os
+import re
+import sys
+
+packs_dir, expected_identity, decks_path, words_path, out_list = sys.argv[1:6]
+manifest_path = os.path.join(packs_dir, "manifest.json")
+if os.path.islink(manifest_path) or not os.path.isfile(manifest_path):
+    sys.exit("missing manifest.json")
+with open(manifest_path, "rb") as f:
+    manifest = json.load(f)
+if not isinstance(manifest, dict) or manifest.get("pack_identity") != expected_identity:
+    sys.exit("pack_identity mismatch")
+with open(decks_path, newline="", encoding="utf-8") as f:
+    expected_decks = [(int(r[0]), r[1], int(r[2])) for r in csv.reader(f) if r]
+with open(words_path, newline="", encoding="utf-8") as f:
+    words_by_id = {int(r[0]): r[1] for r in csv.reader(f) if r}
+entries = manifest.get("packs")
+if not isinstance(entries, list):
+    sys.exit("invalid manifest packs list")
+seen_decks = []
+verified_files = ["manifest.json"]
+real_root = os.path.realpath(packs_dir)
+for entry in entries:
+    if not isinstance(entry, dict):
+        sys.exit("invalid manifest pack entry")
+    deck_id = entry.get("deck_id")
+    slug = entry.get("slug")
+    ver = entry.get("content_version")
+    word_count = entry.get("word_count")
+    size = entry.get("bytes")
+    digest = entry.get("sha256")
+    rel = entry.get("path")
+    if (
+        type(deck_id) is not int or type(ver) is not int or type(word_count) is not int
+        or type(size) is not int or not isinstance(slug, str) or not isinstance(digest, str)
+        or not isinstance(rel, str) or not re.fullmatch(r"[a-z0-9-]+\.v[0-9]+\.json", rel)
+        or rel != f"{slug}.v{ver}.json"
+    ):
+        sys.exit("invalid pack metadata")
+    fpath = os.path.join(packs_dir, rel)
+    if os.path.islink(fpath) or not os.path.isfile(fpath) or os.path.realpath(fpath) != os.path.join(real_root, rel):
+        sys.exit(f"unsafe or missing pack file: {rel}")
+    with open(fpath, "rb") as pf:
+        data = pf.read()
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        sys.exit(f"checksum or size mismatch: {rel}")
+    pack = json.loads(data)
+    if (
+        not isinstance(pack, dict)
+        or pack.get("schema_version") != 1
+        or pack.get("deck_id") != deck_id
+        or pack.get("slug") != slug
+        or pack.get("content_version") != ver
+    ):
+        sys.exit(f"pack header mismatch: {rel}")
+    word_ids = pack.get("word_ids")
+    words = pack.get("words")
+    if not isinstance(word_ids, list) or not isinstance(words, list) or len(word_ids) != word_count or len(words) != word_count:
+        sys.exit(f"word count mismatch: {rel}")
+    if word_ids != [w.get("id") if isinstance(w, dict) else None for w in words]:
+        sys.exit(f"word_ids mismatch: {rel}")
+    for w in words:
+        if not isinstance(w, dict) or type(w.get("id")) is not int or words_by_id.get(w["id"]) != w.get("lemma"):
+            sys.exit(f"word lemma mapping mismatch: {rel}")
+    seen_decks.append((deck_id, slug, ver))
+    verified_files.append(rel)
+if sorted(seen_decks) != sorted(expected_decks):
+    sys.exit("manifest deck coverage mismatch")
+with open(out_list, "w", encoding="utf-8") as lf:
+    for item in verified_files:
+        lf.write(item + "\n")
+PY
+        then
+            printf '%s\n' 'WARNING: Static packs failed verification against the synced database. Skipping pack transfer. Rebuild packs with scripts/build_packs.py.' >&2
+            return
+        fi
+        rsync -avz --files-from="$work/verified_packs.list" -e "$transport" -- "$packs_dir/" "$host:$remote_path/data/packs/"
     fi
 }
 

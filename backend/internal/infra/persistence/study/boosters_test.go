@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -472,5 +473,68 @@ func TestVerbPracticeVisibility(t *testing.T) {
 				t.Fatal(items)
 			}
 		}
+	}
+}
+
+func TestNotesAndExamplesCursorPagination(t *testing.T) {
+	s := testService(t)
+	ctx, a, b := t.Context(), user(t, s), user(t, s)
+	eten, fiets, wagen := idFor(t, s, "eten"), idFor(t, s, "fiets"), idFor(t, s, "wagen")
+	orderedIDs := []int64{eten, fiets, wagen}
+	slices.Sort(orderedIDs)
+	for _, id := range orderedIDs {
+		_, err := s.SetWordNote(ctx, a, id, fmt.Sprintf("note-%d", id))
+		check(t, err)
+	}
+	_, err := s.SetWordNote(ctx, b, orderedIDs[1], "other")
+	check(t, err)
+	page1, total, err := s.ListWordNotesAfter(ctx, a, 0, 1)
+	check(t, err)
+	if total != 3 || len(page1) != 1 || page1[0].WordID != orderedIDs[0] {
+		t.Fatal(page1, total)
+	}
+	// Deleting the first note before fetching page 2 does not skip later notes.
+	_, err = s.SetWordNote(ctx, a, orderedIDs[0], "")
+	check(t, err)
+	page2, total, err := s.ListWordNotesAfter(ctx, a, page1[0].WordID, 1)
+	check(t, err)
+	if total != 2 || len(page2) != 1 || page2[0].WordID != orderedIDs[1] {
+		t.Fatal(page2, total)
+	}
+	page3, _, err := s.ListWordNotesAfter(ctx, a, page2[0].WordID, 1)
+	check(t, err)
+	if len(page3) != 1 || page3[0].WordID != orderedIDs[2] {
+		t.Fatal(page3)
+	}
+	if _, _, err := s.ListWordNotesAfter(ctx, a, -1, 10); err != domainstudy.ErrInvalidInput {
+		t.Fatal(err)
+	}
+
+	var sentIDs []int64
+	for i := range 3 {
+		item, _, err := s.SaveFavoriteExample(ctx, a, domainstudy.FavoriteExampleInput{NL: fmt.Sprintf("Zin %d.", i), SourceType: "manual"})
+		check(t, err)
+		sentIDs = append(sentIDs, item.ID)
+	}
+	_, _, err = s.SaveFavoriteExample(ctx, b, domainstudy.FavoriteExampleInput{NL: "Other.", SourceType: "manual"})
+	check(t, err)
+	s1, total, err := s.ListFavoriteExamplesAfter(ctx, a, 0, 1)
+	check(t, err)
+	if total != 3 || len(s1) != 1 || s1[0].ID != sentIDs[0] {
+		t.Fatal(s1, total)
+	}
+	check(t, s.DeleteFavoriteExample(ctx, a, sentIDs[0]))
+	s2, total, err := s.ListFavoriteExamplesAfter(ctx, a, s1[0].ID, 1)
+	check(t, err)
+	if total != 2 || len(s2) != 1 || s2[0].ID != sentIDs[1] {
+		t.Fatal(s2, total)
+	}
+	s3, _, err := s.ListFavoriteExamplesAfter(ctx, a, s2[0].ID, 1)
+	check(t, err)
+	if len(s3) != 1 || s3[0].ID != sentIDs[2] {
+		t.Fatal(s3)
+	}
+	if _, _, err := s.ListFavoriteExamplesAfter(ctx, a, -1, 10); err != domainstudy.ErrInvalidInput {
+		t.Fatal(err)
 	}
 }

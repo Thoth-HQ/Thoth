@@ -13,6 +13,9 @@ func (r *Repository) Delete(ctx context.Context, u, id int64) (item a.PendingDel
 		if e != nil {
 			return e
 		}
+		if e = q.DeleteCaptureCommits(ctx, db.DeleteCaptureCommitsParams{UserID: u, CaptureID: id}); e != nil {
+			return e
+		}
 		item.UserID, item.ImagePath = u, path
 		item.ID, e = q.EnqueueCaptureDelete(ctx, db.EnqueueCaptureDeleteParams{UserID: u, ImagePath: path})
 		return e

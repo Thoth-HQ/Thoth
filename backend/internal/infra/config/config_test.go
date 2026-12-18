@@ -95,13 +95,15 @@ func TestCaptureConfig(t *testing.T) {
 		t.Setenv("LLM_"+key, "fallback")
 	}
 	c, err = Load()
-	if err != nil || c.VisionAPIKey != "" || c.VisionBaseURL != "fallback" || c.VisionModel != "fallback" || strings.Contains(fmt.Sprintf("%#v", c), "fallback") {
-		t.Fatal("fallback or redaction")
+	if err != nil || c.VisionAPIKey != "" || c.VisionBaseURL != "https://api.openai.com/v1" || c.VisionModel != "gpt-4o-mini" {
+		t.Fatal("unexpected LLM_* inheritance or defaults")
 	}
 	t.Setenv("VISION_API_KEY", "direct-secret")
+	t.Setenv("VISION_BASE_URL", "https://vision.example.invalid/v1")
+	t.Setenv("VISION_MODEL", "vision-custom")
 	t.Setenv("CAPTURES_DIR", "/captures")
 	c, err = Load()
-	if err != nil || c.VisionAPIKey != "direct-secret" || c.CapturesDir != "/captures" || strings.Contains(fmt.Sprintf("%v %+v %#v", c, c, c), "direct-secret") {
+	if err != nil || c.VisionAPIKey != "direct-secret" || c.VisionBaseURL != "https://vision.example.invalid/v1" || c.VisionModel != "vision-custom" || c.CapturesDir != "/captures" || strings.Contains(fmt.Sprintf("%v %+v %#v", c, c, c), "direct-secret") {
 		t.Fatal("override or redaction")
 	}
 	t.Setenv("VISION_API_KEY", "")

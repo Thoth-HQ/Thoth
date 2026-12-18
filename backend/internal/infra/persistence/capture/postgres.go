@@ -116,7 +116,7 @@ func (r *Repository) Save(ctx context.Context, u int64, c a.Change) (result d.Ca
 				return e
 			}
 			if count >= int64(c.MaxPerUser) {
-				return d.Quota
+				return d.StorageFull
 			}
 			p := db.CreateCaptureParams{UserID: u, ImagePath: c.Path, Category: *c.Category, ExtractedText: *c.Text, Enhanced: enhance}
 			if enhance {

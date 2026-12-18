@@ -42,6 +42,7 @@ func (r *repository) FindByEmail(_ context.Context, email string) (domainaccount
 type hasher struct {
 	dummyPassword string
 	hashErr       error
+	compareErr    error
 }
 
 func (h *hasher) Hash(_ context.Context, password string) (string, error) {
@@ -49,6 +50,9 @@ func (h *hasher) Hash(_ context.Context, password string) (string, error) {
 }
 
 func (h *hasher) Compare(_ context.Context, hash, password string) error {
+	if h.compareErr != nil {
+		return h.compareErr
+	}
 	if hash != "hash:"+password {
 		return errors.New("mismatch")
 	}
@@ -163,5 +167,19 @@ func TestAccountErrors(t *testing.T) {
 	h.hashErr = nil
 	if result, err := s.Register(ctx, email, password, ""); err != failure || result != (AuthResult{}) {
 		t.Error("signer failure", err)
+	}
+	repo.findErr = nil
+	repo.account = domainaccount.Credentials{User: domainaccount.User{ID: 1, Email: email, Role: domainaccount.RoleUser}, PasswordHash: "hash:" + password}
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		h.compareErr = ctxErr
+		if _, err := s.Login(ctx, email, password); !errors.Is(err, ctxErr) {
+			t.Errorf("expected %v on compare error, got %v", ctxErr, err)
+		}
+	}
+	h.compareErr = nil
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := s.Login(canceled, "missing@example.com", password); !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context.Canceled on dummy compare, got %v", err)
 	}
 }

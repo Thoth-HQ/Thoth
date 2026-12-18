@@ -92,17 +92,33 @@ docker compose --env-file .env -f deploy/docker-compose.yml restart
 
 当 `data/captures/` 非空时，脚本同时生成同时间戳的 `thoth_captures_YYYYMMDD_HHMMSS.tar.gz`，以 `captures/` 为归档根目录。归档经 `tar -tzf` 验证后原子发布，与数据库备份使用相同保留期。数据库快照与文件打包并非原子操作，严格一致的备份需暂停写入。两份归档、`data/audio/` 和 `.env` 分别加密异地保存，定期在隔离环境试恢复。
 
-**恢复会覆盖归档中的同名数据库对象。** 确认目标库、可信归档及对应音频版本，暂停其他写入，将待恢复归档置于清理目录之外。以下命令在维护窗口内停止后端，另存当前库，再以单事务恢复。失败时保持后端停止，排查后重试。
+**恢复会替换目标数据库及对应的照片目录。** 确认目标库、可信归档、配套音频版本及对应软件版本，暂停其他写入，将待恢复归档置于清理目录之外。以下命令在维护窗口内停止后端，另存当前库，在干净的临时库（`${POSTGRES_DB}_restore`）中以单事务完成恢复后再切换库名（避免原地 `--clean` 被旧版本尚未包含的外键表阻塞），并恢复配套照片归档；如需回退到迁移前的历史备份，启动后端前先将后端镜像回退到与该迁移版本匹配的版本。切换失败时保持后端停止，排查并清理临时库后重试。
 
 ```bash
 (
-  set -eu
+  set -euo pipefail
   DUMP=/srv/recovery/thoth_YYYYMMDD_HHMMSS.dump
   compose=(docker compose --env-file .env -f deploy/docker-compose.yml)
   "${compose[@]}" exec -T thoth-db pg_restore --list < "$DUMP" >/dev/null
   "${compose[@]}" stop thoth-backend
   BACKUP_DIR="$PWD/data/backups/pre-restore" deploy/backup.sh
-  "${compose[@]}" exec -T thoth-db sh -c 'pg_restore --single-transaction --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$DUMP"
+  "${compose[@]}" exec -T thoth-db sh -ec '
+    set -eu
+    RESTORE_DB="${POSTGRES_DB}_restore"
+    PREV_DB="${POSTGRES_DB}_prev"
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -v restore="$RESTORE_DB" -c 'DROP DATABASE IF EXISTS :"restore";'
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -v restore="$RESTORE_DB" -v owner="$POSTGRES_USER" -c 'CREATE DATABASE :"restore" OWNER :"owner";'
+    pg_restore --single-transaction --no-owner -U "$POSTGRES_USER" -d "$RESTORE_DB"
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+      -v target="$POSTGRES_DB" -v restore="$RESTORE_DB" -v prev="$PREV_DB" <<\SQL
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname IN (:'\''target'\'', :'\''prev'\'') AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS :"prev";
+ALTER DATABASE :"target" RENAME TO :"prev";
+ALTER DATABASE :"restore" RENAME TO :"target";
+SQL
+  ' < "$DUMP"
   ARCHIVE="${DUMP%/*}/thoth_captures_${DUMP##*/thoth_}"
   ARCHIVE="${ARCHIVE%.dump}.tar.gz"
   restore=$(mktemp -d data/restore.XXXXXXXX)
@@ -125,7 +141,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml restart
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate thoth-backend
 ```
 
-恢复后按第 4 节复核登录、学习进度、照片及音频。验证完成后按备份保留策略处理 `data/restore.*/previous`。
+恢复后按第 4 节复核登录、学习进度、照片及音频。验证完成后再删除保留库 `${POSTGRES_DB}_prev`，并按备份保留策略清理 `data/restore.*/previous`（包含历史归档生成的照片文件，必要时以宿主机清理命令或容器权限移除）。
 
 ### 5.1 公共词包
 

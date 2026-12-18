@@ -708,6 +708,20 @@ func (q *Queries) ListVerbPracticeWords(ctx context.Context, arg ListVerbPractic
 	return items, nil
 }
 
+const packIdentity = `-- name: PackIdentity :one
+SELECT encode(sha256(convert_to(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(id, slug, content_version) ORDER BY id) FROM decks WHERE is_public AND owner_user_id IS NULL),
+    (SELECT jsonb_agg(jsonb_build_array(id, lemma) ORDER BY id) FROM words)
+)::text, 'UTF8')), 'hex')::text AS identity
+`
+
+func (q *Queries) PackIdentity(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, packIdentity)
+	var identity string
+	err := row.Scan(&identity)
+	return identity, err
+}
+
 const wordExists = `-- name: WordExists :one
 SELECT EXISTS (SELECT 1 FROM words WHERE id = $1)
 `

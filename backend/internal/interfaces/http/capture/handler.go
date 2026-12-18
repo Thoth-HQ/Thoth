@@ -96,6 +96,9 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 			code = 404
 		case errors.As(err, &large), errors.Is(err, d.TooLarge):
 			code = 413
+		case errors.Is(err, d.StorageFull):
+			respond.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Capture storage limit reached"})
+			return
 		case errors.Is(err, d.Quota):
 			code = 429
 		case errors.Is(err, d.Unavailable):

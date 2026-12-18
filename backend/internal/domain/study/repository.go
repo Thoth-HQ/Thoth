@@ -64,7 +64,9 @@ type ProgressRepository interface {
 	WordNote(ctx context.Context, userID, wordID int64) (WordNote, error)
 	SetWordNote(ctx context.Context, userID, wordID int64, note string) (WordNote, error)
 	ListWordNotes(ctx context.Context, userID int64, page, limit int) ([]WordNoteItem, int, error)
+	ListWordNotesAfter(ctx context.Context, userID, afterID int64, limit int) ([]WordNoteItem, int, error)
 	ListFavoriteExamples(ctx context.Context, userID int64, page, limit int) ([]FavoriteExample, int, error)
+	ListFavoriteExamplesAfter(ctx context.Context, userID, afterID int64, limit int) ([]FavoriteExample, int, error)
 	SaveFavoriteExample(ctx context.Context, userID int64, in FavoriteExampleInput) (FavoriteExample, bool, error)
 	DeleteFavoriteExample(ctx context.Context, userID, id int64) error
 	FinishSprint(ctx context.Context, op Operation, total, correct int) (alreadyRecorded bool, err error)

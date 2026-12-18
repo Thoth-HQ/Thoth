@@ -33,6 +33,7 @@ type Querier interface {
 	DeckAccessible(ctx context.Context, arg DeckAccessibleParams) (bool, error)
 	DefaultCaptureDeck(ctx context.Context, arg DefaultCaptureDeckParams) (DefaultCaptureDeckRow, error)
 	DeleteCapture(ctx context.Context, arg DeleteCaptureParams) (string, error)
+	DeleteCaptureCommits(ctx context.Context, arg DeleteCaptureCommitsParams) error
 	DeleteCustomDeck(ctx context.Context, arg DeleteCustomDeckParams) error
 	DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) (int64, error)
 	DeleteFavoriteExample(ctx context.Context, arg DeleteFavoriteExampleParams) (int64, error)
@@ -75,6 +76,7 @@ type Querier interface {
 	ListDeckDistractors(ctx context.Context, arg ListDeckDistractorsParams) ([]ListDeckDistractorsRow, error)
 	ListDecks(ctx context.Context, arg ListDecksParams) ([]ListDecksRow, error)
 	ListFavoriteExamples(ctx context.Context, arg ListFavoriteExamplesParams) ([]ListFavoriteExamplesRow, error)
+	ListFavoriteExamplesAfter(ctx context.Context, arg ListFavoriteExamplesAfterParams) ([]ListFavoriteExamplesAfterRow, error)
 	ListFavoriteWords(ctx context.Context, arg ListFavoriteWordsParams) ([]ListFavoriteWordsRow, error)
 	ListGlobalDistractors(ctx context.Context) ([]ListGlobalDistractorsRow, error)
 	ListLearnedWords(ctx context.Context, arg ListLearnedWordsParams) ([]ListLearnedWordsRow, error)
@@ -92,6 +94,7 @@ type Querier interface {
 	ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([]ListWeakWordsRow, error)
 	ListWordFormsForLemma(ctx context.Context, lower string) ([]string, error)
 	ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([]ListWordNotesRow, error)
+	ListWordNotesAfter(ctx context.Context, arg ListWordNotesAfterParams) ([]ListWordNotesAfterRow, error)
 	LockCapture(ctx context.Context, arg LockCaptureParams) (UserCapture, error)
 	LockCaptureCapacity(ctx context.Context, userID int64) error
 	LockCaptureDeck(ctx context.Context, arg LockCaptureDeckParams) (LockCaptureDeckRow, error)
@@ -102,6 +105,7 @@ type Querier interface {
 	LockUserProgressForReview(ctx context.Context, arg LockUserProgressForReviewParams) (LockUserProgressForReviewRow, error)
 	LookupToken(ctx context.Context, arg LookupTokenParams) (LookupTokenRow, error)
 	MarkCapturedWords(ctx context.Context, arg MarkCapturedWordsParams) (int64, error)
+	PackIdentity(ctx context.Context) (string, error)
 	PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error)
 	RefreshCaptureWords(ctx context.Context, arg RefreshCaptureWordsParams) error
 	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error

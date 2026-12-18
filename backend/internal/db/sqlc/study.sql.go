@@ -983,6 +983,58 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 	return items, nil
 }
 
+const listFavoriteExamplesAfter = `-- name: ListFavoriteExamplesAfter :many
+SELECT id, word_id, nl, en, audio_url, source_type, created_at
+FROM user_favorite_examples
+WHERE user_id = $1 AND id > $2::bigint
+ORDER BY id ASC
+LIMIT $3
+`
+
+type ListFavoriteExamplesAfterParams struct {
+	UserID   int64
+	AfterID  int64
+	PageSize int32
+}
+
+type ListFavoriteExamplesAfterRow struct {
+	ID         int64
+	WordID     *int64
+	Nl         string
+	EN         string
+	AudioURL   *string
+	SourceType string
+	CreatedAt  time.Time
+}
+
+func (q *Queries) ListFavoriteExamplesAfter(ctx context.Context, arg ListFavoriteExamplesAfterParams) ([]ListFavoriteExamplesAfterRow, error) {
+	rows, err := q.db.Query(ctx, listFavoriteExamplesAfter, arg.UserID, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFavoriteExamplesAfterRow{}
+	for rows.Next() {
+		var i ListFavoriteExamplesAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WordID,
+			&i.Nl,
+			&i.EN,
+			&i.AudioURL,
+			&i.SourceType,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFavoriteWords = `-- name: ListFavoriteWords :many
 SELECT w.id, w.lemma, w.syllables,
        COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
@@ -1563,6 +1615,59 @@ func (q *Queries) ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([
 	items := []ListWordNotesRow{}
 	for rows.Next() {
 		var i ListWordNotesRow
+		if err := rows.Scan(
+			&i.WordID,
+			&i.Lemma,
+			&i.Article,
+			&i.EN,
+			&i.AudioWordURL,
+			&i.Note,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWordNotesAfter = `-- name: ListWordNotesAfter :many
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+       w.audio_word_url, n.note, n.updated_at
+FROM user_word_notes n JOIN words w ON w.id = n.word_id
+WHERE n.user_id = $1 AND n.word_id > $2::bigint
+ORDER BY n.word_id ASC
+LIMIT $3
+`
+
+type ListWordNotesAfterParams struct {
+	UserID   int64
+	AfterID  int64
+	PageSize int32
+}
+
+type ListWordNotesAfterRow struct {
+	WordID       int64
+	Lemma        string
+	Article      *string
+	EN           string
+	AudioWordURL *string
+	Note         string
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) ListWordNotesAfter(ctx context.Context, arg ListWordNotesAfterParams) ([]ListWordNotesAfterRow, error) {
+	rows, err := q.db.Query(ctx, listWordNotesAfter, arg.UserID, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWordNotesAfterRow{}
+	for rows.Next() {
+		var i ListWordNotesAfterRow
 		if err := rows.Scan(
 			&i.WordID,
 			&i.Lemma,

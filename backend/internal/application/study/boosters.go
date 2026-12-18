@@ -40,11 +40,31 @@ func (s *Service) ListWordNotes(ctx context.Context, uid int64, page, limit int)
 	return s.progress.ListWordNotes(ctx, uid, page, limit)
 }
 
+func (s *Service) ListWordNotesAfter(ctx context.Context, uid, afterID int64, limit int) ([]domainstudy.WordNoteItem, int, error) {
+	if afterID < 0 {
+		return nil, 0, domainstudy.ErrInvalidInput
+	}
+	if err := domainstudy.ValidatePage(1, limit); err != nil {
+		return nil, 0, err
+	}
+	return s.progress.ListWordNotesAfter(ctx, uid, afterID, limit)
+}
+
 func (s *Service) ListFavoriteExamples(ctx context.Context, uid int64, page, limit int) ([]domainstudy.FavoriteExample, int, error) {
 	if err := domainstudy.ValidatePage(page, limit); err != nil {
 		return nil, 0, err
 	}
 	return s.progress.ListFavoriteExamples(ctx, uid, page, limit)
+}
+
+func (s *Service) ListFavoriteExamplesAfter(ctx context.Context, uid, afterID int64, limit int) ([]domainstudy.FavoriteExample, int, error) {
+	if afterID < 0 {
+		return nil, 0, domainstudy.ErrInvalidInput
+	}
+	if err := domainstudy.ValidatePage(1, limit); err != nil {
+		return nil, 0, err
+	}
+	return s.progress.ListFavoriteExamplesAfter(ctx, uid, afterID, limit)
 }
 
 func (s *Service) SaveFavoriteExample(ctx context.Context, uid int64, in domainstudy.FavoriteExampleInput) (domainstudy.FavoriteExample, bool, error) {

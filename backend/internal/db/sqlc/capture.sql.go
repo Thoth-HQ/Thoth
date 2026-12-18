@@ -282,6 +282,20 @@ func (q *Queries) DeleteCapture(ctx context.Context, arg DeleteCaptureParams) (s
 	return image_path, err
 }
 
+const deleteCaptureCommits = `-- name: DeleteCaptureCommits :exec
+DELETE FROM capture_commit_operations WHERE user_id = $1 AND capture_id = $2
+`
+
+type DeleteCaptureCommitsParams struct {
+	UserID    int64
+	CaptureID int64
+}
+
+func (q *Queries) DeleteCaptureCommits(ctx context.Context, arg DeleteCaptureCommitsParams) error {
+	_, err := q.db.Exec(ctx, deleteCaptureCommits, arg.UserID, arg.CaptureID)
+	return err
+}
+
 const enqueueCaptureDelete = `-- name: EnqueueCaptureDelete :one
 INSERT INTO capture_pending_deletes (user_id, image_path) VALUES ($1, $2) RETURNING id
 `

@@ -123,6 +123,9 @@ WHERE user_id = $1 AND operation_key = $2;
 INSERT INTO capture_commit_operations (user_id, operation_key, capture_id, request_hash, response)
 VALUES ($1, $2, $3, $4, $5);
 
+-- name: DeleteCaptureCommits :exec
+DELETE FROM capture_commit_operations WHERE user_id = $1 AND capture_id = $2;
+
 -- name: EnqueueCaptureDelete :one
 INSERT INTO capture_pending_deletes (user_id, image_path) VALUES ($1, $2) RETURNING id;
 
