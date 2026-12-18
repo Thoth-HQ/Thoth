@@ -59,6 +59,8 @@ export const pwaOptions = {
   devOptions: { enabled: false },
 } satisfies Partial<VitePWAOptions>
 
+const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8080'
+
 export default defineConfig({
   plugins: [
     react(),
@@ -75,8 +77,20 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
+      '/api': { target: apiProxyTarget, changeOrigin: true },
     },
   },
-  test: { environment: 'jsdom', globals: true },
+  preview: {
+    host: true,
+    port: Number(process.env.VITE_PREVIEW_PORT) || 4173,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiProxyTarget, changeOrigin: true },
+    },
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'dev/**/*.{test,spec}.{ts,tsx}'],
+  },
 })

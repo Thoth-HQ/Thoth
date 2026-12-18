@@ -1,0 +1,230 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const wordGlosses: Record<string, RegExp> = {
+  eten: /\bto eat\b/i,
+  uitspraak: /\bpronunciation\b/i,
+}
+
+function watchErrors(page: Page, options: { allowLogin401?: boolean } = {}) {
+  const pageErrors: string[] = []
+  const consoleErrors: string[] = []
+  const serverErrors: string[] = []
+
+  page.on('pageerror', error => {
+    pageErrors.push(error.message)
+  })
+  page.on('response', response => {
+    if (response.status() >= 500) {
+      serverErrors.push(`${response.status()} ${response.url()}`)
+    }
+  })
+  page.on('console', msg => {
+    if (msg.type() !== 'error') return
+    const text = msg.text()
+    const url = msg.location().url
+    if (url.includes('/audio/') && text.includes('404')) return
+    if (options.allowLogin401 && url.includes('/api/auth/login') && text.includes('401')) return
+    consoleErrors.push(`${text}${url ? ` (${url})` : ''}`)
+  })
+
+  return {
+    assertClean() {
+      expect(pageErrors, 'uncaught page errors').toEqual([])
+      expect(serverErrors, 'HTTP 5xx responses').toEqual([])
+      expect(consoleErrors, 'console errors').toEqual([])
+    },
+  }
+}
+
+async function registerViaUI(page: Page, email: string, password: string, name: string) {
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Create an account' }).click()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel(/Name/).fill(name)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { name: 'Check in' })).toBeVisible()
+}
+
+async function signInViaUI(page: Page, email: string, password: string) {
+  await page.goto('/login')
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { name: /Check(?:ed)? in/ })).toBeVisible()
+}
+
+test('auth guard, invalid login, registration, and session reload persistence', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page, { allowLogin401: true })
+
+  await page.goto('/stats')
+  await expect(page).toHaveURL(/\/login$/)
+
+  const email = `e2e-auth-${Date.now()}@example.invalid`
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill('wrong-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  await expect(page.getByRole('alert')).toHaveText('Incorrect email or password')
+  await expect(page.getByLabel('Email')).toHaveValue(email)
+
+  await registerViaUI(page, email, 'StrongPass123!', 'Auth Test')
+  await expect(page.getByRole('button', { name: /Learn\s*2/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Review\s*0/ })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Check in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Learn\s*2/ })).toBeVisible()
+
+  errors.assertClean()
+})
+
+test('learn three-stage graduation persists across reload', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page)
+
+  const email = `e2e-learn-${Date.now()}@example.invalid`
+  await registerViaUI(page, email, 'StrongPass123!', 'Learn Test')
+
+  await page.getByRole('button', { name: /Learn\s*2/ }).click()
+  await expect(page).toHaveURL(/\/learn$/)
+
+  const seen = new Map<string, number>()
+  let graduated = false
+
+  for (let step = 0; step < 12 && !graduated; step++) {
+    const heading = page.locator('h1[lang="nl"]')
+    await expect(heading).toBeVisible()
+    const lemma = (await heading.innerText()).trim()
+    const gloss = wordGlosses[lemma]
+    expect(gloss, `unexpected seeded lemma: ${lemma}`).toBeDefined()
+    const count = (seen.get(lemma) ?? 0) + 1
+    seen.set(lemma, count)
+
+    const showAnswer = page.getByRole('button', { name: 'Show answer' })
+    if (await showAnswer.isVisible()) {
+      await page.getByRole('button', { name: gloss }).click()
+    } else {
+      await page.getByRole('button', { name: 'Know', exact: true }).click()
+    }
+
+    const nextButton = page.getByRole('button', { name: 'Next', exact: true })
+    await expect(nextButton).toBeVisible()
+
+    if (count === 3) {
+      const graduatePromise = page.waitForResponse(
+        res => res.request().method() === 'POST' && res.url().includes('/api/learn/graduate') && res.status() === 200,
+      )
+      await nextButton.click()
+      await graduatePromise
+      graduated = true
+    } else {
+      await nextButton.click()
+      await expect(nextButton).toBeHidden()
+    }
+  }
+
+  expect(graduated, 'expected one word to graduate via POST /api/learn/graduate').toBe(true)
+
+  await page.goto('/')
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Checked in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Learn\s*1/ })).toBeVisible()
+
+  errors.assertClean()
+})
+
+test('review FSRS submission completes and persists across reload', async ({ page }) => {
+  const email = process.env.E2E_REVIEW_EMAIL
+  const password = process.env.E2E_REVIEW_PASSWORD
+  expect(email, 'E2E_REVIEW_EMAIL must be set').toBeTruthy()
+  expect(password, 'E2E_REVIEW_PASSWORD must be set').toBeTruthy()
+
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page)
+
+  await signInViaUI(page, email!, password!)
+  await expect(page.getByRole('button', { name: /Review\s*1/ })).toBeVisible()
+  await page.getByRole('button', { name: /Review\s*1/ }).click()
+  await expect(page).toHaveURL(/\/review$/)
+
+  await expect(page.locator('h1[lang="nl"]')).toHaveText('eten')
+  await page.getByRole('button', { name: 'Show answer' }).click()
+  await expect(page.getByText('to eat')).toBeVisible()
+  await expect(page.getByText('food')).toBeVisible()
+
+  const submitPromise = page.waitForResponse(
+    res => res.request().method() === 'POST' && res.url().includes('/api/review/submit') && res.status() === 200,
+  )
+  await page.getByRole('button', { name: /Good/ }).click()
+  await submitPromise
+
+  await expect(page.getByRole('heading', { name: 'All due reviews done for today' })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Back to Home' }).click()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Checked in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Review\s*0/ })).toBeVisible()
+
+  errors.assertClean()
+})
+
+test('dictionary search reduces inflections and opens lookup sheet with corpus examples', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page)
+
+  const email = `e2e-dict-${Date.now()}@example.invalid`
+  await registerViaUI(page, email, 'StrongPass123!', 'Dict Test')
+
+  await page.getByRole('link', { name: 'Content' }).click()
+  await expect(page).toHaveURL(/\/decks$/)
+
+  await page.getByLabel('Look up Dutch word').fill('liepen')
+  const matches = page.getByRole('list', { name: 'Dictionary matches' })
+  await expect(matches).toBeVisible()
+  const lopenMatch = matches.getByRole('button', { name: /lopen.*from liepen/i })
+  await expect(lopenMatch).toBeVisible()
+  await lopenMatch.click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'lopen', exact: true })).toBeVisible()
+  await expect(dialog.getByText('to walk')).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Examples' }).click()
+  await expect(dialog.getByText('We lopen langs het kanaal.')).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+
+  errors.assertClean()
+})
+
+test('responsive layouts render without horizontal overflow on mobile and desktop', async ({ page }) => {
+  const errors = watchErrors(page)
+  const email = `e2e-layout-${Date.now()}@example.invalid`
+  await registerViaUI(page, email, 'StrongPass123!', 'Layout Test')
+
+  const viewports = [
+    { width: 402, height: 874 },
+    { width: 1280, height: 800 },
+  ]
+  const routes = ['/', '/decks', '/stats']
+
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    for (const route of routes) {
+      await page.goto(route)
+      await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible()
+      await page.waitForLoadState('networkidle')
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }))
+      expect(overflow.scrollWidth, `${route} at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(overflow.innerWidth + 1)
+    }
+  }
+
+  errors.assertClean()
+})
