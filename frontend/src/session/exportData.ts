@@ -120,6 +120,6 @@ export function downloadExportFile(file: ReturnType<typeof buildExportFile>): vo
     link.click()
   } finally {
     link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
 }

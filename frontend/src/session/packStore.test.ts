@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ActiveDeck, ProgressItem } from '../types/api'
 import {
-  applyLocalProgressMutation, clearUserPackData, evictPrivateDeckPack, getCachedDeckPack,
+  applyLocalProgressMutation, clearUserPackData, evictPrivateDeckPack, getAllCachedWords, getCachedDeckPack,
   getCachedDistractorPool, getCachedProgress, getCachedWord, hasAnyCachedPack, hydratePackStore,
   isPackStoreSupported, isUserProgressSynced, setIDBFactoryForTest, setPackStoreUser, syncActiveDeckAndProgress,
 } from './packStore'
@@ -242,6 +242,28 @@ it('drops in-flight private data even after switching back to the original owner
   expect(getCachedWord(1, 20)).toBeUndefined()
   expect(getCachedProgress(1, 20)).toBeUndefined()
   expect(isUserProgressSynced(1)).toBe(false)
+})
+
+it('returns every cached word once, with the active deck first and only for the current user', async () => {
+  const ids = Array.from({ length: 300 }, (_, i) => i + 1)
+  pack = id => Response.json(makePack(id, id === 1 ? ids : [1, ...ids.map(n => n + 300)]))
+  await syncActiveDeckAndProgress(1, deck)
+  await syncActiveDeckAndProgress(1, personal)
+  const all = getAllCachedWords(1, 2)
+  expect(all.filter(item => item.sameDeck)).toHaveLength(301)
+  expect(all.map(item => item.word.id)).toEqual([1, ...ids.map(n => n + 300), ...ids.slice(1)])
+  expect(all[300].sameDeck).toBe(true)
+  expect(all[301].sameDeck).toBe(false)
+  expect(getAllCachedWords(1).every(item => !item.sameDeck)).toBe(true)
+  expect(getAllCachedWords(2, 2)).toEqual([])
+})
+
+it('applies consecutive lapses, preserves omitted counts and accepts an explicit reset', async () => {
+  await applyLocalProgressMutation(1, { word_id: 1, consecutive_lapses: 3 })
+  await applyLocalProgressMutation(1, { word_id: 1, is_favorite: true })
+  expect(getCachedProgress(1, 1)?.consecutive_lapses).toBe(3)
+  await applyLocalProgressMutation(1, { word_id: 1, consecutive_lapses: 0 })
+  expect(getCachedProgress(1, 1)?.consecutive_lapses).toBe(0)
 })
 
 it('uses unique distractors with separate limits and excludes the active deck overflow', async () => {

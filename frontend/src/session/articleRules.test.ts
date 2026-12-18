@@ -2,10 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { LexicalWord, ProgressItem } from '../types/api'
 import { getArticleHint, sampleLocalArticleSprint } from './articleRules'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 
 vi.mock('./cache', () => ({ getCachedActiveDeckId: vi.fn() }))
-vi.mock('./packStore', () => ({ getCachedDistractorPool: vi.fn(), getCachedProgress: vi.fn() }))
+vi.mock('./packStore', () => ({ getAllCachedWords: vi.fn(), getCachedProgress: vi.fn() }))
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -62,7 +62,7 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
   vi.mocked(getCachedActiveDeckId).mockReturnValue(8)
-  vi.mocked(getCachedDistractorPool).mockReturnValue([
+  vi.mocked(getAllCachedWords).mockReturnValue([
     candidate(1), candidate(2, true), candidate(3), candidate(4, false, 'het'), candidate(5),
   ])
   vi.mocked(getCachedProgress).mockImplementation((_, id): ProgressItem | undefined => {
@@ -73,7 +73,7 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
     }
   })
   const items = sampleLocalArticleSprint(7, 5)!
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(7, 8)
+  expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)
   expect(items[0]).toEqual({
     word_id: 4, lemma: 'word4', syllables: null, article: 'het', en: 'meaning4', audio_word_url: '/word4',
   })
@@ -83,21 +83,28 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('finds an unambiguous noun beyond the first 250 active deck words', () => {
+  const pool = Array.from({ length: 300 }, (_, i) => candidate(i + 1, true, null))
+  pool.push(candidate(301, true, 'het'))
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
+  expect(sampleLocalArticleSprint(7, 1)?.[0].word_id).toBe(301)
+})
+
 it('excludes missing and ambiguous articles before checking the local minimum', () => {
   const pool = Array.from({ length: 9 }, (_, i) => candidate(i + 1))
-  vi.mocked(getCachedDistractorPool).mockReturnValue([...pool, candidate(10, true, null), candidate(11, true, 'de/het')])
+  vi.mocked(getAllCachedWords).mockReturnValue([...pool, candidate(10, true, null), candidate(11, true, 'de/het')])
   expect(sampleLocalArticleSprint(7)).toBeNull()
   expect(sampleLocalArticleSprint(7, 9)).toHaveLength(9)
-  vi.mocked(getCachedDistractorPool).mockReturnValue([...pool, candidate(10)])
+  vi.mocked(getAllCachedWords).mockReturnValue([...pool, candidate(10)])
   expect(sampleLocalArticleSprint(7)).toHaveLength(10)
-  vi.mocked(getCachedDistractorPool).mockReturnValue([])
+  vi.mocked(getAllCachedWords).mockReturnValue([])
   expect(sampleLocalArticleSprint(8, 1)).toBeNull()
-  expect(getCachedDistractorPool).toHaveBeenLastCalledWith(8, 0)
+  expect(getAllCachedWords).toHaveBeenLastCalledWith(8, 0)
 })
 
 it('shuffles within a tier without duplicates or mutation and caps the default sprint at 30', () => {
   const pool = Array.from({ length: 35 }, (_, i) => candidate(i + 1))
-  vi.mocked(getCachedDistractorPool).mockReturnValue(pool)
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
   const random = vi.spyOn(Math, 'random').mockReturnValue(0)
   const items = sampleLocalArticleSprint(7)!
   expect(items).toHaveLength(30)

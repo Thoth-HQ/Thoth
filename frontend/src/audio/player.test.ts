@@ -78,6 +78,20 @@ it('rejects stale callbacks and queued media events during rapid switches', asyn
   expect(player.getState()).toEqual({ status: 'playing', currentUrl: 'two' })
 })
 
+it('stops pending playback even when the media element rejects seeking', async () => {
+  const { player, element } = setup()
+  const waiting = player.playAndWait('broken')
+  await Promise.resolve()
+  Object.defineProperty(element, 'currentTime', {
+    set() { throw new DOMException('Cannot seek', 'InvalidStateError') },
+  })
+  player.stop()
+  expect(await waiting).toBe('stopped')
+  expect(player.getState()).toEqual(idle)
+  expect(element.onended).toBeNull()
+  expect(element.onerror).toBeNull()
+})
+
 it('ignores a pending play completing after stop', async () => {
   const { player } = setup()
   await player.play('previous')

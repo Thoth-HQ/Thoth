@@ -45,6 +45,44 @@ it('shares concurrent reads for the active account and clears both subscriptions
   expect(result.current).toEqual(['', undefined])
 })
 
+it('hydrates every page of notes and sentences and stops each list at its total', async () => {
+  const notes = Array.from({ length: 101 }, (_, i) => ({ ...note, word_id: i + 1, note: 'note' + i }))
+  const sentences = Array.from({ length: 200 }, (_, i) => ({ ...sentence, id: i + 1, nl: 'zin' + i }))
+  request.mockImplementation(async url => {
+    const { pathname, searchParams } = new URL(String(url), 'https://test')
+    const rows = pathname === '/api/notes' ? notes : sentences
+    const start = (Number(searchParams.get('page')) - 1) * 100
+    return Response.json({ items: rows.slice(start, start + 100), total: rows.length })
+  })
+  await syncUserExtras(1)
+  expect(request.mock.calls.map(([url]) => url).sort()).toEqual([
+    '/api/notes?page=1&limit=100', '/api/notes?page=2&limit=100',
+    '/api/sentences?page=1&limit=100', '/api/sentences?page=2&limit=100',
+  ])
+  for (const row of notes) expect(getCachedWordNote(row.word_id)).toBe(row.note)
+  for (const row of sentences) expect(getSavedSentenceId(row.nl)).toBe(row.id)
+})
+
+it('caps a list at 50 pages when the server keeps returning full pages', async () => {
+  request.mockImplementation(async url => String(url).startsWith('/api/notes')
+    ? Response.json({ items: Array(100).fill(note), total: 5100 })
+    : Response.json({ items: [], total: 0 }))
+  await syncUserExtras(1)
+  expect(request).toHaveBeenCalledTimes(51)
+  expect(request.mock.calls.at(-1)?.[0]).toBe('/api/notes?page=50&limit=100')
+  expect(getCachedWordNote(note.word_id)).toBe(note.note)
+})
+
+it('stops pagination when the account changes before the first page arrives', async () => {
+  request.mockResolvedValueOnce(Response.json({ items: Array(100).fill(note), total: 101 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  const pending = syncUserExtras(1)
+  setExtrasUser(2)
+  await pending
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(getCachedWordNote(note.word_id)).toBe('')
+})
+
 it('ignores a stale sync after re-login and does not clear a newer in-flight read', async () => {
   mockLists()
   const old = syncUserExtras(1)

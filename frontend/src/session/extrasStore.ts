@@ -52,11 +52,20 @@ export function syncUserExtras(userId: number): Promise<void> {
   if (userId !== currentUserId) return Promise.resolve()
   if (syncPromise) return syncPromise
   const generation = epoch
-  syncPromise = Promise.all([listWordNotes(1, 100), listSentences(1, 100)])
-    .then(([notes, sentences]) => {
+  async function loadPages<T>(list: (page: number, limit: number) => Promise<{ items: T[]; total: number }>) {
+    const rows: T[] = []
+    const limit = 100
+    for (let page = 1; page <= 50 && current(userId, generation); page++) {
+      const result = await list(page, limit)
+      const items = Array.isArray(result?.items) ? result.items : []
+      rows.push(...items)
+      if (items.length < limit || rows.length >= result.total) break
+    }
+    return rows
+  }
+  syncPromise = Promise.all([loadPages(listWordNotes), loadPages(listSentences)])
+    .then(([noteItems, sentenceItems]) => {
       if (!current(userId, generation)) return
-      const noteItems = Array.isArray(notes?.items) ? notes.items : []
-      const sentenceItems = Array.isArray(sentences?.items) ? sentences.items : []
       const nextNotes = new Map(noteItems.map(item => [item.word_id, item.note]))
       const nextSentences = new Map(sentenceItems.map(item => [item.nl, item.id]))
       notesByWordId = preserveEdits(nextNotes, notesByWordId, editedNotes)

@@ -3,13 +3,13 @@ import { getLearnSession, listWords } from '../api/client'
 import { createAudioPlayer, createSilentWavDataUrl } from '../audio/player'
 import type { DeckPack, LearnSessionResult, ProgressItem, Word, WordListResult } from '../types/api'
 import { getCachedActiveDeckId, getHomeCached, syncHomePacks } from './cache'
-import { getCachedDeckPack, getCachedDistractorPool, getCachedProgress, isUserProgressSynced } from './packStore'
+import { getAllCachedWords, getCachedDeckPack, getCachedProgress, isUserProgressSynced } from './packStore'
 import { buildAudioWalkTrack, createAudioWalkController, loadAudioWalkTracks, sampleLocalAudioWalkTracks } from './audioWalk'
 
 vi.mock('../api/client', () => ({ getLearnSession: vi.fn(), listWords: vi.fn() }))
 vi.mock('./cache', () => ({ getCachedActiveDeckId: vi.fn(), getHomeCached: vi.fn(), syncHomePacks: vi.fn() }))
 vi.mock('./packStore', () => ({
-  getCachedDeckPack: vi.fn(), getCachedDistractorPool: vi.fn(), getCachedProgress: vi.fn(), isUserProgressSynced: vi.fn(),
+  getAllCachedWords: vi.fn(), getCachedDeckPack: vi.fn(), getCachedProgress: vi.fn(), isUserProgressSynced: vi.fn(),
 }))
 
 function word(id: number) {
@@ -28,7 +28,7 @@ const pack: DeckPack = {
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(getCachedActiveDeckId).mockReturnValue(7)
-  vi.mocked(getCachedDistractorPool).mockReturnValue(words.map(word => ({ word, sameDeck: true })))
+  vi.mocked(getAllCachedWords).mockReturnValue(words.map(word => ({ word, sameDeck: true })))
   vi.mocked(getCachedProgress).mockImplementation((_, id) => ({
     status: id === 4 ? 'new' : 'learned', is_favorite: id % 2 === 0,
     consecutive_lapses: id === 1 ? 4 : 2, updated_at: '2026-01-0' + id,
@@ -50,9 +50,17 @@ it.each([
   expect(sampleLocalAudioWalkTracks(9, source)).toBeNull()
   vi.mocked(isUserProgressSynced).mockReturnValue(true)
   expect(sampleLocalAudioWalkTracks(9, source)?.map(track => track.word_id)).toEqual(ids)
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(9, 7)
+  expect(getAllCachedWords).toHaveBeenCalledWith(9, 7)
   vi.mocked(getCachedProgress).mockReturnValue(undefined)
   expect(sampleLocalAudioWalkTracks(9, source)).toBeNull()
+})
+
+it('finds a favorite beyond the first 250 active deck words', () => {
+  const pool = Array.from({ length: 301 }, (_, i) => ({ word: word(i + 1), sameDeck: true }))
+  vi.mocked(isUserProgressSynced).mockReturnValue(true)
+  vi.mocked(getCachedProgress).mockImplementation((_, id) => id === 301 ? { is_favorite: true } as ProgressItem : undefined)
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
+  expect(sampleLocalAudioWalkTracks(9, 'favorites', 1)?.[0].word_id).toBe(301)
 })
 
 it('uses the active pack without network or progress sync and limits playable tracks', async () => {

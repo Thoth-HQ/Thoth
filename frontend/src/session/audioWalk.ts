@@ -2,7 +2,7 @@ import { getLearnSession, listWords } from '../api/client'
 import { audioPlayer, createSilentWavDataUrl } from '../audio/player'
 import type { LexicalWord, Word } from '../types/api'
 import { getCachedActiveDeckId, getHomeCached, syncHomePacks } from './cache'
-import { getCachedDeckPack, getCachedDistractorPool, getCachedProgress, isUserProgressSynced } from './packStore'
+import { getAllCachedWords, getCachedDeckPack, getCachedProgress, isUserProgressSynced } from './packStore'
 
 export type AudioWalkSource = 'learned' | 'favorites' | 'weak' | 'deck'
 export type AudioWalkSpeed = 0.8 | 1 | 1.2
@@ -52,7 +52,7 @@ export function sampleLocalAudioWalkTracks(userId: number, source: AudioWalkSour
     }
   } else {
     if (!isUserProgressSynced(userId)) return null
-    const candidates = getCachedDistractorPool(userId, deckId ?? 0).flatMap(({ word }) => {
+    const candidates = getAllCachedWords(userId, deckId ?? 0).flatMap(({ word }) => {
       const progress = getCachedProgress(userId, word.id)
       if (!progress) return []
       if (source === 'favorites' ? !progress.is_favorite : progress.status !== 'learned') return []

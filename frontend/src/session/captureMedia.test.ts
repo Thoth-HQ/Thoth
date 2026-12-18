@@ -33,6 +33,14 @@ it('validates input sizes and checks signatures only for missing MIME types', as
   expect(decode).toHaveBeenCalledTimes(2)
 })
 
+it('accepts WebP without a MIME type and rejects other RIFF containers', async () => {
+  const decode = vi.fn().mockResolvedValue({ width: 10, height: 10 })
+  const render = vi.fn().mockResolvedValue(photo)
+  await expect(compressCaptureImage(new Blob(['RIFF1234WAVE']), { decode, render })).rejects.toThrow('Invalid image type')
+  expect(await compressCaptureImage(new Blob(['RIFF1234WEBP']), { decode, render })).toBe(photo)
+  expect(decode).toHaveBeenCalledOnce()
+})
+
 it('rejects invalid compression settings before decoding', async () => {
   const decode = vi.fn().mockResolvedValue({ width: 10, height: 10 })
   const render = vi.fn().mockResolvedValue(photo)
@@ -99,15 +107,56 @@ it.each([true, false])('loads Dutch OCR on demand and terminates after recogniti
   })
   const load = vi.fn(async () => ({ createWorker }))
   const progress = vi.fn()
+  const controller = new AbortController()
   expect(load).not.toHaveBeenCalled()
-  const result = runLocalDutchOcr(photo, progress, load)
+  const result = runLocalDutchOcr(photo, progress, load, controller.signal)
   if (success) expect(await result).toBe('Het huis')
   else await expect(result).rejects.toThrow('recognition failed')
+  controller.abort()
   expect(load).toHaveBeenCalledOnce()
   expect(createWorker).toHaveBeenCalledWith('nld', undefined, expect.anything())
   expect(progress.mock.calls).toEqual([[0], [0.4], [1]])
   expect(recognize).toHaveBeenCalledWith(photo)
   expect(terminate).toHaveBeenCalledOnce()
+})
+
+it('rejects an already aborted OCR request before loading Tesseract', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const load = vi.fn()
+  await expect(runLocalDutchOcr(photo, undefined, load, controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError', message: 'Aborted' })
+  expect(load).not.toHaveBeenCalled()
+})
+
+it('terminates OCR and rejects on abort even if recognition never settles', async () => {
+  const controller = new AbortController()
+  const terminate = vi.fn().mockResolvedValue(undefined)
+  let started!: () => void
+  const recognizing = new Promise<void>(resolve => { started = resolve })
+  const recognize = () => {
+    started()
+    return new Promise<never>(() => {})
+  }
+  const load = async () => ({ createWorker: async () => ({ recognize, terminate }) })
+  const result = runLocalDutchOcr(photo, undefined, load, controller.signal)
+  await recognizing
+  controller.abort()
+  await expect(result).rejects.toMatchObject({ name: 'AbortError', message: 'Aborted' })
+  expect(terminate).toHaveBeenCalledOnce()
+})
+
+it('releases a worker created during cancellation without starting recognition', async () => {
+  const controller = new AbortController()
+  const worker = { recognize: vi.fn(), terminate: vi.fn().mockResolvedValue(undefined) }
+  const createWorker = async () => {
+    controller.abort()
+    return worker
+  }
+  await expect(runLocalDutchOcr(photo, undefined, async () => ({ createWorker }), controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' })
+  expect(worker.recognize).not.toHaveBeenCalled()
+  expect(worker.terminate).toHaveBeenCalledOnce()
 })
 
 it('propagates OCR worker creation failures', async () => {

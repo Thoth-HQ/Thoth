@@ -1,6 +1,6 @@
 import type { VerbPracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 import { diffSpelling, normalizeSpelling, stripDiacritics, type SpellingCheckResult } from './spelling'
 
 export type VerbTense = 'present_sg' | 'past_sg' | 'past_pl' | 'past_participle'
@@ -104,7 +104,7 @@ export function checkVerbAnswer(input: string, card: VerbDrillCard): SpellingChe
 export function sampleLocalVerbPractice(userId: number, limit = 15): VerbPracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
   const tiers: VerbPracticeItem[][] = [[], [], [], []]
-  for (const { word, sameDeck } of getCachedDistractorPool(userId, deckId)) {
+  for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     const c = word.conjugations
     if (!c?.present_sg?.trim() || !c.past_sg?.trim() || !c.past_pl?.trim() || !c.past_participle?.trim()) continue
     const progress = getCachedProgress(userId, word.id)

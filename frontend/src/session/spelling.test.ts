@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LexicalWord, ProgressItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
-import { getCachedDistractorPool, getCachedProgress } from './packStore'
+import { getAllCachedWords, getCachedProgress } from './packStore'
 import { buildSpellingHint, checkSpelling, diffSpelling, maxSpellingHints, normalizeSpelling, sampleLocalSpelling } from './spelling'
 
 vi.mock('./cache', () => ({ getCachedActiveDeckId: vi.fn() }))
-vi.mock('./packStore', () => ({ getCachedDistractorPool: vi.fn(), getCachedProgress: vi.fn() }))
+vi.mock('./packStore', () => ({ getAllCachedWords: vi.fn(), getCachedProgress: vi.fn() }))
 
 afterEach(() => vi.resetAllMocks())
 
@@ -82,7 +82,7 @@ function candidate(id: number, sameDeck = false, article: string | null = 'de') 
 
 it('samples synchronously by weak, seen, active deck and remaining words', () => {
   vi.mocked(getCachedActiveDeckId).mockReturnValue(8)
-  vi.mocked(getCachedDistractorPool).mockReturnValue([
+  vi.mocked(getAllCachedWords).mockReturnValue([
     candidate(1), candidate(2, true), candidate(3), candidate(4, false, 'het'), candidate(5),
   ])
   vi.mocked(getCachedProgress).mockImplementation((_, id): ProgressItem | undefined => {
@@ -93,7 +93,7 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
     }
   })
   const items = sampleLocalSpelling(7)!
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(7, 8)
+  expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)
   expect(items[0]).toEqual({
     word_id: 4, lemma: 'word4', variants: [], article: 'het', syllables: null,
     pos: 'noun', en: 'meaning4', audio_word_url: '/word4',
@@ -102,16 +102,24 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
   expect(items.slice(3).map(i => i.word_id)).toEqual([2, 1])
 })
 
+it('prioritizes a weak word beyond the first 250 active deck words', () => {
+  const pool = Array.from({ length: 301 }, (_, i) => candidate(i + 1, true))
+  vi.mocked(getAllCachedWords).mockReturnValue(pool)
+  vi.mocked(getCachedProgress).mockImplementation((_, id) => id === 301
+    ? { status: 'learned', consecutive_lapses: 2 } as ProgressItem : undefined)
+  expect(sampleLocalSpelling(7, 1)?.[0].word_id).toBe(301)
+})
+
 it('requires five playable words or the smaller requested limit', () => {
   const absent = candidate(5)
   absent.word.audio_word_url = null
   const empty = candidate(6)
   empty.word.audio_word_url = ''
-  vi.mocked(getCachedDistractorPool).mockReturnValue([
+  vi.mocked(getAllCachedWords).mockReturnValue([
     absent, empty, candidate(1), candidate(2), candidate(3), candidate(4, false, null),
   ])
   expect(sampleLocalSpelling(7)).toBeNull()
-  expect(getCachedDistractorPool).toHaveBeenCalledWith(7, 0)
+  expect(getAllCachedWords).toHaveBeenCalledWith(7, 0)
   expect(sampleLocalSpelling(7, 4)?.map(i => i.word_id).sort()).toEqual([1, 2, 3, 4])
   expect(sampleLocalSpelling(7, 2)).toHaveLength(2)
 })

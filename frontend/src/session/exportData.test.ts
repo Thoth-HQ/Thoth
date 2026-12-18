@@ -70,7 +70,7 @@ it('selects file names, content and UTC fallback dates', () => {
   expect(buildExportFile({ ...data, exported_at: '' }, 'csv').filename).toBe('thoth-all-2026-04-04.csv')
 })
 
-it('downloads a temporary blob and revokes its URL after one second', () => {
+it('downloads a temporary blob and revokes its URL after one minute', () => {
   vi.useFakeTimers()
   const revokeObjectURL = vi.fn()
   const createObjectURL = vi.fn(() => 'blob:test')
@@ -85,7 +85,7 @@ it('downloads a temporary blob and revokes its URL after one second', () => {
   expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
   expect(click).toHaveBeenCalledOnce()
   expect(document.querySelector('a[download]')).toBeNull()
-  vi.advanceTimersByTime(999)
+  vi.advanceTimersByTime(59_999)
   expect(revokeObjectURL).not.toHaveBeenCalled()
   vi.advanceTimersByTime(1)
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:test')

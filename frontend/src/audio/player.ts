@@ -66,7 +66,7 @@ export function createAudioPlayer(factory: () => HTMLAudioElement = () => new Au
     audio.onended = null
     audio.onerror = null
     audio.pause()
-    audio.currentTime = 0
+    try { audio.currentTime = 0 } catch {}
   }
 
   function stop() {

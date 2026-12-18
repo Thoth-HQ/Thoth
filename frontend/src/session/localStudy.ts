@@ -17,6 +17,10 @@ function shuffle<T>(values: T[]) {
   return values
 }
 
+function glossKey({ pos, en }: Choice) {
+  return pos.trim().toLowerCase() + '\0' + en.trim().toLowerCase()
+}
+
 export function selectChoicesLocal(target: Choice, synonyms: readonly string[], pool: readonly Candidate[]): Choice[] {
   const excluded = new Set<string>()
   for (const word of synonyms) {
@@ -24,14 +28,26 @@ export function selectChoicesLocal(target: Choice, synonyms: readonly string[], 
     excluded.add(lemma)
     excluded.add(lemma.replace(/^zich /, '').replace(/ \(zich\)$/, ''))
   }
-  const tiers: Choice[][] = [[], [], [], []]
-  for (const { word_id, pos, en, lemma, sameDeck } of shuffle([...pool])) {
-    if (!en || word_id === target.word_id || excluded.has(lemma.toLowerCase())) continue
+  const tiers: Candidate[][] = [[], [], [], []]
+  for (const candidate of pool) {
+    const { word_id, pos, en, lemma, sameDeck } = candidate
+    if (!en.trim() || word_id === target.word_id || excluded.has(lemma.toLowerCase())) continue
     const tier = tiers[(sameDeck ? 0 : 2) + (pos !== target.pos ? 1 : 0)]
-    if (tier.length < 3) tier.push({ word_id, pos, en })
-    if (tiers[0].length === 3) break
+    tier.push(candidate)
   }
-  return shuffle([target, ...tiers.flat().slice(0, 3)])
+  const choices = [target]
+  const seen = new Set([glossKey(target)])
+  for (const tier of tiers) {
+    for (const candidate of shuffle(tier)) {
+      const key = glossKey(candidate)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const { word_id, pos, en } = candidate
+      choices.push({ word_id, pos, en })
+      if (choices.length === 4) return shuffle(choices)
+    }
+  }
+  return shuffle(choices)
 }
 
 export function hydrateWordWithProgress(word: LexicalWord, progress?: ProgressItem): Word {
