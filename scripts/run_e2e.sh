@@ -96,8 +96,9 @@ curl -fsS -X POST \
   "$E2E_BACKEND_URL/api/learn/graduate" >/dev/null
 
 if command -v psql >/dev/null 2>&1; then
-  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v uid="$SEED_USER_ID" -v wid="$WORD_ID" \
-    -c "UPDATE user_progress SET due_at = NOW() - INTERVAL '1 hour' WHERE user_id = :uid AND word_id = :wid;" >/dev/null
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v uid="$SEED_USER_ID" -v wid="$WORD_ID" <<'SQL' >/dev/null
+UPDATE user_progress SET due_at = NOW() - INTERVAL '1 hour' WHERE user_id = :uid AND word_id = :wid;
+SQL
 elif [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
   "$ROOT_DIR/.venv/bin/python" - "$DATABASE_URL" "$SEED_USER_ID" "$WORD_ID" <<'PY'
 import sys, psycopg
