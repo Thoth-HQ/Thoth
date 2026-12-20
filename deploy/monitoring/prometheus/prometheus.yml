@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: thoth-backend
+    static_configs:
+      - targets: ["thoth-backend:9090"]
+  - job_name: thoth-postgres
+    static_configs:
+      - targets: ["thoth-postgres-exporter:9187"]
+  - job_name: thoth-node
+    static_configs:
+      - targets: ["thoth-node-exporter:9100"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]

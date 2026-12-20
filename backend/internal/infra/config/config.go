@@ -3,6 +3,7 @@ package infraconfig
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ type Config struct {
 	CaptureMaxPerUser int
 	DatabaseURL       string
 	Port              string
+	MetricsAddr       string
 	AppTZ             string
 	Location          *time.Location
 	JWTSecret         string
@@ -87,6 +89,7 @@ func Load() (Config, error) {
 		VisionModel:       env("VISION_MODEL", "gpt-4o-mini"),
 		DatabaseURL:       base.DatabaseURL,
 		Port:              env("PORT", "8080"),
+		MetricsAddr:       os.Getenv("METRICS_ADDR"),
 		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
@@ -100,6 +103,13 @@ func Load() (Config, error) {
 	port, err := strconv.ParseUint(c.Port, 10, 16)
 	if err != nil || port == 0 {
 		return Config{}, errors.New("PORT must be between 1 and 65535")
+	}
+	if c.MetricsAddr != "" {
+		_, port, splitErr := net.SplitHostPort(c.MetricsAddr)
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		if splitErr != nil || portErr != nil || n == 0 {
+			return Config{}, errors.New("METRICS_ADDR requires host:port with port between 1 and 65535")
+		}
 	}
 	c.CaptureDailyLimit, err = strconv.Atoi(env("CAPTURE_DAILY_LIMIT", "20"))
 	if err != nil || c.CaptureDailyLimit < 0 || c.CaptureDailyLimit > 1000 {

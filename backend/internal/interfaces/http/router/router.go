@@ -13,6 +13,7 @@ import (
 	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/application/study"
+	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/interfaces/http/account"
 	"thoth/backend/internal/interfaces/http/capture"
 	"thoth/backend/internal/interfaces/http/corpus"
@@ -27,18 +28,25 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	accounts *applicationaccount.Service, study *applicationstudy.Service, dictionary *applicationdictionary.Service,
 	services ...any,
 ) http.Handler {
-	auth := interfaceshttpaccount.New(accounts)
-	learning := interfaceshttpstudy.New(study)
-	lookup := interfaceshttpdictionary.New(dictionary)
-
-	r := chi.NewRouter()
+	var metrics *inframetrics.Metrics
 	logger := slog.Default()
 	for _, service := range services {
-		if l, ok := service.(*slog.Logger); ok && l != nil {
-			logger = l
+		switch svc := service.(type) {
+		case *slog.Logger:
+			if svc != nil {
+				logger = svc
+			}
+		case *inframetrics.Metrics:
+			metrics = svc
 		}
 	}
-	r.Use(interfaceshttpmiddleware.RequestID, interfaceshttpmiddleware.AccessLog(logger), interfaceshttpmiddleware.Recoverer(logger))
+	auth := interfaceshttpaccount.New(accounts).WithMetrics(metrics)
+	learning := interfaceshttpstudy.New(study).WithMetrics(metrics)
+	lookup := interfaceshttpdictionary.New(dictionary).WithMetrics(metrics)
+
+	r := chi.NewRouter()
+	r.Use(interfaceshttpmiddleware.RequestID, interfaceshttpmiddleware.Metrics(metrics),
+		interfaceshttpmiddleware.AccessLog(logger), interfaceshttpmiddleware.RecovererWithMetrics(logger, metrics))
 	standard := middleware.Timeout(30 * time.Second)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusNotFound)
@@ -56,7 +64,7 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		for _, service := range services {
 			switch svc := service.(type) {
 			case *applicationcapture.Service:
-				interfaceshttpcapture.Register(r, slow, svc)
+				interfaceshttpcapture.RegisterWithMetrics(r, slow, svc, metrics)
 			case *applicationcorpus.Service:
 				examples := interfaceshttpcorpus.New(svc)
 				r.Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))

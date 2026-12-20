@@ -236,3 +236,45 @@ Deploy 串行执行。SSH 会话记录旧镜像引用，先拉取两个目标镜
 回滚前确认旧版与当前数据库结构兼容。在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`，仅填写标签。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
 
 离线 ETL（`scripts/enrich_words.py`、`scripts/generate_tts.py`）和 Phase 5 公共表及音频同步（`scripts/sync_public.sh`、`rsync`）均为手动操作，排除在 CI/CD 之外。
+
+## 8. 可选监控
+
+独立进程的 `METRICS_ADDR` 为空时关闭指标监听。生产 Compose 对空值和未设置值均使用 `:9090`。仅容器网络可访问 `thoth-backend:9090/metrics`、Prometheus 和两个 exporter。修改监听端口需同步更新 `deploy/monitoring/prometheus/prometheus.yml`。核心服务的内存上限分别为 PostgreSQL 512 MiB、后端 256 MiB、Caddy 128 MiB。各容器的 JSON 日志最多保留 5 个 20 MiB 文件。
+
+### 8.1 监控账号与启动
+
+在已运行的数据库中创建独立登录角色，仅授予 `pg_monitor`。下列命令使用默认角色名，密码由 psql 交互设置。
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml exec thoth-db \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+CREATE ROLE thoth_monitor LOGIN;
+GRANT pg_monitor TO thoth_monitor;
+\password thoth_monitor
+\q
+```
+
+在 `.env` 设置对应的 `POSTGRES_MONITOR_USER`、`POSTGRES_MONITOR_PASSWORD` 和独立的 `GRAFANA_ADMIN_USER`、`GRAFANA_ADMIN_PASSWORD`，替换所有占位密码。Grafana 管理员密码仅在初始化数据卷时生效。部署目录须包含 `deploy/monitoring/`。共享反代部署保留第 3.1 节的 proxy 覆盖文件，自动部署同步更新 `DEPLOY_COMPOSE_FILES`。
+
+```bash
+mkdir -p data/metrics
+monitor=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml)
+"${monitor[@]}" up -d
+"${monitor[@]}" ps
+```
+
+仅停止监控服务，保留应用服务和监控数据卷。
+
+```bash
+"${monitor[@]}" stop thoth-grafana thoth-prometheus thoth-node-exporter thoth-postgres-exporter
+```
+
+### 8.2 采集与通知
+
+- Prometheus 每 15 秒抓取一次，每 30 秒评估告警，保留期限为 15 天，容量上限为 1 GB。Grafana 自动加载 Prometheus 数据源和 **Thoth Overview** 仪表盘。
+- `deploy/backup.sh` 成功后原子更新 `data/metrics/thoth_backup.prom`（目录 `0755`，文件 `0644`），由 node_exporter 读取成功时间、耗时和两类归档大小。无照片归档时大小为 0。显式传入 `METRICS_DIR=""` 可关闭写入。指标缺失或备份超过 26 小时触发 `ThothBackupStale`。
+- Grafana 仅绑定 `127.0.0.1:${GRAFANA_HTTP_PORT:-3000}`。默认通过 `ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host` 建立隧道，访问 `http://127.0.0.1:3000`。
+- Prometheus 规则在本地评估。启用通知需在 Grafana Alerting 创建并测试 Contact point、配置 Notification policies，并建立 Grafana 托管规则，查询 `ALERTS{alertstate="firing"}`，按告警标签对最新值大于 0 的序列发送通知，空数据状态设为 Normal。外部可用性监控从独立主机定期请求 `https://<DOMAIN>/api/health`，对超时、非 200 或 `status`、`db` 非 `ok` 独立报警。

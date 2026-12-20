@@ -13,6 +13,7 @@ import (
 
 	a "thoth/backend/internal/application/capture"
 	d "thoth/backend/internal/domain/capture"
+	"thoth/backend/internal/infra/metrics"
 	auth "thoth/backend/internal/interfaces/http/middleware"
 	respond "thoth/backend/internal/interfaces/http/respond"
 )
@@ -59,7 +60,10 @@ func detail(c d.Capture, err error) (any, error) {
 	return CaptureDetail{c.ID, c.Category, c.Text, c.Context, c.Enhanced, imageURL(c.ID), c.CreatedAt, c.UpdatedAt, words}, err
 }
 
-type handler struct{ s *a.Service }
+type handler struct {
+	s       *a.Service
+	metrics *inframetrics.Metrics
+}
 
 type endpoint func(http.ResponseWriter, *http.Request, int64, int64) (any, error)
 
@@ -114,7 +118,11 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 }
 
 func Register(r, slow chi.Router, s *a.Service) {
-	h := handler{s}
+	RegisterWithMetrics(r, slow, s, nil)
+}
+
+func RegisterWithMetrics(r, slow chi.Router, s *a.Service, m *inframetrics.Metrics) {
+	h := handler{s: s, metrics: m}
 	r.Get("/api/captures/capabilities", bind(200, h.capabilities))
 	slow.Post("/api/captures", bind(201, h.create))
 	r.Get("/api/captures", bind(200, h.list))
@@ -168,7 +176,11 @@ func (h handler) create(w http.ResponseWriter, r *http.Request, u, _ int64) (any
 		return nil, d.Invalid
 	}
 	defer file.Close()
-	return detail(h.s.Create(r.Context(), u, file, r.PostFormValue("extracted_text"), r.PostFormValue("category"), enhance))
+	capture, err := h.s.Create(r.Context(), u, file, r.PostFormValue("extracted_text"), r.PostFormValue("category"), enhance)
+	if enhance {
+		h.recordVision(err)
+	}
+	return detail(capture, err)
 }
 
 func (h handler) list(_ http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
@@ -199,7 +211,20 @@ func (h handler) get(_ http.ResponseWriter, r *http.Request, u, id int64) (any, 
 }
 
 func (h handler) enhance(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {
-	return detail(h.s.Enhance(r.Context(), u, id))
+	capture, err := h.s.Enhance(r.Context(), u, id)
+	h.recordVision(err)
+	return detail(capture, err)
+}
+
+func (h handler) recordVision(err error) {
+	switch {
+	case err == nil:
+		h.metrics.IncVision("ok")
+	case errors.Is(err, d.Quota):
+		h.metrics.IncVision("quota_exceeded")
+	case errors.Is(err, d.Unavailable):
+		h.metrics.IncVision("unavailable")
+	}
 }
 
 func (h handler) remove(_ http.ResponseWriter, r *http.Request, u, id int64) (any, error) {

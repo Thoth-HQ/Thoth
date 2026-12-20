@@ -101,6 +101,23 @@ jobs:
               any(.services["thoth-caddy"].ports[]; .published == "8088") and
               all(.services[].ports[]?; .published != "80" and .published != "443")
             '
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml config --format json |
+            jq -e '
+              .services as $services |
+              ($services["thoth-grafana"].ports |
+                length == 1 and .[0].host_ip == "127.0.0.1" and .[0].published == "3000" and
+                .[0].target == 3000 and .[0].protocol == "tcp") and
+              all("thoth-prometheus", "thoth-node-exporter", "thoth-postgres-exporter", "thoth-backend", "thoth-db";
+                $services[.] | . != null and (.ports | length) == 0) and
+              all("thoth-db", "thoth-backend", "thoth-caddy";
+                $services[.] | (.mem_limit | tonumber) > 0 and .logging.driver == "json-file" and
+                .logging.options["max-size"] == "20m" and .logging.options["max-file"] == "5")
+            '
+      - name: Validate monitoring configuration
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
+          jq empty deploy/monitoring/grafana/dashboards/thoth-overview.json
       - name: Validate backup script
         run: bash -n deploy/backup.sh && test -x deploy/backup.sh
       - name: Build backend image
