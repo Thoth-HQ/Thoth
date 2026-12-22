@@ -450,6 +450,12 @@
           "expr": "rate(thoth_db_pool_empty_acquire_total[$__rate_interval])",
           "legendFormat": "Waits",
           "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "rate(thoth_db_pool_canceled_acquire_total[$__rate_interval])",
+          "legendFormat": "Canceled",
+          "range": true
         }
       ]
     },
@@ -479,6 +485,12 @@
           "refId": "A",
           "expr": "increase(thoth_db_pool_acquire_duration_seconds_total[$__rate_interval])",
           "legendFormat": "Total",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "increase(thoth_db_pool_empty_acquire_wait_seconds_total[$__rate_interval])",
+          "legendFormat": "Pool wait",
           "range": true
         }
       ]
@@ -559,6 +571,12 @@
           "expr": "increase(thoth_study_events_total[15m])",
           "legendFormat": "{{event}}",
           "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "increase(thoth_study_replays_total[15m])",
+          "legendFormat": "{{event}} replay",
+          "range": true
         }
       ]
     },
@@ -618,6 +636,157 @@
           "refId": "A",
           "expr": "increase(thoth_tts_syntheses_total[15m])",
           "legendFormat": "{{outcome}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "row",
+      "title": "Route & Upstream Breakdown",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "P95 latency by route",
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 6,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "thoth-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(thoth_http_request_duration_seconds_bucket{route!=\"/api/health\"}[$__rate_interval])))",
+          "legendFormat": "{{route}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Upstream requests by outcome",
+      "gridPos": {
+        "x": 6,
+        "y": 37,
+        "w": 6,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "thoth-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (provider, outcome) (rate(thoth_upstream_requests_total[$__rate_interval]))",
+          "legendFormat": "{{provider}} {{outcome}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Upstream latency",
+      "gridPos": {
+        "x": 12,
+        "y": 37,
+        "w": 6,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "thoth-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, provider) (rate(thoth_upstream_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{provider}} p50",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(thoth_upstream_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{provider}} p95",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "DB pool acquisition rate",
+      "gridPos": {
+        "x": 18,
+        "y": 37,
+        "w": 6,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "thoth-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(thoth_db_pool_acquire_total[$__rate_interval])",
+          "legendFormat": "Acquired",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "rate(thoth_db_pool_empty_acquire_total[$__rate_interval])",
+          "legendFormat": "Waited",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "rate(thoth_db_pool_canceled_acquire_total[$__rate_interval])",
+          "legendFormat": "Canceled",
           "range": true
         }
       ]

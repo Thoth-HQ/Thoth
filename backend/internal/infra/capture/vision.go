@@ -12,6 +12,7 @@ import (
 	"time"
 
 	d "thoth/backend/internal/domain/capture"
+	"thoth/backend/internal/infra/metrics"
 )
 
 type NoopVisionClient struct{}
@@ -23,12 +24,26 @@ func (NoopVisionClient) Analyze(context.Context, []byte) (d.Analysis, error) {
 }
 
 type OpenAIVisionClient struct {
+	metrics          *inframetrics.Metrics
 	base, key, model string
 	client           *http.Client
 }
 
 func NewOpenAIVisionClient(base, key, model string) *OpenAIVisionClient {
-	return &OpenAIVisionClient{strings.TrimRight(base, "/"), key, model, &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &OpenAIVisionClient{
+		base: strings.TrimRight(base, "/"), key: key, model: model,
+		client: &http.Client{
+			Timeout:       25 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+func (v *OpenAIVisionClient) WithMetrics(m *inframetrics.Metrics) *OpenAIVisionClient {
+	if v != nil {
+		v.metrics = m
+	}
+	return v
 }
 
 func (v *OpenAIVisionClient) Enabled() bool { return strings.TrimSpace(v.key) != "" }
@@ -52,19 +67,44 @@ func (v *OpenAIVisionClient) Analyze(ctx context.Context, b []byte) (d.Analysis,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+v.key)
+	status, outcome := 0, "invalid_response"
 	start := time.Now()
+	defer func() {
+		elapsed := time.Since(start)
+		v.metrics.ObserveUpstream("vision", outcome, elapsed)
+		switch {
+		case outcome != "ok":
+			slog.WarnContext(ctx, "upstream request failed", "provider", "vision", "model", v.model,
+				"outcome", outcome, "status", status, "image_bytes", len(b), "duration_ms", elapsed.Milliseconds())
+		case elapsed >= 5*time.Second:
+			slog.WarnContext(ctx, "upstream request slow", "provider", "vision", "model", v.model,
+				"status", status, "image_bytes", len(b), "duration_ms", elapsed.Milliseconds())
+		default:
+			slog.DebugContext(ctx, "vision api response", "provider", "vision", "model", v.model,
+				"outcome", outcome, "image_bytes", len(b), "status", status, "duration_ms", elapsed.Milliseconds())
+		}
+	}()
 	res, err := v.client.Do(req)
 	if err != nil {
+		outcome = inframetrics.TransportOutcome(err)
 		return result, d.Unavailable
 	}
 	defer res.Body.Close()
-	defer func() {
-		slog.DebugContext(ctx, "vision api response", "model", v.model, "image_bytes", len(b), "status", res.StatusCode, "duration_ms", time.Since(start).Milliseconds())
-	}()
+	status = res.StatusCode
+	if status < 200 || status >= 300 {
+		outcome = "http_error"
+		return result, d.Unavailable
+	}
 	var envelope struct {
 		Choices []struct{ Message struct{ Content string } }
 	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&envelope) != nil || len(envelope.Choices) == 0 {
+	const maxResponseBytes = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		outcome = inframetrics.BodyReadOutcome(err)
+		return result, d.Unavailable
+	}
+	if len(raw) > maxResponseBytes || json.Unmarshal(raw, &envelope) != nil || len(envelope.Choices) == 0 {
 		return result, d.Unavailable
 	}
 	var payload struct {
@@ -83,5 +123,6 @@ func (v *OpenAIVisionClient) Analyze(ctx context.Context, b []byte) (d.Analysis,
 	for _, t := range payload.Lemmas {
 		result.Lemmas = append(result.Lemmas, d.Token{Lemma: t.Lemma, Surface: t.Surface, Sentence: t.Sentence})
 	}
+	outcome = "ok"
 	return result, nil
 }

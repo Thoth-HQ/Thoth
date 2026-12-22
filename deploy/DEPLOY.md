@@ -315,6 +315,7 @@ monitor=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/d
 ### 8.2 采集与通知
 
 - Prometheus 每 15 秒抓取一次，每 30 秒评估告警，保留期限为 15 天，容量上限为 1 GB。Grafana 自动加载 Prometheus 数据源和 **Thoth Overview** 仪表盘。
+- **Route & Upstream Breakdown** 展示各路由 P95（排除 `/api/health`）、Vision 与 Azure TTS 的请求结果及 P50/P95、数据库连接池获取速率。TTS 按实际合成请求计数。学习写入按新增变更（`thoth_study_events_total`）与幂等重放或重复提交（`thoth_study_replays_total`）分别计数。
 - `deploy/backup.sh` 成功后原子更新 `data/metrics/thoth_backup.prom`（目录 `0755`，文件 `0644`），由 node_exporter 读取成功时间、耗时和两类归档大小。无照片归档时大小为 0。显式传入 `METRICS_DIR=""` 可关闭写入。指标缺失或备份超过 26 小时触发 `ThothBackupStale`。
 - Grafana 仅绑定 `127.0.0.1:${GRAFANA_HTTP_PORT:-3000}`。默认通过 `ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host` 建立隧道，访问 `http://127.0.0.1:3000`。
 - 指标端口绑定或监听失败时 API 继续运行。`ThothBackendDown` 表示后端指标连续 1 分钟不可达。5xx 告警排除 `/api/health`，要求近 10 分钟至少 20 次请求、至少 3 次 5xx，且错误率超过 5% 的条件持续 2 分钟。

@@ -274,10 +274,20 @@ func TestConcurrentIdempotencyKeys(t *testing.T) {
 		graduates[i], err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false, OperationKey: " graduate "})
 		return err
 	})
+	wantGraduate := graduates[0]
+	wantGraduate.Replayed = true
+	applied := 0
 	for _, g := range graduates {
-		if g != graduates[0] || g.AlreadyGraduated || g.Reps != 1 {
+		if !g.Replayed {
+			applied++
+		}
+		g.Replayed = true
+		if g != wantGraduate || g.AlreadyGraduated || g.Reps != 1 {
 			t.Fatal(g)
 		}
+	}
+	if applied != 1 {
+		t.Fatalf("applied %d graduations", applied)
 	}
 	now := time.Date(2026, 10, 25, 23, 59, 59, 0, s.loc)
 	s.now = func() time.Time { return now }
@@ -288,10 +298,20 @@ func TestConcurrentIdempotencyKeys(t *testing.T) {
 		reviews[i], err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
 		return err
 	})
+	wantReview := reviews[0]
+	wantReview.Replayed = true
+	applied = 0
 	for _, r := range reviews {
-		if !reflect.DeepEqual(r, reviews[0]) || r.AlreadyReviewed || r.Intervals == nil || r.Reps != 2 {
+		if !r.Replayed {
+			applied++
+		}
+		r.Replayed = true
+		if !reflect.DeepEqual(r, wantReview) || r.AlreadyReviewed || r.Intervals == nil || r.Reps != 2 {
 			t.Fatal(r)
 		}
+	}
+	if applied != 1 {
+		t.Fatalf("applied %d reviews", applied)
 	}
 	now = now.Add(time.Second)
 	session, err := s.ReviewSession(ctx, u, nil)
@@ -301,12 +321,12 @@ func TestConcurrentIdempotencyKeys(t *testing.T) {
 	}
 	replay, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
 	check(t, err)
-	if !reflect.DeepEqual(replay, reviews[0]) {
+	if !reflect.DeepEqual(replay, wantReview) {
 		t.Fatal("review response changed after midnight", replay)
 	}
 	grad, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false, OperationKey: "graduate"})
 	check(t, err)
-	if grad != graduates[0] {
+	if grad != wantGraduate {
 		t.Fatal("graduation replay returned later review state", grad)
 	}
 	var reps, logs, learned, reviewed int
@@ -1038,6 +1058,7 @@ func TestOperationPayloadMismatch(t *testing.T) {
 	}
 	_, err = s.pool.Exec(ctx, "UPDATE study_operations SET request_hash='' WHERE user_id=$1 AND operation_key='learn'", uid)
 	check(t, err)
+	grad.Replayed = true
 	if got, err := s.GraduateLearn(ctx, changed); err != nil || got != grad {
 		t.Fatal(got, err)
 	}

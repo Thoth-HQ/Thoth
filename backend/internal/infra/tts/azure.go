@@ -12,9 +12,13 @@ import (
 	"time"
 
 	"thoth/backend/internal/domain/dictionary"
+	"thoth/backend/internal/infra/metrics"
 )
 
+const maxAudioBytes = 2 << 20
+
 type AzureProvider struct {
+	metrics              *inframetrics.Metrics
 	key, voice, endpoint string
 	client               http.Client
 }
@@ -28,6 +32,13 @@ func NewAzureProvider(key, region, voice string) *AzureProvider {
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+func (p *AzureProvider) WithMetrics(m *inframetrics.Metrics) *AzureProvider {
+	if p != nil {
+		p.metrics = m
+	}
+	return p
 }
 
 func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, error) {
@@ -48,25 +59,55 @@ func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, er
 	req.Header.Set("Content-Type", "application/ssml+xml")
 	req.Header.Set("X-Microsoft-OutputFormat", "audio-24khz-48kbitrate-mono-mp3")
 	req.Header.Set("User-Agent", "thoth")
+	var data []byte
+	status, outcome := 0, "invalid_response"
 	start := time.Now()
+	defer func() {
+		elapsed := time.Since(start)
+		p.metrics.ObserveUpstream("azure_tts", outcome, elapsed)
+		if outcome != "ok" {
+			p.metrics.IncTTSSynthesis("error")
+			slog.WarnContext(ctx, "upstream request failed", "provider", "azure_tts", "voice", p.voice,
+				"outcome", outcome, "status", status, "duration_ms", elapsed.Milliseconds())
+			return
+		}
+		p.metrics.IncTTSSynthesis("ok")
+		if elapsed >= 2*time.Second {
+			slog.WarnContext(ctx, "upstream request slow", "provider", "azure_tts", "voice", p.voice,
+				"status", status, "bytes", len(data), "duration_ms", elapsed.Milliseconds())
+			return
+		}
+		slog.DebugContext(ctx, "azure tts response", "provider", "azure_tts", "voice", p.voice,
+			"outcome", outcome, "status", status, "bytes", len(data), "duration_ms", elapsed.Milliseconds())
+	}()
 	resp, err := p.client.Do(req)
 	if err != nil {
+		outcome = inframetrics.TransportOutcome(err)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, errors.New("speech request failed")
 	}
 	defer resp.Body.Close()
-	var data []byte
-	defer func() {
-		slog.DebugContext(ctx, "azure tts response", "voice", p.voice, "status", resp.StatusCode, "bytes", len(data), "duration_ms", time.Since(start).Milliseconds())
-	}()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("speech response status %d", resp.StatusCode)
+	status = resp.StatusCode
+	if status < 200 || status >= 300 {
+		outcome = "http_error"
+		return nil, fmt.Errorf("speech response status %d", status)
 	}
-	data, err = io.ReadAll(resp.Body)
-	if err != nil || len(data) == 0 {
+	data, err = io.ReadAll(io.LimitReader(resp.Body, maxAudioBytes+1))
+	if err != nil {
+		outcome = inframetrics.BodyReadOutcome(err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.New("invalid speech response body")
 	}
+	if len(data) > maxAudioBytes {
+		return nil, errors.New("speech response too large")
+	}
+	if len(data) == 0 {
+		return nil, errors.New("invalid speech response body")
+	}
+	outcome = "ok"
 	return data, nil
 }

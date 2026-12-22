@@ -42,7 +42,7 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	}
 	auth := interfaceshttpaccount.New(accounts).WithMetrics(metrics)
 	learning := interfaceshttpstudy.New(study).WithMetrics(metrics)
-	lookup := interfaceshttpdictionary.New(dictionary).WithMetrics(metrics)
+	lookup := interfaceshttpdictionary.New(dictionary)
 
 	r := chi.NewRouter()
 	r.Use(interfaceshttpmiddleware.RequestID, interfaceshttpmiddleware.Metrics(metrics),

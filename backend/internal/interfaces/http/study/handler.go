@@ -26,6 +26,14 @@ func (h Handler) WithMetrics(m *inframetrics.Metrics) Handler {
 	return h
 }
 
+func (h Handler) countMutation(event string, replayed bool) {
+	if replayed {
+		h.metrics.IncStudyReplay(event)
+	} else {
+		h.metrics.IncStudyEvent(event)
+	}
+}
+
 func (h Handler) Home(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 	result, err := h.service.Home(r.Context(), uid)
 	return homeSummary(result), err
@@ -61,9 +69,9 @@ func (h Handler) GraduateLearn(w http.ResponseWriter, r *http.Request, uid int64
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {
-		h.metrics.IncStudyEvent("learn_graduate")
+		h.countMutation("learn_graduate", result.Replayed || result.AlreadyGraduated)
 	}
-	return GraduateResult(result), err
+	return graduateResult(result), err
 }
 
 func (h Handler) ReviewSession(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -82,7 +90,7 @@ func (h Handler) SubmitReview(w http.ResponseWriter, r *http.Request, uid int64)
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {
-		h.metrics.IncStudyEvent("review_submit")
+		h.countMutation("review_submit", result.Replayed || result.AlreadyReviewed)
 	}
 	return reviewResult(result), err
 }

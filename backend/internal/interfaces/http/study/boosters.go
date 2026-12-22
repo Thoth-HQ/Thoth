@@ -176,7 +176,7 @@ func (h Handler) FinishSprint(w http.ResponseWriter, r *http.Request, uid int64)
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {
-		h.metrics.IncStudyEvent("sprint_finish")
+		h.countMutation("sprint_finish", result.AlreadyRecorded)
 	}
 	return SprintResult(result), err
 }

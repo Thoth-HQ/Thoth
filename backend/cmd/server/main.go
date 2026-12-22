@@ -115,16 +115,18 @@ func run(ctx context.Context) error {
 		return errors.New("seed admin initialization failed")
 	}
 	slog.DebugContext(ctx, "seed admin ensured", "configured", cfg.SeedAdminEmail != "")
+	metrics := inframetrics.New()
+	metrics.RegisterDBPool(pool)
 	var tts applicationdictionary.TTSProvider = infratts.NoopProvider{}
 	if ttsEnabled {
-		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice)
+		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice).WithMetrics(metrics)
 	}
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
 	corpus := applicationcorpus.New(infracorpus.New(pool))
 	var vision applicationcapture.Vision = infracapture.NoopVisionClient{}
 	if visionEnabled {
-		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel)
+		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel).WithMetrics(metrics)
 	}
 	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.NewLocalImageStore(cfg.CapturesDir), vision, cfg.CaptureDailyLimit, cfg.CaptureMaxPerUser, cfg.Location)
 	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -134,8 +136,6 @@ func run(ctx context.Context) error {
 		slog.DebugContext(ctx, "pending capture deletes drained")
 	}
 	cancel()
-	metrics := inframetrics.New()
-	metrics.RegisterDBPool(pool)
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, logger, metrics)
 	if cfg.TrustCaddy {
 		router = middleware.ClientIPFromHeader("X-Real-IP")(router)

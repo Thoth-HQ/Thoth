@@ -19,8 +19,8 @@ func (h Handler) RecordPracticeAttempt(w http.ResponseWriter, r *http.Request, u
 		HintUsed: in.HintUsed.value != nil && *in.HintUsed.value, ErrorCode: string(in.ErrorCode),
 		DurationMS: in.DurationMS.value, SamplePrompt: in.SamplePrompt,
 	}, r.Header.Get("Idempotency-Key"))
-	if err == nil && !result.AlreadyRecorded {
-		h.metrics.IncStudyEvent("practice_attempt")
+	if err == nil {
+		h.countMutation("practice_attempt", result.AlreadyRecorded)
 	}
 	return PracticeAttemptResult(result), err
 }
