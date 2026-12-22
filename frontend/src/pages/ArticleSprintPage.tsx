@@ -3,6 +3,7 @@ import { DrillAudioButton, DrillPanel, DrillSession, missedWord, type DrillCardP
 import { useShortcuts } from '../components/StudySession'
 import { ArticlePill } from '../components/WordDetail'
 import { getArticleHint, sampleLocalArticleSprint } from '../session/articleRules'
+import { buildArticleAttempt, reportPracticeAttempt } from '../session/practice'
 import type { ArticlePracticeItem } from '../types/api'
 
 export function ArticleSprintPage({ userId }: { userId: number }) {
@@ -22,6 +23,7 @@ export function ArticleSprintPage({ userId }: { userId: number }) {
       getLemma={item => item.lemma}
       getAudioUrl={item => item.audio_word_url}
       renderMissedContent={missedWord}
+      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildArticleAttempt(item, attempt))}
       Card={ArticleCard}
     />
   )
@@ -72,7 +74,8 @@ function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: Drill
             <ArticlePill article={item.article} />
             <strong lang="nl" className="text-base font-semibold wrap-anywhere">{item.lemma}</strong>
           </div>
-          {hint && <p className="mt-1.5 text-sm text-[var(--ink-muted)]">{hint}</p>}
+          <p className="mt-1.5 text-sm font-semibold text-[var(--accent-terracotta)]">Wrong article</p>
+          {hint && <p className="mt-1 text-sm text-[var(--ink-muted)]">{hint}</p>}
         </div>
       )}
     </DrillPanel>

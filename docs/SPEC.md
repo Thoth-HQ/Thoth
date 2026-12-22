@@ -287,7 +287,7 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 ## 8. 前端 UI/UX 与 iOS PWA 技术规范
 - **视觉与布局层级**：
   - 首页采用全屏竖幅画作/风景背景（`frontend/public/wallpapers/`）、居中毛玻璃「签到」卡片、底部左右 `Learn` / `Review` 双卡片（含待学/待复习数量）。
-  - 主导航为 Home（`/`）、Practice（`/practice`）、Library（`/library`）、Me（`/me`）。移动端底栏和桌面左侧栏始终显示单词英文标签，移动端会话隐藏底栏。Practice 进入 `/practice/{articles,spelling,verbs,audio}` 与 `/review?mode=weak`。
+  - 主导航为 Home（`/`）、Practice（`/practice`）、Library（`/library`）、Me（`/me`）。移动端底栏和桌面左侧栏始终显示单词英文标签，移动端会话隐藏底栏。Practice 进入 `/practice/{articles,spelling,verbs,cloze,mistakes,audio}` 与 `/review?mode=weak`；当 `totals.mistakes > 0` 时顶部展示 `Mistakes` 入口卡片。
   - 认证后兼容旧链接：`/decks` → `/library`、`/stats` → `/me`，原样保留查询串；`/decks?tab=plan` 直接转至 `/me`。
   - 学习与详情页采用低干扰柔和渐变或强模糊背景、左对齐词头与自下而上点亮的 3 个状态圆点、详情页四 Tab 栏位于信息卡片底部；详情页中间内容区采用可滚动容器（适配荷兰语语法、变位表与双语释义密度），底部操作栏固定于安全区上方。
 - **视口与安全区**：`index.html` 必须配置 `viewport-fit=cover`、`apple-mobile-web-app-capable=yes`、`apple-mobile-web-app-status-bar-style=black-translucent`；全站使用 `h-[100dvh]`（严禁 `100vh`），顶部与底部通过 `env(safe-area-inset-top/bottom)` 避让系统栏与手势区。

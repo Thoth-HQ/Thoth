@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useInRouterContext, useNavigate } from 'react-router-dom'
 import { ApiError, lookupAudio, lookupWord, searchCorpus, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { recordStudyMutation } from '../session/cache'
@@ -66,7 +67,7 @@ function Dialog({ token, userId, onClose, onWordChanged }: Props) {
             <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">Lookup {query}</h2>
             <button type="button" aria-label="Close" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
           </header>
-          <Result key={query} query={query} userId={userId} select={setQuery} onWordChanged={onWordChanged} onAddToDeck={setDeckWord} />
+          <Result key={query} query={query} userId={userId} select={setQuery} onWordChanged={onWordChanged} onAddToDeck={setDeckWord} onClose={close} />
         </section>
       </dialog>
       {deckWord && <AddToDeckSheet word={deckWord} userId={userId} onClose={() => setDeckWord(null)} />}
@@ -98,13 +99,15 @@ function LookupCorpusPanel({ lemma, wordId, onSelect }: {
   )
 }
 
-function Result({ query, userId, select, onWordChanged, onAddToDeck }: {
+function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: {
   query: string
   userId?: number
   select: (query: string) => void
   onWordChanged?: () => void
   onAddToDeck: (word: { id: number; lemma: string }) => void
+  onClose: () => void
 }) {
+  const inRouter = useInRouterContext()
   const load = useCallback(async () => {
     try {
       return await lookupWord(query)
@@ -187,6 +190,42 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck }: {
         </div>
       </div>}
       <LookupCorpusPanel lemma={data.lemma} wordId={data.word_id} onSelect={select} />
+      {curatedWordId !== null && inRouter && (
+        <LookupPracticeActions
+          wordId={curatedWordId}
+          isVerb={data.pos === 'verb' || Boolean(data.poses?.includes('verb'))}
+          onClose={onClose}
+        />
+      )}
+    </div>
+  )
+}
+
+function LookupPracticeActions({ wordId, isVerb, onClose }: {
+  wordId: number
+  isVerb: boolean
+  onClose: () => void
+}) {
+  const navigate = useNavigate()
+  function go(to: string) {
+    audioPlayer.unlock()
+    onClose()
+    navigate(to)
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-black/10 pt-3">
+      {isVerb && (
+        <button type="button" onClick={() => go(`/practice/verbs?word_id=${wordId}&from=library`)}
+          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-black/10 bg-white/75 px-3 text-sm font-semibold text-[var(--ink)]">
+          <Icon name="verb" size={16} />
+          <span>Drill forms</span>
+        </button>
+      )}
+      <button type="button" onClick={() => go(`/practice/cloze?word_id=${wordId}&from=library`)}
+        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-black/10 bg-white/75 px-3 text-sm font-semibold text-[var(--ink)]">
+        <Icon name="quote" size={16} />
+        <span>Cloze</span>
+      </button>
     </div>
   )
 }

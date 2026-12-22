@@ -70,11 +70,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradigm diff, and submits idempotently', async () => {
-  reply({ items })
-  reply({ word_id: 21, status: 'learned', is_favorite: true })
-  reply({}, 503)
-  reply({ recorded: true, study_seconds: 18, already_recorded: false })
+it('drills Dutch verb tenses, hides syllable breaks until answer, reports attempts, renders paradigm diff, and submits idempotently', async () => {
+  const attempts: { key: string | null; body: Record<string, unknown> }[] = []
+  let finishCalls = 0
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/practice/verbs?limit=15') return Response.json({ items })
+    if (url === '/api/practice/attempts') {
+      attempts.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: JSON.parse(String(init?.body)) })
+      return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'conjugation', mistake_state: 'open' })
+    }
+    if (url === '/api/words/21/flags') return Response.json({ word_id: 21, status: 'learned', is_favorite: true })
+    if (url === '/api/practice/sprint/finish') {
+      finishCalls++
+      if (finishCalls === 1) return Response.json({}, { status: 503 })
+      return Response.json({ recorded: true, study_seconds: 18, already_recorded: false })
+    }
+    return Response.json({})
+  })
 
   render(<MemoryRouter><VerbPracticePage userId={1} /></MemoryRouter>)
 
@@ -112,7 +124,7 @@ it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradi
 
   fireEvent.click(screen.getByLabelText('Star eten'))
   await waitFor(() => expect(screen.getByLabelText('Unstar eten')).toHaveAttribute('aria-pressed', 'true'))
-  expect(request.mock.calls[1][0]).toBe('/api/words/21/flags')
+  expect(request.mock.calls.some(([u]) => u === '/api/words/21/flags')).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
   await screen.findByRole('heading', { name: 'gaan' })
@@ -130,14 +142,25 @@ it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradi
   expect(screen.getByLabelText('Star gaan')).toHaveAttribute('aria-pressed', 'false')
 
   await screen.findByRole('alert')
-  const firstKey = new Headers(request.mock.calls[2][1]?.headers).get('Idempotency-Key')
+  const finishList = () => request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')
+  const firstKey = new Headers(finishList()[0][1]?.headers).get('Idempotency-Key')
   expect(firstKey).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-  const retryKey = new Headers(request.mock.calls[3][1]?.headers).get('Idempotency-Key')
+  const retryKey = new Headers(finishList()[1][1]?.headers).get('Idempotency-Key')
   expect(retryKey).toBe(firstKey)
-  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toMatchObject({ total: 3, correct: 1 })
+  expect(JSON.parse(String(finishList()[1][1]?.body))).toMatchObject({ total: 3, correct: 1 })
+
+  expect(attempts).toHaveLength(3)
+  expect(attempts[0].body).toMatchObject({
+    target_kind: 'form', target_key: 'form:opbellen:past_participle', word_id: 20,
+    skill: 'conjugation', exercise_type: 'typing', correct: true,
+  })
+  expect(attempts[1].body).toMatchObject({
+    target_kind: 'form', target_key: 'form:eten:past_pl', word_id: 21,
+    skill: 'conjugation', exercise_type: 'typing', correct: false, hint_used: true, error_code: 'wrong_conjugation',
+  })
 
   fireEvent.click(screen.getByRole('button', { name: 'Practice 2 again' }))
   expect(screen.getByText('1 / 2')).toBeVisible()
@@ -149,7 +172,7 @@ it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradi
   expect(screen.getByText('2 / 2')).toBeVisible()
   expect(screen.getByRole('heading', { name: 'gaan' })).toBeVisible()
   expect(screen.getByText('Present')).toBeVisible()
-  expect(request).toHaveBeenCalledTimes(4)
+  expect(finishCalls).toBe(2)
 })
 
 it('respects syllableBreaks and autoPlay off preferences on verb reveal', async () => {
@@ -241,10 +264,15 @@ it('samples verbs locally from IndexedDB pack without requesting /api/practice/v
 
 it('preserves duration_ms on retry and shows an alert when starring fails in VerbPracticePage', async () => {
   vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(5000).mockReturnValue(15000)
-  reply({ items: [items[0]] })
-  reply({}, 500)
-  reply({}, 503)
-  reply({ recorded: true, study_seconds: 4, already_recorded: false })
+  let finishCalls = 0
+  request.mockImplementation(async url => {
+    if (url === '/api/practice/verbs?limit=15') return Response.json({ items: [items[0]] })
+    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'conjugation', mistake_state: 'open' })
+    if (url === '/api/words/20/flags') return Response.json({}, { status: 500 })
+    finishCalls++
+    if (finishCalls === 1) return Response.json({}, { status: 503 })
+    return Response.json({ recorded: true, study_seconds: 4, already_recorded: false })
+  })
 
   render(<MemoryRouter><VerbPracticePage userId={1} /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'opbellen' })
@@ -254,13 +282,30 @@ it('preserves duration_ms on retry and shows an alert when starring fails in Ver
 
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
   await screen.findByText(/Could not save session/)
-  const firstFinish = request.mock.calls[2]
+  const finishList = () => request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')
+  const firstFinish = finishList()[0]
   const firstKey = new Headers(firstFinish[1]?.headers).get('Idempotency-Key')
   const firstDuration = JSON.parse(String(firstFinish[1]?.body)).duration_ms
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(screen.queryByText(/Could not save session/)).toBeNull())
-  const retryFinish = request.mock.calls[3]
+  const retryFinish = finishList()[1]
   expect(new Headers(retryFinish[1]?.headers).get('Idempotency-Key')).toBe(firstKey)
   expect(JSON.parse(String(retryFinish[1]?.body)).duration_ms).toBe(firstDuration)
+})
+
+it('shows Wrong auxiliary diagnostic when submitting the wrong auxiliary verb', async () => {
+  request.mockImplementation(async url => {
+    if (url === '/api/practice/verbs?limit=15') return Response.json({ items: [items[0]] })
+    return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'conjugation', mistake_state: 'open' })
+  })
+
+  render(<MemoryRouter><VerbPracticePage userId={1} /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'opbellen' })
+  fireEvent.change(screen.getByLabelText('Conjugate opbellen'), { target: { value: 'ik ben opgebeld' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+  expect(screen.getByText('Missed')).toBeVisible()
+  expect(screen.getByText('Wrong auxiliary')).toBeVisible()
+  expect(request.mock.calls.some(([u, init]) =>
+    u === '/api/practice/attempts' && JSON.parse(String(init?.body)).error_code === 'wrong_auxiliary')).toBe(true)
 })

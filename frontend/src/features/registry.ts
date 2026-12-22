@@ -83,6 +83,17 @@ export const FEATURE_MODULES: readonly FeatureModule[] = [
     Page: lazy(() => import('../pages/VerbPracticePage').then(m => ({ default: m.VerbPracticePage }))),
   },
   {
+    id: 'practice-cloze', section: 'practice', group: 'vocabulary', showInPractice: true,
+    routePath: '/practice/cloze', path: '/practice/cloze', surface: 'glass-soft', inSession: true,
+    label: 'Sentence Cloze', icon: 'quote', iconTone: 'text-[var(--accent-noun)]',
+    Page: lazy(() => import('../pages/ClozePage').then(m => ({ default: m.ClozePage }))),
+  },
+  {
+    id: 'practice-mistakes', section: 'practice',
+    routePath: '/practice/mistakes', surface: 'glass-soft', inSession: true,
+    Page: lazy(() => import('../pages/MistakesPage').then(m => ({ default: m.MistakesPage }))),
+  },
+  {
     id: 'practice-weak', section: 'practice', group: 'vocabulary', showInPractice: true,
     path: '/review?mode=weak', surface: 'glass-soft', inSession: true, badgeKey: 'weak',
     label: 'Weak words', icon: 'refresh', iconTone: 'text-[var(--accent-terracotta)]',

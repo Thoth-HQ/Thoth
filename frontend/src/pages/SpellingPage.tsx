@@ -4,6 +4,7 @@ import { DrillSession, missedWord, type DrillCardProps } from '../components/Dri
 import { DrillTypingForm } from '../components/DrillTyping'
 import { Icon } from '../components/Icons'
 import { ArticlePill } from '../components/WordDetail'
+import { buildSpellingAttempt, reportPracticeAttempt } from '../session/practice'
 import { checkSpelling, sampleLocalSpelling } from '../session/spelling'
 import type { SpellingPracticeItem } from '../types/api'
 
@@ -21,6 +22,7 @@ export function SpellingPage({ userId }: { userId: number }) {
       getLemma={item => item.lemma}
       getAudioUrl={item => item.audio_word_url}
       renderMissedContent={missedWord}
+      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildSpellingAttempt(item, attempt))}
       Card={SpellingCard}
     />
   )

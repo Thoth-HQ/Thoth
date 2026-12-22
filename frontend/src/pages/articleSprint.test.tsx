@@ -49,10 +49,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows morphological rule hints on mistakes, logs sprint idempotently, and stars missed words', async () => {
-  reply({ items })
-  reply({ recorded: true, study_seconds: 12, already_recorded: false })
-  reply({ word_id: 11, status: 'learned', is_favorite: true })
+it('shows morphological rule hints on mistakes, logs sprint idempotently, reports attempts, and stars missed words', async () => {
+  const attempts: { key: string | null; body: Record<string, unknown> }[] = []
+  let sprintCalls = 0
+  request.mockImplementation(async (url, init) => {
+    const path = String(url)
+    if (path === '/api/practice/attempts') {
+      attempts.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: JSON.parse(String(init?.body)) })
+      return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: 'open' })
+    }
+    if (path === '/api/practice/articles?limit=30') return Response.json({ items })
+    if (path === '/api/practice/sprint/finish') {
+      sprintCalls++
+      return Response.json({ recorded: true, study_seconds: sprintCalls === 1 ? 12 : 1, already_recorded: false })
+    }
+    if (path === '/api/words/11/flags') return Response.json({ word_id: 11, status: 'learned', is_favorite: true })
+    return Response.json({})
+  })
 
   render(<MemoryRouter><ArticleSprintPage userId={1} /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'huis' })
@@ -64,6 +77,7 @@ it('shows morphological rule hints on mistakes, logs sprint idempotently, and st
   await screen.findByRole('heading', { name: 'be·we·ging' })
   fireEvent.click(screen.getByRole('button', { name: 'het' }))
 
+  await screen.findByText('Wrong article')
   await screen.findByText(/Nouns in -ing take de/)
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
@@ -71,23 +85,28 @@ it('shows morphological rule hints on mistakes, logs sprint idempotently, and st
   expect(screen.getByText('50% accuracy')).toBeVisible()
   expect(screen.getByText('Best streak 1')).toBeVisible()
 
-  await waitFor(() => expect(request.mock.calls[1]?.[0]).toBe('/api/practice/sprint/finish'))
-  const finishHeaders = new Headers(request.mock.calls[1][1]?.headers)
+  await waitFor(() => expect(request.mock.calls.some(([u]) => u === '/api/practice/sprint/finish')).toBe(true))
+  const finishCall = request.mock.calls.find(([u]) => u === '/api/practice/sprint/finish')!
+  const finishHeaders = new Headers(finishCall[1]?.headers)
   expect(finishHeaders.get('Idempotency-Key')).toBeTruthy()
-  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toMatchObject({ total: 2, correct: 1 })
+  expect(JSON.parse(String(finishCall[1]?.body))).toMatchObject({ total: 2, correct: 1 })
+
+  expect(attempts).toHaveLength(2)
+  expect(attempts[0].key).toBeTruthy()
+  expect(attempts[0].body).toMatchObject({ target_kind: 'word', target_key: 'word:huis', word_id: 10, skill: 'article', exercise_type: 'choice', correct: true })
+  expect(attempts[1].body).toMatchObject({ target_kind: 'word', target_key: 'word:beweging', word_id: 11, skill: 'article', exercise_type: 'choice', correct: false, error_code: 'wrong_article' })
 
   fireEvent.click(screen.getByLabelText('Star beweging'))
   await waitFor(() => expect(screen.getByLabelText('Unstar beweging')).toHaveAttribute('aria-pressed', 'true'))
-  expect(request.mock.calls[2][0]).toBe('/api/words/11/flags')
+  expect(request.mock.calls.some(([u]) => u === '/api/words/11/flags')).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: 'Practice 1 again' }))
   expect(screen.getByRole('heading', { name: 'be·we·ging' })).toBeVisible()
   expect(screen.getByText('0/0')).toBeVisible()
-  reply({ recorded: true, study_seconds: 1, already_recorded: false })
   fireEvent.keyDown(window, { key: '1' })
   expect(screen.getByRole('heading', { name: '1 / 1' })).toBeVisible()
   expect(screen.queryByText('Missed words')).toBeNull()
-  expect(request.mock.calls[3][0]).toBe('/api/practice/sprint/finish')
+  await waitFor(() => expect(sprintCalls).toBe(2))
 })
 
 it('samples sprint synchronously from local IndexedDB pack without calling /api/practice/articles', async () => {
@@ -162,8 +181,11 @@ it('samples sprint synchronously from local IndexedDB pack without calling /api/
 
 it('ends the round automatically after the 30 second countdown', async () => {
   vi.useFakeTimers()
-  reply({ items })
-  reply({ recorded: true, study_seconds: 30, already_recorded: false })
+  request.mockImplementation(async url => {
+    if (url === '/api/practice/articles?limit=30') return Response.json({ items })
+    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: '' })
+    return Response.json({ recorded: true, study_seconds: 30, already_recorded: false })
+  })
 
   render(<MemoryRouter><ArticleSprintPage userId={1} /></MemoryRouter>)
   await act(async () => {
@@ -179,16 +201,20 @@ it('ends the round automatically after the 30 second countdown', async () => {
     await vi.advanceTimersByTimeAsync(30000)
   })
   expect(screen.getByRole('heading', { name: '1 / 1' })).toBeVisible()
-  expect(request).toHaveBeenCalledTimes(2)
-  expect(request.mock.calls[1][0]).toBe('/api/practice/sprint/finish')
+  expect(request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')).toHaveLength(1)
 })
 
 it('preserves duration_ms on retry and shows an alert when starring a missed sprint word fails', async () => {
   vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(3500).mockReturnValue(9000)
-  reply({ items })
-  reply({}, 503)
-  reply({}, 500)
-  reply({ recorded: true, study_seconds: 3, already_recorded: false })
+  let finishAttempt = 0
+  request.mockImplementation(async url => {
+    if (url === '/api/practice/articles?limit=30') return Response.json({ items })
+    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: 'open' })
+    if (url === '/api/words/10/flags') return Response.json({}, { status: 500 })
+    finishAttempt++
+    if (finishAttempt === 1) return Response.json({}, { status: 503 })
+    return Response.json({ recorded: true, study_seconds: 3, already_recorded: false })
+  })
 
   render(<MemoryRouter><ArticleSprintPage userId={1} /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'huis' })
@@ -200,17 +226,18 @@ it('preserves duration_ms on retry and shows an alert when starring a missed spr
 
   await screen.findByRole('heading', { name: '1 / 2' })
   await screen.findByText(/Could not save sprint/)
-  const firstCall = request.mock.calls[1]
+  const finishCalls = () => request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')
+  const firstCall = finishCalls()[0]
   const firstKey = new Headers(firstCall[1]?.headers).get('Idempotency-Key')
   const firstDuration = JSON.parse(String(firstCall[1]?.body)).duration_ms
 
   fireEvent.click(screen.getByLabelText('Star huis'))
-  await waitFor(() => expect(request.mock.calls[2][0]).toBe('/api/words/10/flags'))
+  await waitFor(() => expect(request.mock.calls.some(([u]) => u === '/api/words/10/flags')).toBe(true))
   expect(await screen.findByText('Could not update favorite. Try again.')).toBeVisible()
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(screen.queryByText(/Could not save sprint/)).toBeNull())
-  const retryCall = request.mock.calls[3]
+  const retryCall = finishCalls()[1]
   expect(new Headers(retryCall[1]?.headers).get('Idempotency-Key')).toBe(firstKey)
   expect(JSON.parse(String(retryCall[1]?.body)).duration_ms).toBe(firstDuration)
 })

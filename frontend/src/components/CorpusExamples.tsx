@@ -127,6 +127,7 @@ function CorpusRow({ item, wordId, onLookup }: {
         nl: item.nl,
         en: item.en,
         source_type: 'corpus',
+        target_forms: item.highlights?.length ? item.highlights : undefined,
       })
     } catch {
       setError(true)

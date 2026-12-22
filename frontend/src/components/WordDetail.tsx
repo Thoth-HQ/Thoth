@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
 import { getWordExamples } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { saveNote, toggleSavedSentence, useSavedSentenceId, useWordNote } from '../session/extrasStore'
@@ -168,6 +169,7 @@ function WordExampleRow({ wordId, example, onLookup }: {
         en: example.en,
         audio_url: example.audio_url || undefined,
         source_type: 'word_example',
+        target_forms: example.target_forms?.length ? example.target_forms : undefined,
       })
     } catch {
       setError(true)
@@ -293,9 +295,25 @@ function WordCorpusPanel({ wordId, hasStaticExamples, onLookup }: {
 }
 
 export function WordDetail({ word, lit, onLookup, onAddToDeck, onShowPhoto }: HeadProps & { onLookup: Lookup }) {
+  const inRouter = useInRouterContext()
   return (
     <div className={scrollArea}>
       <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} onShowPhoto={onShowPhoto} />
+      {inRouter && word.id > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-2">
+          {word.conjugations && (
+            <Link to={`/practice/verbs?word_id=${word.id}&from=library`} state={{ verbWord: word }}
+              onClick={audioPlayer.unlock}
+              className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
+              <Icon name="verb" size={16} /> Drill forms
+            </Link>
+          )}
+          <Link to={`/practice/cloze?word_id=${word.id}&from=library`} onClick={audioPlayer.unlock}
+            className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
+            <Icon name="quote" size={16} /> Cloze
+          </Link>
+        </div>
+      )}
       <Grammar word={word} />
       <section className="frost frost-strong rounded-md p-4"><Senses senses={word.senses} /></section>
       <section className="frost frost-strong divide-y divide-black/10 rounded-md px-4">

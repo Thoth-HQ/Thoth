@@ -13,7 +13,20 @@ export function PracticePage() {
   return (
     <>
       <h1 className="text-3xl font-bold tracking-tight">Practice</h1>
-      {/* Mistakes card */}
+      {(stats?.totals.mistakes ?? 0) > 0 && (
+        <Link to="/practice/mistakes" onClick={audioPlayer.unlock}
+          className="flex min-h-[76px] items-center justify-between gap-4 rounded-md bg-[var(--surface-terracotta-soft)] px-5 py-4">
+          <div className="flex flex-col">
+            <span className="text-sm font-medium text-[var(--accent-terracotta)]">Mistakes</span>
+            <span className="text-2xl font-bold leading-tight text-[var(--accent-terracotta)] tabular-nums">
+              {stats!.totals.mistakes}
+            </span>
+          </div>
+          <span className="inline-flex min-h-[40px] items-center rounded-pill bg-[var(--action-primary)] px-5 text-sm font-semibold text-white">
+            Start
+          </span>
+        </Link>
+      )}
       <div className="grid gap-5 md:grid-cols-2 md:items-start">
         {groups.map(group => (
           <section key={group.id}>

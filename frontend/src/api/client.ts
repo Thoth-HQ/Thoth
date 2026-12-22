@@ -1,10 +1,11 @@
 import type {
   CaptureCapabilities, CaptureCategory, CaptureCommitResult, CaptureDetail, CaptureListResult, WordCapturesResult,
-  DictionarySearchResult, ExportResult, ExportScope,
+  ClozePracticeResult, ClozeQueryOptions, DictionarySearchResult, DismissMistakeResult, ExportResult, ExportScope,
   ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
   CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
-  LookupAudioResult, LookupResult, PacksManifest, PreferencesPatch, PullResult, ReviewMode,
+  LookupAudioResult, LookupResult, MistakeListResult, PacksManifest, PracticeAttemptInput, PracticeAttemptResult,
+  PracticeSkill, PreferencesPatch, PullResult, ReviewMode,
   ReviewQueueResult, ReviewRating, ReviewResult, ReviewSessionResult, SavedSentence, SavedSentenceListResult,
   ServerPreferences, SpellingPracticeResult, SprintFinishInput, SprintFinishResult, StatsResult, VerbPracticeResult, WordExamplesResult, WordFlagsPatch, WordFlagsResult,
   WordListFilter, WordListResult, WordNote, WordNoteListResult,
@@ -204,8 +205,11 @@ export function getWordExamples(wordId: number, options?: CorpusQueryOptions) {
 
 export const listSentences = (page = 1, limit = 20, afterId?: number) =>
   request<SavedSentenceListResult>(afterId === undefined ? `/sentences?page=${page}&limit=${limit}` : `/sentences?after_id=${afterId}&limit=${limit}`)
-export const saveSentence = ({ nl, word_id, en, audio_url, source_type }: CreateSentenceInput) =>
-  request<SavedSentence>('/sentences', 'POST', definedFields({ nl, word_id, en, audio_url, source_type }))
+export const saveSentence = ({ nl, word_id, en, audio_url, source_type, target_forms }: CreateSentenceInput) =>
+  request<SavedSentence>('/sentences', 'POST', definedFields({
+    nl, word_id, en, audio_url, source_type,
+    target_forms: target_forms?.length ? target_forms : undefined,
+  }))
 export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')
 export const getArticlePractice = (limit = 20) => request<ArticlePracticeResult>(`/practice/articles?limit=${limit}`)
 export const finishArticleSprint = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
@@ -213,6 +217,40 @@ export const finishArticleSprint = ({ total, correct, duration_ms }: SprintFinis
 export const finishPracticeSession = finishArticleSprint
 export const getSpellingPractice = (limit = 15) => request<SpellingPracticeResult>(`/practice/spelling?limit=${limit}`)
 export const getVerbPractice = (limit = 15) => request<VerbPracticeResult>(`/practice/verbs?limit=${limit}`)
+
+export function recordPracticeAttempt(input: PracticeAttemptInput, idempotencyKey?: string) {
+  const durationMs = input.duration_ms !== undefined && Number.isFinite(input.duration_ms)
+    ? Math.max(0, Math.min(600_000, Math.round(input.duration_ms)))
+    : undefined
+  return request<PracticeAttemptResult>('/practice/attempts', 'POST', definedFields({
+    target_kind: input.target_kind,
+    target_key: input.target_key,
+    word_id: input.word_id,
+    skill: input.skill,
+    exercise_type: input.exercise_type,
+    prompt_hash: input.prompt_hash,
+    correct: input.correct,
+    hint_used: input.hint_used,
+    error_code: input.error_code,
+    duration_ms: durationMs,
+    sample_prompt: input.sample_prompt,
+  }), idempotencyKey)
+}
+
+export const getActiveMistakes = (limit = 10) =>
+  request<MistakeListResult>(`/practice/mistakes?limit=${limit}`)
+export const dismissMistake = (targetId: number, skill: PracticeSkill) =>
+  request<DismissMistakeResult>('/practice/mistakes/dismiss', 'POST', { target_id: targetId, skill })
+
+export function getClozePractice(options: ClozeQueryOptions = {}) {
+  const params = new URLSearchParams()
+  if (options.source) params.set('source', options.source)
+  if (options.limit !== undefined && options.limit > 0) params.set('limit', String(options.limit))
+  if (options.sentence_id !== undefined) params.set('sentence_id', String(options.sentence_id))
+  if (options.capture_id !== undefined) params.set('capture_id', String(options.capture_id))
+  if (options.word_id !== undefined) params.set('word_id', String(options.word_id))
+  return request<ClozePracticeResult>('/practice/cloze' + (params.size ? '?' + params : ''))
+}
 
 export function listWords(filter: WordListFilter, options: { deckId?: number; page?: number; limit?: number } = {}) {
   const params = new URLSearchParams({ filter })

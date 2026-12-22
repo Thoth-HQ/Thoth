@@ -244,6 +244,99 @@ test('verb practice saves three correct answers and retries the exact missed car
   errors.assertClean()
 })
 
+test('mistake two-step clearing, dismiss, and separable-verb cloze flow', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page, { strictAudio: true })
+  const silence = Buffer.from(createSilentWavDataUrl(100).split(',')[1], 'base64')
+  await page.context().route('**/audio/words/*.mp3', route => route.fulfill({ contentType: 'audio/wav', body: silence }))
+
+  const email = `e2e-stage2b-${Date.now()}@example.invalid`
+  await registerViaUI(page, email, 'StrongPass123!', 'Stage2B Test')
+
+  // Bookmark a separable-verb sentence from Library corpus search and complete dual-blank Cloze.
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await expect(page).toHaveURL('/library')
+  await page.getByLabel('Look up Dutch word').fill('opbellen')
+  const matches = page.getByRole('list', { name: 'Dictionary matches' })
+  await matches.getByRole('button', { name: /opbellen/i }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Examples' }).click()
+  const saveRow = dialog.locator('li', { hasText: 'Ik bel je vanavond op.' })
+  await expect(saveRow).toBeVisible()
+  const saveReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/sentences') && res.status() === 201)
+  await saveRow.getByRole('button', { name: 'Save sentence' }).click()
+  await saveReq
+  await dialog.getByRole('button', { name: 'Close' }).click()
+
+  await page.getByRole('link', { name: 'Sentences' }).click()
+  await expect(page).toHaveURL('/library?view=sentences')
+  const savedItem = page.locator('li', { hasText: 'Ik bel je vanavond op.' })
+  await expect(savedItem).toBeVisible()
+  await savedItem.getByRole('link', { name: 'Cloze' }).click()
+  await expect(page).toHaveURL(/\/practice\/cloze\?source=sentences&sentence_id=\d+&from=library-sentences/)
+
+  await expect(page.getByLabel('Verb stem')).toBeVisible()
+  await expect(page.getByLabel('Verb particle')).toBeVisible()
+  await page.getByLabel('Verb stem').fill('bel')
+  await page.getByLabel('Verb particle').fill('op')
+  const clozeAttempt = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Check' }).click()
+  await clozeAttempt
+  await expect(page.getByText('Correct', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Finish' }).click()
+  await expect(page.getByRole('heading', { name: '1 / 1' })).toBeVisible()
+
+  // Seed one active mistake via the verb drill, then verify clearing and dismiss on MistakesPage.
+  const forms: Record<string, Record<string, string>> = {
+    eten: { Present: 'eet', 'Past sg.': 'at', 'Past pl.': 'aten', Participle: 'gegeten' },
+    leven: { Present: 'leeft', 'Past sg.': 'leefde', 'Past pl.': 'leefden', Participle: 'geleefd' },
+    wagen: { Present: 'waagt', 'Past sg.': 'waagde', 'Past pl.': 'waagden', Participle: 'gewaagd' },
+    opbellen: { Present: 'belt op', 'Past sg.': 'belde op', 'Past pl.': 'belden op', Participle: 'opgebeld' },
+  }
+  await page.goto('/practice/verbs')
+  await expect(page.getByText('1 / 4', { exact: true })).toBeVisible()
+  const verbAttempt = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Show answer' }).click()
+  const verbRes = await verbAttempt
+  expect(await verbRes.json()).toMatchObject({ mistake_state: 'open' })
+
+  await page.goto('/practice')
+  const mistakesCard = page.getByRole('link', { name: /Mistakes\s*1\s*Start/i })
+  await expect(mistakesCard).toBeVisible()
+  await mistakesCard.click()
+  await expect(page).toHaveURL('/practice/mistakes')
+
+  for (const vp of [{ width: 375, height: 812 }, { width: 402, height: 874 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(vp)
+    const overflow = await page.getByRole('main').evaluate(main => Math.max(
+      document.documentElement.scrollWidth - window.innerWidth,
+      main.scrollWidth - main.clientWidth,
+    ))
+    expect(overflow, `/practice/mistakes at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(0)
+  }
+  await page.setViewportSize({ width: 402, height: 874 })
+
+  const mistakeLemma = (await page.getByRole('heading', { level: 1 }).innerText()).trim()
+  const mistakeTense = (await page.getByText(/^(Present|Past sg\.|Past pl\.|Participle)$/).innerText()).trim()
+  const expectedForm = forms[mistakeLemma]?.[mistakeTense]
+  expect(expectedForm, `unexpected mistake form for ${mistakeLemma} (${mistakeTense})`).toBeTruthy()
+  await page.getByRole('textbox', { name: 'Conjugate ' + mistakeLemma }).fill(expectedForm)
+  const clearingRes = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Check' }).click()
+  expect(await (await clearingRes).json()).toMatchObject({ mistake_state: 'clearing' })
+  await expect(page.getByText('Cleared once', { exact: true })).toBeVisible()
+
+  const dismissRes = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/mistakes/dismiss') && res.status() === 200)
+  await page.getByRole('button', { name: 'Dismiss' }).click()
+  await dismissRes
+  await expect(page.getByRole('heading', { name: 'Mistakes cleared' })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Back to Practice' }).click()
+  await expect(page).toHaveURL('/practice')
+  await expect(page.getByRole('link', { name: /Mistakes/i })).toBeHidden()
+  errors.assertClean()
+})
+
 test('dictionary search reduces inflections and opens lookup sheet with corpus examples', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
   const errors = watchErrors(page)
