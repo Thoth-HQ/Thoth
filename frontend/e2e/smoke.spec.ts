@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { createSilentWavDataUrl } from '../src/audio/player'
 
 const wordGlosses: Record<string, RegExp> = {
   eten: /\bto eat\b/i,
   uitspraak: /\bpronunciation\b/i,
 }
 
-function watchErrors(page: Page, options: { allowLogin401?: boolean } = {}) {
+function watchErrors(page: Page, options: { allowLogin401?: boolean; strictAudio?: boolean } = {}) {
   const pageErrors: string[] = []
   const consoleErrors: string[] = []
   const serverErrors: string[] = []
@@ -22,7 +23,7 @@ function watchErrors(page: Page, options: { allowLogin401?: boolean } = {}) {
     if (msg.type() !== 'error') return
     const text = msg.text()
     const url = msg.location().url
-    if (url.includes('/audio/') && text.includes('404')) return
+    if (!options.strictAudio && url.includes('/audio/') && text.includes('404')) return
     if (options.allowLogin401 && url.includes('/api/auth/login') && text.includes('401')) return
     consoleErrors.push(`${text}${url ? ` (${url})` : ''}`)
   })
@@ -167,6 +168,79 @@ test('review FSRS submission completes and persists across reload', async ({ pag
   await expect(page.getByRole('heading', { name: 'Checked in' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Review\s*0/ })).toBeVisible()
 
+  errors.assertClean()
+})
+
+test('verb practice saves three correct answers and retries the exact missed card', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page, { strictAudio: true })
+  // The CI seed includes audio URLs but no media files.
+  const silence = Buffer.from(createSilentWavDataUrl(100).split(',')[1], 'base64')
+  await page.context().route('**/audio/words/*.mp3', route => route.fulfill({ contentType: 'audio/wav', body: silence }))
+  const forms: Record<string, Record<string, string>> = {
+    eten: { Present: 'eet', 'Past sg.': 'at', 'Past pl.': 'aten', Participle: 'gegeten' },
+    leven: { Present: 'leeft', 'Past sg.': 'leefde', 'Past pl.': 'leefden', Participle: 'geleefd' },
+    wagen: { Present: 'waagt', 'Past sg.': 'waagde', 'Past pl.': 'waagden', Participle: 'gewaagd' },
+    opbellen: { Present: 'belt op', 'Past sg.': 'belde op', 'Past pl.': 'belden op', Participle: 'opgebeld' },
+  }
+  async function checkWidth() {
+    const overflow = await page.getByRole('main').evaluate(main => Math.max(
+      document.documentElement.scrollWidth - window.innerWidth, main.scrollWidth - main.clientWidth,
+      ...Array.from(main.querySelectorAll('div'), div => div.scrollWidth - div.clientWidth),
+    ))
+    expect(overflow, 'horizontal overflow at 402×874').toBeLessThanOrEqual(0)
+  }
+
+  await registerViaUI(page, `e2e-verbs-${Date.now()}@example.invalid`, 'StrongPass123!', 'Verb Test')
+  await page.getByRole('link', { name: 'Practice', exact: true }).click()
+  await expect(page).toHaveURL('/practice')
+  await page.getByRole('link', { name: 'Verbs', exact: true }).click()
+  await expect(page).toHaveURL('/practice/verbs')
+
+  const heading = page.getByRole('heading', { level: 1 })
+  const tense = page.getByText(/^(Present|Past sg\.|Past pl\.|Participle)$/)
+  let missedLemma = ''
+  let missedTense = ''
+  const seen = new Set<string>()
+  for (let n = 1; n <= 4; n++) {
+    await expect(page.getByText(`${n} / 4`, { exact: true })).toBeVisible()
+    const lemma = await heading.innerText()
+    const label = await tense.innerText()
+    const answer = forms[lemma]?.[label]
+    expect(answer, `unexpected seeded verb form for ${lemma} (${label})`).toBeTruthy()
+    seen.add(lemma)
+    await checkWidth()
+    if (n === 1) {
+      missedLemma = lemma
+      missedTense = label
+      await page.getByRole('button', { name: 'Show answer' }).click()
+      await expect(page.getByText('Missed', { exact: true })).toBeVisible()
+    } else {
+      await page.getByRole('textbox', { name: 'Conjugate ' + lemma }).fill(answer)
+      await page.getByRole('button', { name: 'Check' }).click()
+      await expect(page.getByText('Correct', { exact: true })).toBeVisible()
+    }
+    await checkWidth()
+    if (n < 4) await page.getByRole('button', { name: 'Next' }).click()
+  }
+  expect(seen.size).toBe(4)
+  const finish = page.waitForResponse(res =>
+    res.request().method() === 'POST' && res.url().endsWith('/api/practice/sprint/finish'))
+  await page.getByRole('button', { name: 'Finish' }).click()
+  const response = await finish
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON()).toMatchObject({ total: 4, correct: 3 })
+  await expect(heading).toHaveText('3 / 4')
+  await checkWidth()
+  await page.getByRole('button', { name: 'Practice 1 again' }).click()
+  await expect(page.getByText('1 / 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('0/0', { exact: true })).toBeVisible()
+  await expect(heading).toHaveText(missedLemma)
+  await expect(tense).toHaveText(missedTense)
+  await checkWidth()
+  await page.getByRole('link', { name: 'Back to Practice' }).click()
+  await expect(page).toHaveURL('/practice')
+  await expect(heading).toHaveText('Practice')
   errors.assertClean()
 })
 
