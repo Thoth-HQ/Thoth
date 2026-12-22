@@ -4,12 +4,14 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"thoth/backend/internal/domain/account"
+	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/infra/security"
 )
 
@@ -81,5 +83,44 @@ func TestMiddleware(t *testing.T) {
 				t.Fatal("expected JSON 401")
 			}
 		})
+	}
+}
+
+func TestAuthWithRateLimit(t *testing.T) {
+	manager := infrasecurity.NewJWTManager(rand.Text(), time.Hour)
+	token, err := manager.Issue(domainaccount.User{ID: 7, Role: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := inframetrics.New()
+	handler := AuthWithRateLimit(manager, NewRateLimiter(), 2, m)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	call := func(auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/home", nil)
+		req.RemoteAddr = "198.51.100.5:1234"
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	for range 2 {
+		if rec := call("Bearer invalid"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+	}
+	rec := call("Bearer invalid")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After, got %d %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if validRec := call("Bearer " + token); validRec.Code != http.StatusNoContent {
+		t.Fatalf("valid token from same IP blocked: got %d", validRec.Code)
+	}
+	mw := httptest.NewRecorder()
+	m.Handler().ServeHTTP(mw, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(mw.Body.String(), `thoth_auth_rate_limited_total{scope="auth_fail_ip"} 1`+"\n") {
+		t.Fatalf("missing auth_fail_ip metric in:\n%s", mw.Body.String())
 	}
 }

@@ -58,7 +58,12 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	r.With(standard).Post("/api/auth/login", auth.Login)
 	r.With(standard).Post("/api/auth/register", auth.Register)
 	r.Group(func(r chi.Router) {
-		r.Use(interfaceshttpmiddleware.Auth(verifier))
+		authFailLimits := interfaceshttpmiddleware.NewRateLimiter()
+		apiLimits := interfaceshttpmiddleware.NewRateLimiter()
+		r.Use(interfaceshttpmiddleware.AuthWithRateLimit(verifier, authFailLimits, 120, metrics))
+		limitSearch := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_search", 60, metrics)
+		limitExport := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_export", 10, metrics)
+		limitTTS := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_tts", 30, metrics)
 		slow := r.With(middleware.Timeout(40 * time.Second))
 		r = r.With(standard)
 		for _, service := range services {
@@ -67,8 +72,8 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 				interfaceshttpcapture.RegisterWithMetrics(r, slow, svc, metrics)
 			case *applicationcorpus.Service:
 				examples := interfaceshttpcorpus.New(svc)
-				r.Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))
-				r.Get("/api/words/{id}/examples", interfaceshttprespond.Protected(examples.WordExamples))
+				r.With(limitSearch).Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))
+				r.With(limitSearch).Get("/api/words/{id}/examples", interfaceshttprespond.Protected(examples.WordExamples))
 			}
 		}
 		r.Get("/api/home", interfaceshttprespond.Protected(learning.Home))
@@ -106,10 +111,10 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		r.Get("/api/words", interfaceshttprespond.Protected(learning.ListWords))
 		r.Patch("/api/words/{id}/flags", interfaceshttprespond.Protected(learning.UpdateWordFlags))
 		r.Get("/api/stats", interfaceshttprespond.Protected(learning.Stats))
-		r.Get("/api/dictionary/search", interfaceshttprespond.Protected(lookup.Search))
-		r.Get("/api/export", interfaceshttprespond.Protected(learning.Export))
+		r.With(limitSearch).Get("/api/dictionary/search", interfaceshttprespond.Protected(lookup.Search))
+		r.With(limitExport).Get("/api/export", interfaceshttprespond.Protected(learning.Export))
 		r.Get("/api/lookup", interfaceshttprespond.Protected(lookup.Lookup))
-		r.Get("/api/tts/lookup", interfaceshttprespond.Protected(lookup.LookupAudio))
+		r.With(limitTTS).Get("/api/tts/lookup", interfaceshttprespond.Protected(lookup.LookupAudio))
 	})
 	return r
 }

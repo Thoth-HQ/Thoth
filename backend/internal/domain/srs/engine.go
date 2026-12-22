@@ -97,6 +97,9 @@ func (e *Engine) Review(cardJSON []byte, now time.Time, rating Rating) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	if now.Before(card.LastReview) {
+		now = card.LastReview
+	}
 	return e.schedule(card, now, rating)
 }
 
@@ -125,6 +128,9 @@ func (e *Engine) PreviewIntervals(cardJSON []byte, now time.Time) (Preview, erro
 	card, err := decodeCard(cardJSON)
 	if err != nil {
 		return Preview{}, err
+	}
+	if now.Before(card.LastReview) {
+		now = card.LastReview
 	}
 	options, err := e.scheduler.Repeat(card, now.UTC())
 	if err != nil {
