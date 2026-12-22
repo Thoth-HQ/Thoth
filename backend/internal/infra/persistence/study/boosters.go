@@ -128,6 +128,14 @@ func (r *ProgressRepository) ListWordNotesAfter(ctx context.Context, uid, afterI
 	return items, int(total), nil
 }
 
+func favoriteExample(row sqlcdb.ListFavoriteExamplesRow) (domainstudy.FavoriteExample, error) {
+	item := domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
+		FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
+			EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+	err := json.Unmarshal(row.TargetForms, &item.TargetForms)
+	return item, err
+}
+
 func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64, page, limit int) ([]domainstudy.FavoriteExample, int, error) {
 	total, err := r.queries.CountFavoriteExamples(ctx, uid)
 	if err != nil {
@@ -141,9 +149,10 @@ func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64
 	}
 	items := make([]domainstudy.FavoriteExample, len(rows))
 	for i, row := range rows {
-		items[i] = domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
-			FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
-				EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+		items[i], err = favoriteExample(row)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	return items, int(total), nil
 }
@@ -161,16 +170,24 @@ func (r *ProgressRepository) ListFavoriteExamplesAfter(ctx context.Context, uid,
 	}
 	items := make([]domainstudy.FavoriteExample, len(rows))
 	for i, row := range rows {
-		items[i] = domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
-			FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
-				EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+		items[i], err = favoriteExample(sqlcdb.ListFavoriteExamplesRow(row))
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	return items, int(total), nil
 }
 
 func (r *ProgressRepository) SaveFavoriteExample(ctx context.Context, uid int64, in domainstudy.FavoriteExampleInput) (domainstudy.FavoriteExample, bool, error) {
+	if in.TargetForms == nil {
+		in.TargetForms = []string{}
+	}
+	forms, err := json.Marshal(in.TargetForms)
+	if err != nil {
+		return domainstudy.FavoriteExample{}, false, err
+	}
 	row, err := r.queries.UpsertFavoriteExample(ctx, sqlcdb.UpsertFavoriteExampleParams{
-		UserID: uid, WordID: in.WordID, Nl: in.NL, EN: in.EN, AudioURL: in.AudioURL, SourceType: in.SourceType,
+		UserID: uid, WordID: in.WordID, Nl: in.NL, EN: in.EN, AudioURL: in.AudioURL, SourceType: in.SourceType, TargetForms: forms,
 	})
 	if err != nil {
 		return domainstudy.FavoriteExample{}, false, notFound(err)

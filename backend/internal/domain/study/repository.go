@@ -41,6 +41,10 @@ type ReviewQueueQuery struct {
 }
 
 type ProgressRepository interface {
+	RecordPracticeAttempt(ctx context.Context, userID int64, in PracticeAttemptInput, occurredAt time.Time) (PracticeAttemptResult, error)
+	ListActiveMistakes(ctx context.Context, userID int64, limit int) (MistakeListResult, error)
+	DismissMistake(ctx context.Context, userID, targetID int64, skill string, occurredAt time.Time) (DismissMistakeResult, error)
+	ListClozeItems(ctx context.Context, userID int64, query ClozeQuery) ([]ClozeItem, error)
 	ExportSnapshot(ctx context.Context, userID int64, scope string) (ExportSnapshot, error)
 	CreateDeck(ctx context.Context, userID int64, deck CustomDeck) (DeckSummary, error)
 	DeleteDeck(ctx context.Context, userID, deckID int64) error

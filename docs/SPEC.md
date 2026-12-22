@@ -26,10 +26,10 @@
 
 ## 3. 多用户数据隔离与认证设计
 - **内容与进度分离**：
-  - **公共内容表（全站共享）**：`decks`、`words`、`deck_words`、`dict_entries`、`dict_forms`。
+  - **公共内容表（全站共享）**：`decks`、`words`、`deck_words`、`dict_entries`、`dict_forms`、`learning_targets`。
   - **用户表与隔离规则**：
     - `users`：按 `email` / `id` 处理认证前登录、注册与启动种子账号定位。
-    - **认证后业务隔离表**：`user_deck_settings`、`user_progress`、`review_logs`、`daily_checkins`。所有查询与更新 SQL 必须以 JWT Context 解析出的 `user_id` 作为显式条件，禁止信任客户端传入的 `user_id`。
+    - **认证后业务隔离表**：`user_deck_settings`、`user_progress`、`review_logs`、`daily_checkins`、`user_favorite_examples`、`user_captures`、`capture_words`、`practice_attempts`、`user_mistakes`。所有查询与更新 SQL 必须以 JWT Context 解析出的 `user_id` 作为显式条件，禁止信任客户端传入的 `user_id`。
 - **认证与注册开关**：
   - 采用 `email + password(bcrypt)` 登录签发 JWT（Access Token）。
   - 通过环境变量 `ALLOW_REGISTRATION` 控制开放注册（默认 `false`）；服务启动时依据 `.env` 中的 `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` 幂等初始化管理员账号（账号已存在时不覆盖既有密码）。
@@ -232,9 +232,9 @@ CREATE INDEX idx_dict_forms_form ON dict_forms(form);
 CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 ```
 
-### Migrations `001`–`008` Inventory
+### Migrations `001`–`009` Inventory
 
-上方 DDL 为初始核心结构。`backend/internal/db/migrations/` 按文件名顺序嵌入 8 个迁移，共创建 21 张表。
+上方 DDL 为初始核心结构。`backend/internal/db/migrations/` 按文件名顺序嵌入 9 个迁移，共创建 24 张业务表（另有 `schema_migrations`）。
 
 | 迁移 | 结构与索引 |
 |---|---|
@@ -246,11 +246,12 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 | `006_dictionary_search_index.sql` | `words`、`dict_entries` 对 `lower(lemma)` 建 `text_pattern_ops` 前缀索引，`dict_forms` 对 `lower(form)` 建表达式索引。 |
 | `007_captures.sql` | `user_captures` 按用户时间和分类检索；`capture_words` 以 `(user_id, capture_id)` 外键校验归属，按词条及词书建局部索引；`capture_daily_usage` 按用户与日期记录增强次数。 |
 | `008_v01_hardening.sql` | 新增 `study_operations.request_hash`、幂等提交表 `capture_commit_operations` 与待删除图像队列 `capture_pending_deletes`。增加 `idx_dict_forms_lower_lemma_form`、`idx_capture_commit_ops_capture`、`idx_user_fav_examples_user_id`。 |
+| `009_practice_targets_and_mistakes.sql` | `learning_targets` 按 `target_key` 唯一定位目标。`practice_attempts` 按 `(user_id, operation_key)` 记录作答及幂等响应，`user_mistakes` 按 `(user_id, target_id, skill)` 维护错题。`user_favorite_examples.target_forms` 为 JSONB 数组，默认 `[]`。 |
 
 ---
 
 ## 7. 后端 API 契约（Go `chi`）
-除 `/api/health`、`/api/auth/login`、`/api/auth/register` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，其中 Learn 队列关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度；干扰项候选池不排除已学或标熟词，避免词书末期选项不足）；写操作必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
+除 `/api/health`、`/api/auth/login`、`/api/auth/register` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，其中 Learn 队列关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度；干扰项候选池不排除已学或标熟词，避免词书末期选项不足）；毕业与复习提交必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
 
 - `GET /api/health` — 返回服务与数据库连接状态及公开配置 `{status, db, allow_registration}`。
 - `POST /api/auth/login` — 邮箱密码登录，返回 `{token, user}`。
@@ -263,9 +264,23 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 - `POST /api/review/submit` — 接收 `{word_id, rating: "good"|"hard"|"again"}`，在同一事务内通过 `go-fsrs/v4` 更新状态并返回新 `due_at`，写入 `review_logs` 并维护当日唯一词条 `daily_checkins`（含首次自动签到）。
 - `GET /api/words?filter=favorites|mastered|learned&deck_id=&page=&limit=` — 分页查询当前用户的生词本、熟词或已学词条。
 - `PATCH /api/words/{id}/flags` — 切换当前用户的 `is_favorite` 或 `status='mastered'`。
-- `GET /api/stats?days=30` — 返回近 N 天 `daily_checkins` 打卡历史、连续天数及各词书学习统计。
+- `GET /api/stats?days=30` — 返回近 N 天 `daily_checkins` 打卡历史、连续天数及各词书学习统计，`totals.mistakes` 为当前用户 `open` 与 `clearing` 的错题总数。
 - `GET /api/lookup?word={token}` — 变位/复数词形还原查询（优先关联 `words` 精编释义，回退 `dict_forms -> dict_entries` 全部词性英文释义）。
 - `GET /api/tts/lookup?word={lemma}` — 获取或按需生成（可选 Azure Speech REST API）点查词发音 URL。
+
+### 7.1 专项练习与错题
+
+以下练习接口按 JWT 用户隔离，均不读写 `user_progress`、`review_logs`、`daily_checkins` 或 `user_deck_settings`。两个 GET 接口的 `limit` 默认 10，范围 1–50，拒绝未知或重复参数。
+
+- `POST /api/practice/attempts` 必须携带单个非空 `Idempotency-Key`（最多 128 字符）。请求必填 `target_kind`、`target_key`、`skill`、`exercise_type`、`prompt_hash`、`correct`。可选 `hint_used`、`error_code`、`duration_ms`（0–600000）、`sample_prompt`（UTF-8 JSON 对象，最多 4096 字节）。`word` 和 `form` 必须提供正整数 `word_id`，`phrase` 可选，`grammar` 必须为空。已绑定的目标键不得改变类型或词条。
+  - `skill` 取 `article|spelling|conjugation|cloze|word_order|listening`，`exercise_type` 取 `choice|typing|cloze|token_order`。
+  - 返回 `{recorded, already_recorded, target_id, skill, mistake_state}`。无错题时状态为空字符串。同键同请求重放原结果并置 `already_recorded=true`，同键异请求返回 409。
+  - 答错置 `open` 并累计错误次数。活动错题答对后，仅当题面摘要与上次不同且未使用提示时置 `resolved`，否则置 `clearing`。两种情况均更新题面摘要。已解决或忽略的错题再次答错后重开。
+- `GET /api/practice/mistakes?limit=10` 返回 `{items, total}`，按更新时间倒序列出活动错题，包含目标、技能、状态、最近错误、题面快照、错误次数和最多 3 条优先更换语境的 `alternate_examples`。
+- `POST /api/practice/mistakes/dismiss` 接收 `{target_id, skill}`，返回 `{target_id, skill, state:"dismissed"}`。当前用户无对应错题时返回 404。
+- `GET /api/practice/cloze?source=all&limit=10` 支持 `all|sentences|captures` 及正整数筛选项 `sentence_id`、`capture_id`、`word_id`。返回 `{items}`，每题含 `source_type`（`sentence|capture`）、`source_id`、目标、原句、`prompt_hash` 与 `blanks[{start,end,answer,kind}]`。偏移按原句 Unicode 码点从 0 计数，左闭右开。优先顺序匹配标注词形。未标注的可分动词仅在粒子唯一且位于句末时生成双空，否则仅挖词干并置 `degraded_single_blank=true`。
+
+`POST /api/sentences` 可附带 `target_forms: string[]`，去除首尾空白、空项并按原顺序去重后最多 8 项，每项最多 80 字符且不含控制字符。保存和 `GET /api/sentences` 分页响应均返回该数组，缺省为 `[]`。
 
 ---
 

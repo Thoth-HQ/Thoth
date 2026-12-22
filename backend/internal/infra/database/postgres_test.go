@@ -92,7 +92,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes learning_targets practice_attempts user_mistakes schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -556,7 +556,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 8 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 9 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {
@@ -575,5 +575,72 @@ func TestMigrationStatus(t *testing.T) {
 	after, err := MigrationStatus(t.Context(), pool)
 	if err != nil || after.Pending == nil || len(after.Pending) != 0 || !slices.Equal(before.Pending, after.Applied) {
 		t.Fatal(after, err)
+	}
+}
+
+func TestPracticeMistakesMigration(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	ctx := t.Context()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(name string) {
+		t.Helper()
+		ddl, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(ddl))
+	}
+	for _, name := range []string{"001_init.sql", "003_multi_deck_packs.sql", "004_study_boosters.sql"} {
+		apply(name)
+	}
+	exec(`INSERT INTO users(email,password_hash) VALUES ('practice@example.invalid','!');
+ INSERT INTO words(lemma,senses,examples) VALUES ('fiets','[]','[]');
+ INSERT INTO user_favorite_examples(user_id,nl) VALUES (1,'De fiets.')`)
+	const migration = "009_practice_targets_and_mistakes.sql"
+	apply(migration)
+	exec(`INSERT INTO user_favorite_examples(user_id,nl) VALUES (1,'Een fiets.');
+ INSERT INTO learning_targets(kind,word_id,target_key) VALUES ('word',1,'word:fiets');
+ INSERT INTO practice_attempts(user_id,operation_key,target_id,skill,exercise_type,prompt_hash,correct)
+ VALUES (1,'test',1,'article','choice','p',false);
+ INSERT INTO user_mistakes(user_id,target_id,skill,state) VALUES (1,1,'article','open')`)
+	apply(migration)
+	var valid bool
+	err := pool.QueryRow(ctx, `SELECT
+ (SELECT count(*)=2 AND bool_and(target_forms='[]'::jsonb) FROM user_favorite_examples WHERE user_id=1)
+ AND (SELECT lapse_count=1 AND sample_prompt='{}' FROM user_mistakes WHERE user_id=1 AND target_id=1)
+ AND (SELECT response='{}' AND NOT hint_used FROM practice_attempts WHERE user_id=1 AND operation_key='test')
+ AND (SELECT count(*)=5 AND count(indpred)=2 FROM pg_index WHERE indisvalid AND indexrelid IN
+ ('idx_learning_targets_word'::regclass,'idx_practice_attempts_user_target'::regclass,'idx_practice_attempts_target'::regclass,
+ 'idx_user_mistakes_active'::regclass,'idx_user_mistakes_target'::regclass))`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("defaults, persisted rows or indexes", err)
+	}
+	for name, query := range map[string]string{
+		"unknown kind":  "UPDATE learning_targets SET kind='unknown' WHERE id=1",
+		"grammar word":  "UPDATE learning_targets SET kind='grammar' WHERE id=1",
+		"missing word":  "UPDATE learning_targets SET word_id=NULL WHERE id=1",
+		"missing form":  "UPDATE learning_targets SET kind='form',word_id=NULL WHERE id=1",
+		"attempt skill": "UPDATE practice_attempts SET skill='other' WHERE user_id=1",
+		"exercise":      "UPDATE practice_attempts SET exercise_type='other' WHERE user_id=1",
+		"duration":      "UPDATE practice_attempts SET duration_ms=600001 WHERE user_id=1",
+		"response":      "UPDATE practice_attempts SET response='[]' WHERE user_id=1",
+		"mistake skill": "UPDATE user_mistakes SET skill='other' WHERE user_id=1",
+		"state":         "UPDATE user_mistakes SET state='other' WHERE user_id=1",
+		"sample":        "UPDATE user_mistakes SET sample_prompt='null' WHERE user_id=1",
+		"lapses":        "UPDATE user_mistakes SET lapse_count=0 WHERE user_id=1",
+		"target forms":  "UPDATE user_favorite_examples SET target_forms='{}' WHERE user_id=1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := pool.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+				t.Fatal(query, err)
+			}
+		})
 	}
 }

@@ -52,7 +52,7 @@ func New() *Metrics {
 		panics:      prometheus.NewCounter(prometheus.CounterOpts{Name: "thoth_http_panics_total", Help: "Recovered HTTP panics."}),
 		rateLimited: fixed("thoth_auth_rate_limited_total", "Authentication requests rejected by rate limits.", "scope", "login_ip", "login_email", "register_ip"),
 		login:       fixed("thoth_auth_login_total", "Login attempts by credential outcome.", "outcome", "ok", "invalid"),
-		study:       fixed("thoth_study_events_total", "Successful study requests.", "event", "learn_graduate", "review_submit", "sprint_finish"),
+		study:       fixed("thoth_study_events_total", "Successful study requests.", "event", "learn_graduate", "review_submit", "sprint_finish", "practice_attempt"),
 		vision:      fixed("thoth_vision_requests_total", "Vision enhancement requests.", "outcome", "ok", "quota_exceeded", "unavailable"),
 		tts:         fixed("thoth_tts_syntheses_total", "Uncached audio syntheses and lookup errors.", "outcome", "ok", "error"),
 	}

@@ -118,8 +118,12 @@ func (h Handler) SaveFavoriteExample(w http.ResponseWriter, r *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusBadRequest)
 		return
 	}
+	var forms []string
+	if in.TargetForms.value != nil {
+		forms = mapSlice(*in.TargetForms.value, func(form requestText) string { return string(form) })
+	}
 	item, created, err := h.service.SaveFavoriteExample(r.Context(), uid, domainstudy.FavoriteExampleInput{
-		WordID: in.WordID, NL: string(in.NL), EN: string(in.EN), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType),
+		WordID: in.WordID, TargetForms: forms, NL: string(in.NL), EN: string(in.EN), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType),
 	})
 	code := http.StatusOK
 	if created {
