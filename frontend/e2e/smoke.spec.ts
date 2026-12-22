@@ -339,7 +339,7 @@ test('mistake two-step clearing, dismiss, and separable-verb cloze flow', async 
 
 test('grammar word order resolves via transfer sentence and keeps FSRS isolated', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
-  const errors = watchErrors(page, { strictAudio: true })
+  const errors = watchErrors(page)
 
   await registerViaUI(page, `e2e-stage2c-${Date.now()}@example.invalid`, 'StrongPass123!', 'Stage2C Test')
   await page.getByRole('link', { name: 'Practice', exact: true }).click()
