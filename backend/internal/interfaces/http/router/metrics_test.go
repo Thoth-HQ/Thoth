@@ -26,6 +26,7 @@ import (
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/infra/persistence/account"
+	"thoth/backend/internal/infra/persistence/dictionary"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
 	"thoth/backend/internal/infra/tts"
@@ -192,4 +193,72 @@ func TestLookupAudioSingleflightMetrics(t *testing.T) {
 	}
 	checkMetrics(t, m, `thoth_upstream_requests_total{outcome="ok",provider="azure_tts"} 1`,
 		`thoth_tts_syntheses_total{outcome="ok"} 1`, `thoth_tts_syntheses_total{outcome="error"} 0`)
+}
+
+func TestRouterRateLimits(t *testing.T) {
+	pool := testPool(t)
+	m := inframetrics.New()
+	tokens := infrasecurity.NewJWTManager(rand.Text(), time.Hour)
+	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, true)
+	study := applicationstudy.New(infrastudy.NewCatalog(pool, ""), infrastudy.NewProgress(pool), domainsrs.New(), time.UTC)
+	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
+	r := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, m, slog.New(slog.DiscardHandler))
+	server := httptest.NewServer(r)
+	t.Cleanup(server.Close)
+	u1 := client{pool: pool, server: server}.register(t, rand.Text()).token
+	u2 := client{pool: pool, server: server}.register(t, rand.Text()).token
+	do := func(path, bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = "203.0.113.10:4321"
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for range 120 {
+		if w := do("/api/home", "invalid.token"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 before limit, got %d", w.Code)
+		}
+	}
+	if w := do("/api/home", "invalid.token"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After on invalid JWT flood, got %d", w.Code)
+	}
+	if w := do("/api/home", u1); w.Code != http.StatusOK {
+		t.Fatalf("valid token blocked by auth_fail_ip: got %d", w.Code)
+	}
+	for range 10 {
+		if w := do("/api/export", u1); w.Code != http.StatusOK {
+			t.Fatalf("expected 200 on export, got %d", w.Code)
+		}
+	}
+	if w := do("/api/export", u1); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 on export limit, got %d", w.Code)
+	}
+	if w := do("/api/export", u2); w.Code != http.StatusOK {
+		t.Fatalf("other user export impacted: got %d", w.Code)
+	}
+	for range 30 {
+		if w := do("/api/tts/lookup?word=fiets", u1); w.Code != http.StatusOK {
+			t.Fatalf("expected 200 on tts, got %d", w.Code)
+		}
+	}
+	if w := do("/api/tts/lookup?word=fiets", u1); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 on tts limit, got %d", w.Code)
+	}
+	for range 60 {
+		if w := do("/api/dictionary/search?q=fiets", u1); w.Code != http.StatusOK {
+			t.Fatalf("expected 200 on search, got %d", w.Code)
+		}
+	}
+	if w := do("/api/dictionary/search?q=fiets", u1); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 on search limit, got %d", w.Code)
+	}
+	checkMetrics(t, m,
+		`thoth_auth_rate_limited_total{scope="auth_fail_ip"} 1`,
+		`thoth_api_rate_limited_total{scope="user_export"} 1`,
+		`thoth_api_rate_limited_total{scope="user_tts"} 1`,
+		`thoth_api_rate_limited_total{scope="user_search"} 1`,
+	)
 }

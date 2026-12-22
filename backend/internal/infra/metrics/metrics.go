@@ -14,14 +14,14 @@ import (
 )
 
 type Metrics struct {
-	registry                                        *prometheus.Registry
-	requests                                        *prometheus.CounterVec
-	duration                                        *prometheus.HistogramVec
-	inFlight                                        prometheus.Gauge
-	panics                                          prometheus.Counter
-	rateLimited, login, study, replays, vision, tts counters
-	upstream                                        map[string]counters
-	upstreamDuration                                map[string]prometheus.Observer
+	registry                                                        *prometheus.Registry
+	requests                                                        *prometheus.CounterVec
+	duration                                                        *prometheus.HistogramVec
+	inFlight                                                        prometheus.Gauge
+	panics                                                          prometheus.Counter
+	rateLimited, apiRateLimited, login, study, replays, vision, tts counters
+	upstream                                                        map[string]counters
+	upstreamDuration                                                map[string]prometheus.Observer
 }
 
 // Only the declared label values can create time series.
@@ -64,14 +64,15 @@ func New() *Metrics {
 			Name: "thoth_http_request_duration_seconds", Help: "API request duration in seconds.",
 			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
 		}, []string{"method", "route"}),
-		inFlight:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "thoth_http_requests_in_flight", Help: "API requests currently being served."}),
-		panics:      prometheus.NewCounter(prometheus.CounterOpts{Name: "thoth_http_panics_total", Help: "Recovered HTTP panics."}),
-		rateLimited: fixed("thoth_auth_rate_limited_total", "Authentication requests rejected by rate limits.", "scope", "login_ip", "login_email", "register_ip"),
-		login:       fixed("thoth_auth_login_total", "Login attempts by credential outcome.", "outcome", "ok", "invalid"),
-		study:       fixed("thoth_study_events_total", "Applied study mutations.", "event", events...),
-		replays:     fixed("thoth_study_replays_total", "Successful study requests with no new mutation.", "event", events...),
-		vision:      fixed("thoth_vision_requests_total", "Vision enhancement requests.", "outcome", "ok", "quota_exceeded", "unavailable"),
-		tts:         fixed("thoth_tts_syntheses_total", "Azure speech synthesis attempts.", "outcome", "ok", "error"),
+		inFlight:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "thoth_http_requests_in_flight", Help: "API requests currently being served."}),
+		panics:         prometheus.NewCounter(prometheus.CounterOpts{Name: "thoth_http_panics_total", Help: "Recovered HTTP panics."}),
+		rateLimited:    fixed("thoth_auth_rate_limited_total", "Authentication requests rejected by rate limits.", "scope", "login_ip", "login_email", "register_ip", "auth_fail_ip"),
+		apiRateLimited: fixed("thoth_api_rate_limited_total", "Authenticated API requests rejected by per-user rate limits.", "scope", "user_export", "user_search", "user_tts"),
+		login:          fixed("thoth_auth_login_total", "Login attempts by credential outcome.", "outcome", "ok", "invalid"),
+		study:          fixed("thoth_study_events_total", "Applied study mutations.", "event", events...),
+		replays:        fixed("thoth_study_replays_total", "Successful study requests with no new mutation.", "event", events...),
+		vision:         fixed("thoth_vision_requests_total", "Vision enhancement requests.", "outcome", "ok", "quota_exceeded", "unavailable"),
+		tts:            fixed("thoth_tts_syntheses_total", "Azure speech synthesis attempts.", "outcome", "ok", "error"),
 	}
 	for _, provider := range []string{"vision", "azure_tts"} {
 		m.upstream[provider] = make(counters)
@@ -129,6 +130,12 @@ func (m *Metrics) IncPanic() {
 func (m *Metrics) IncRateLimited(scope string) {
 	if m != nil {
 		m.rateLimited.inc(scope)
+	}
+}
+
+func (m *Metrics) IncAPIRateLimited(scope string) {
+	if m != nil {
+		m.apiRateLimited.inc(scope)
 	}
 }
 

@@ -147,3 +147,39 @@ func TestInvalidCard(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewAndPreviewBeforeLastReview(t *testing.T) {
+	e := New()
+	graduated, err := e.Graduate(start, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstReview := graduated.DueAt
+	reviewed, err := e.Review(graduated.CardJSON, firstReview, RatingAgain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := firstReview.Add(-5 * time.Millisecond)
+
+	preview, err := e.PreviewIntervals(reviewed.CardJSON, earlier)
+	if err != nil {
+		t.Fatalf("preview before LastReview failed: %v", err)
+	}
+	for rating, p := range map[Rating]IntervalPreview{
+		RatingAgain: preview.Again,
+		RatingHard:  preview.Hard,
+		RatingGood:  preview.Good,
+	} {
+		res, err := e.Review(reviewed.CardJSON, earlier, rating)
+		if err != nil {
+			t.Fatalf("review %s before LastReview failed: %v", rating, err)
+		}
+		checkCard(t, res, firstReview)
+		if res.Reps != reviewed.Reps+1 {
+			t.Fatalf("%s: reps=%d, want %d", rating, res.Reps, reviewed.Reps+1)
+		}
+		if p.DueAt != res.DueAt || p.IntervalSeconds != int64(res.IntervalDays)*86400 || p.Label != intervalLabel(res.DueAt.Sub(firstReview)) {
+			t.Fatalf("%s: preview %+v does not match review %+v", rating, p, res)
+		}
+	}
+}
