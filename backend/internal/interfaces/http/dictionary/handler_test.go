@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	applicationdictionary "thoth/backend/internal/application/dictionary"
 	domaindictionary "thoth/backend/internal/domain/dictionary"
-	inframetrics "thoth/backend/internal/infra/metrics"
 	interfaceshttpdictionary "thoth/backend/internal/interfaces/http/dictionary"
 )
 
@@ -48,75 +46,32 @@ func (stubTTS) Synthesize(context.Context, string) ([]byte, error) {
 	return []byte("audio"), nil
 }
 
-func scrapeMetrics(t *testing.T, m *inframetrics.Metrics) string {
-	t.Helper()
-	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-	if w.Code != 200 {
-		t.Fatalf("metrics status = %d, want 200", w.Code)
+func TestLookupAudio(t *testing.T) {
+	dbErr, writeErr := errors.New("db unavailable"), errors.New("disk full")
+	for _, tc := range []struct {
+		name, word string
+		repo       stubRepo
+		store      stubStore
+		want       error
+	}{
+		{"invalid input", "", stubRepo{}, stubStore{}, domaindictionary.ErrInvalidInput},
+		{"uncached", "huis", stubRepo{}, stubStore{}, nil},
+		{"repo error", "huis", stubRepo{audioErr: dbErr}, stubStore{}, dbErr},
+		{"store error", "huis", stubRepo{}, stubStore{writeErr: writeErr}, writeErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := interfaceshttpdictionary.New(applicationdictionary.New(tc.repo, tc.store, stubTTS{}))
+			req := httptest.NewRequest("GET", "/api/tts/lookup?word="+tc.word, nil)
+			result, err := h.LookupAudio(httptest.NewRecorder(), req, 1)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if err == nil {
+				audio := result.(interfaceshttpdictionary.AudioResult)
+				if !audio.Available || audio.Cached || audio.Lemma != tc.word {
+					t.Fatal("unexpected synthesis result")
+				}
+			}
+		})
 	}
-	return w.Body.String()
-}
-
-func TestLookupAudioMetrics(t *testing.T) {
-	t.Run("invalid input does not increment error counter", func(t *testing.T) {
-		m := inframetrics.New()
-		h := interfaceshttpdictionary.New(applicationdictionary.New(stubRepo{}, stubStore{}, stubTTS{})).WithMetrics(m)
-		req := httptest.NewRequest("GET", "/api/dictionary/audio?word=", nil)
-		_, err := h.LookupAudio(httptest.NewRecorder(), req, 1)
-		if !errors.Is(err, domaindictionary.ErrInvalidInput) {
-			t.Fatalf("err = %v, want ErrInvalidInput", err)
-		}
-		text := scrapeMetrics(t, m)
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="error"} 0`+"\n") {
-			t.Fatalf("expected error counter 0, got:\n%s", text)
-		}
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="ok"} 0`+"\n") {
-			t.Fatalf("expected ok counter 0, got:\n%s", text)
-		}
-	})
-
-	t.Run("uncached synthesis increments ok counter", func(t *testing.T) {
-		m := inframetrics.New()
-		h := interfaceshttpdictionary.New(applicationdictionary.New(stubRepo{}, stubStore{}, stubTTS{})).WithMetrics(m)
-		req := httptest.NewRequest("GET", "/api/dictionary/audio?word=huis", nil)
-		if _, err := h.LookupAudio(httptest.NewRecorder(), req, 1); err != nil {
-			t.Fatalf("unexpected err: %v", err)
-		}
-		text := scrapeMetrics(t, m)
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="ok"} 1`+"\n") {
-			t.Fatalf("expected ok counter 1, got:\n%s", text)
-		}
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="error"} 0`+"\n") {
-			t.Fatalf("expected error counter 0, got:\n%s", text)
-		}
-	})
-
-	t.Run("repo error increments error counter", func(t *testing.T) {
-		m := inframetrics.New()
-		boom := errors.New("db unavailable")
-		h := interfaceshttpdictionary.New(applicationdictionary.New(stubRepo{audioErr: boom}, stubStore{}, stubTTS{})).WithMetrics(m)
-		req := httptest.NewRequest("GET", "/api/dictionary/audio?word=huis", nil)
-		if _, err := h.LookupAudio(httptest.NewRecorder(), req, 1); !errors.Is(err, boom) {
-			t.Fatalf("err = %v, want %v", err, boom)
-		}
-		text := scrapeMetrics(t, m)
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="error"} 1`+"\n") {
-			t.Fatalf("expected error counter 1, got:\n%s", text)
-		}
-	})
-
-	t.Run("store write error increments error counter", func(t *testing.T) {
-		m := inframetrics.New()
-		boom := errors.New("disk full")
-		h := interfaceshttpdictionary.New(applicationdictionary.New(stubRepo{}, stubStore{writeErr: boom}, stubTTS{})).WithMetrics(m)
-		req := httptest.NewRequest("GET", "/api/dictionary/audio?word=huis", nil)
-		if _, err := h.LookupAudio(httptest.NewRecorder(), req, 1); !errors.Is(err, boom) {
-			t.Fatalf("err = %v, want %v", err, boom)
-		}
-		text := scrapeMetrics(t, m)
-		if !strings.Contains(text, `thoth_tts_syntheses_total{outcome="error"} 1`+"\n") {
-			t.Fatalf("expected error counter 1, got:\n%s", text)
-		}
-	})
 }

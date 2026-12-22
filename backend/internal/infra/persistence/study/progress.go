@@ -150,11 +150,11 @@ func (r *ProgressRepository) UpdateWordFlags(ctx context.Context, userID, wordID
 }
 
 // Serialize first use of a key before locking settings or creating progress.
-func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Operation, kind string, payload []any, response any, apply func(*sqlcdb.Queries) error) error {
+func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Operation, kind string, payload []any, response any, apply func(*sqlcdb.Queries) error) (replayed bool, err error) {
 	if op.OperationKey == "" {
-		return r.transaction(ctx, apply)
+		return false, r.transaction(ctx, apply)
 	}
-	return r.transaction(ctx, func(q *sqlcdb.Queries) error {
+	err = r.transaction(ctx, func(q *sqlcdb.Queries) error {
 		hash, err := infrapersistence.RequestHash(payload...)
 		if err != nil {
 			return err
@@ -170,6 +170,7 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 				return domainstudy.ErrConflict
 			}
 			slog.DebugContext(ctx, "idempotent operation replay", "kind", kind, "word_id", op.WordID)
+			replayed = true
 			return json.Unmarshal(saved.Response, response)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -186,11 +187,12 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 			UserID: op.UserID, WordID: op.WordID, Operation: kind, OperationKey: op.OperationKey, RequestHash: hash, Response: raw,
 		})
 	})
+	return replayed && err == nil, err
 }
 
 func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.Operation, hadErrors bool, engine *domainsrs.Engine) (domainstudy.GraduateResult, error) {
 	var response graduateResponse
-	err := r.runOperation(ctx, op, "learn_graduate", []any{op.WordID, hadErrors, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
+	replayed, err := r.runOperation(ctx, op, "learn_graduate", []any{op.WordID, hadErrors, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		deck, err := lockSettings(ctx, q, op.UserID)
 		if err != nil {
 			return err
@@ -215,7 +217,10 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 		if err != nil {
 			return err
 		}
-		response = graduateResponse(result)
+		response = graduateResponse{
+			SyncSeq: result.SyncSeq, WordID: result.WordID, Status: result.Status, DueAt: result.DueAt,
+			Reps: result.Reps, Lapses: result.Lapses, AlreadyGraduated: result.AlreadyGraduated,
+		}
 		if next == nil {
 			return nil
 		}
@@ -223,12 +228,15 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 		response.SyncSeq = updated.SyncSeq
 		return err
 	})
-	return domainstudy.GraduateResult(response), err
+	return domainstudy.GraduateResult{
+		Replayed: replayed, SyncSeq: response.SyncSeq, WordID: response.WordID, Status: response.Status,
+		DueAt: response.DueAt, Reps: response.Reps, Lapses: response.Lapses, AlreadyGraduated: response.AlreadyGraduated,
+	}, err
 }
 
 func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Operation, rating domainsrs.Rating, engine *domainsrs.Engine) (domainstudy.ReviewResult, error) {
 	var response reviewResponse
-	err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, op.AllowEarly, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
+	replayed, err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, op.AllowEarly, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		if err := q.LockUserDeckSettings(ctx, op.UserID); err != nil {
 			return err
 		}
@@ -280,7 +288,9 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		response.ConsecutiveLapses = int(updated.ConsecutiveLapses)
 		return err
 	})
-	return response.result(), err
+	result := response.result()
+	result.Replayed = replayed
+	return result, err
 }
 
 func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (sqlcdb.UpdateProgressScheduledRow, error) {

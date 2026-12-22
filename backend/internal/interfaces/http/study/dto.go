@@ -273,6 +273,13 @@ func reviewSession(s applicationstudy.ReviewSessionResult) ReviewSessionResult {
 	}
 }
 
+func graduateResult(r domainstudy.GraduateResult) GraduateResult {
+	return GraduateResult{
+		SyncSeq: r.SyncSeq, WordID: r.WordID, Status: r.Status, DueAt: r.DueAt,
+		Reps: r.Reps, Lapses: r.Lapses, AlreadyGraduated: r.AlreadyGraduated,
+	}
+}
+
 func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 	result := ReviewResult{
 		SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,

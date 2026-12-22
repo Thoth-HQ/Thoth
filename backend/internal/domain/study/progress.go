@@ -30,6 +30,7 @@ type WordFlagsResult struct {
 }
 
 type GraduateResult struct {
+	Replayed         bool
 	SyncSeq          int64
 	WordID           int64
 	Status           string
@@ -40,6 +41,7 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
+	Replayed          bool
 	ConsecutiveLapses int
 	SyncSeq           int64
 	Intervals         *domainsrs.Preview
