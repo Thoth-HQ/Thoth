@@ -7,7 +7,7 @@ Visits: on
 ## Top tasks
 1. Learn new vocabulary in a three-dot session (`/` → `/learn`).
 2. Review words due under FSRS (`/` → `/review`).
-3. Practice targeted drills (`/practice` → `/practice/{articles,spelling,verbs,cloze,mistakes,audio}`, `/review?mode=weak`).
+3. Practice targeted drills (`/practice` → `/practice/{articles,spelling,verbs,cloze,mistakes,audio}`, `/practice/grammar/{v2,separable}`, `/review?mode=weak`).
 4. Look up Dutch words, capture photos, switch decks and browse saved items (`/library`). Check statistics and preferences (`/me`).
 
 ## Users and context

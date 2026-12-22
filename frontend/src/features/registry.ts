@@ -99,6 +99,18 @@ export const FEATURE_MODULES: readonly FeatureModule[] = [
     label: 'Weak words', icon: 'refresh', iconTone: 'text-[var(--accent-terracotta)]',
   },
   {
+    id: 'practice-grammar-v2', section: 'practice', group: 'grammar', showInPractice: true,
+    routePath: '/practice/grammar/v2', path: '/practice/grammar/v2', surface: 'glass-soft', inSession: true,
+    label: 'Word order', icon: 'sliders', iconTone: 'text-[var(--accent-noun)]',
+    Page: lazy(() => import('../pages/GrammarPracticePage').then(m => ({ default: m.WordOrderPracticePage }))),
+  },
+  {
+    id: 'practice-grammar-separable', section: 'practice', group: 'grammar', showInPractice: true,
+    routePath: '/practice/grammar/separable', path: '/practice/grammar/separable', surface: 'glass-soft', inSession: true,
+    label: 'Separable verbs', icon: 'verb', iconTone: 'text-[var(--accent-teal-ink)]',
+    Page: lazy(() => import('../pages/GrammarPracticePage').then(m => ({ default: m.SeparableVerbsPracticePage }))),
+  },
+  {
     id: 'practice-audio', section: 'practice', group: 'listening', showInPractice: true,
     routePath: '/practice/audio', path: '/practice/audio', surface: 'glass-soft', inSession: true,
     label: 'Audio Walk', icon: 'headphones', iconTone: 'text-[var(--accent-terracotta)]',
