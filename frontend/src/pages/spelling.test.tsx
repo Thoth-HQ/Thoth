@@ -126,6 +126,18 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
   const retryKey = new Headers(request.mock.calls[3][1]?.headers).get('Idempotency-Key')
   expect(retryKey).toBe(firstKey)
   expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toMatchObject({ total: 4, correct: 2 })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Practice 2 again' }))
+  expect(screen.getByText('1 / 2')).toBeVisible()
+  expect(screen.getByText('pronunciation')).toBeVisible()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.queryByText('u i _ _ _ _ _ _ _')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
+  fireEvent.keyDown(window, { key: 'Enter' })
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(screen.getByText('to call')).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus())
+  expect(request).toHaveBeenCalledTimes(4)
 })
 
 it('respects syllableBreaks and autoPlay off preferences on reveal', async () => {

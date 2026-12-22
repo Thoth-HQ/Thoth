@@ -79,6 +79,15 @@ it('shows morphological rule hints on mistakes, logs sprint idempotently, and st
   fireEvent.click(screen.getByLabelText('Star beweging'))
   await waitFor(() => expect(screen.getByLabelText('Unstar beweging')).toHaveAttribute('aria-pressed', 'true'))
   expect(request.mock.calls[2][0]).toBe('/api/words/11/flags')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Practice 1 again' }))
+  expect(screen.getByRole('heading', { name: 'be·we·ging' })).toBeVisible()
+  expect(screen.getByText('0/0')).toBeVisible()
+  reply({ recorded: true, study_seconds: 1, already_recorded: false })
+  fireEvent.keyDown(window, { key: '1' })
+  expect(screen.getByRole('heading', { name: '1 / 1' })).toBeVisible()
+  expect(screen.queryByText('Missed words')).toBeNull()
+  expect(request.mock.calls[3][0]).toBe('/api/practice/sprint/finish')
 })
 
 it('samples sprint synchronously from local IndexedDB pack without calling /api/practice/articles', async () => {

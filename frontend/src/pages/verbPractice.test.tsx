@@ -138,6 +138,18 @@ it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradi
   const retryKey = new Headers(request.mock.calls[3][1]?.headers).get('Idempotency-Key')
   expect(retryKey).toBe(firstKey)
   expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toMatchObject({ total: 3, correct: 1 })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Practice 2 again' }))
+  expect(screen.getByText('1 / 2')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'eten' })).toBeVisible()
+  expect(screen.getByText('Past pl.')).toBeVisible()
+  expect(screen.getByText('wij')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
+  fireEvent.keyDown(window, { key: ' ' })
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'gaan' })).toBeVisible()
+  expect(screen.getByText('Present')).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(4)
 })
 
 it('respects syllableBreaks and autoPlay off preferences on verb reveal', async () => {
