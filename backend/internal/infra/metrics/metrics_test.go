@@ -15,6 +15,8 @@ func exercise(m *Metrics) {
 	m.IncPanic()
 	m.IncLogin("invalid")
 	m.IncRateLimited("login_ip")
+	m.IncRateLimited("auth_fail_ip")
+	m.IncAPIRateLimited("user_export")
 	m.IncStudyEvent("learn_graduate")
 	m.IncStudyReplay("review_submit")
 	m.ObserveUpstream("vision", "ok", 250*time.Millisecond)
@@ -45,6 +47,7 @@ func TestExposition(t *testing.T) {
 	exercise(m)
 	m.ObserveHTTP("private-method", "unmatched", 404, time.Second)
 	m.IncLogin("private@example.invalid")
+	m.IncAPIRateLimited("private")
 	m.IncStudyEvent("private")
 	m.IncStudyReplay("private")
 	m.ObserveUpstream("private", "ok", time.Second)
@@ -57,6 +60,8 @@ func TestExposition(t *testing.T) {
 		`thoth_http_request_duration_seconds_bucket{method="GET",route="/api/words/{id}",le="0.025"} 1`,
 		"thoth_http_requests_in_flight 0", "thoth_http_panics_total 1",
 		`thoth_auth_rate_limited_total{scope="login_ip"} 1`,
+		`thoth_auth_rate_limited_total{scope="auth_fail_ip"} 1`,
+		`thoth_api_rate_limited_total{scope="user_export"} 1`,
 		`thoth_auth_login_total{outcome="invalid"} 1`,
 		`thoth_study_events_total{event="learn_graduate"} 1`,
 		`thoth_study_replays_total{event="review_submit"} 1`,
@@ -73,6 +78,7 @@ func TestExposition(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]int{
+		"thoth_auth_rate_limited_total": 4, "thoth_api_rate_limited_total": 3,
 		"thoth_upstream_requests_total": 12, "thoth_upstream_duration_seconds_count": 2,
 		"thoth_study_events_total": 4, "thoth_study_replays_total": 4,
 	} {
