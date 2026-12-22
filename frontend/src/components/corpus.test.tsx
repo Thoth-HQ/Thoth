@@ -142,6 +142,7 @@ it('loads WordDetail corpus examples lazily, filters by register, paginates, loo
     nl: 'Kunt u ons kantoor opbellen?',
     en: 'Can you phone our office?',
     source_type: 'corpus',
+    target_forms: ['opbellen'],
   })
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove saved sentence' }))

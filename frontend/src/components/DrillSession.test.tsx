@@ -230,3 +230,52 @@ it('does not save a timed-out round with zero answers', () => {
   expect(screen.getByRole('heading', { name: '0 / 0' })).toBeVisible()
   expect(request).not.toHaveBeenCalled()
 })
+
+it('supports null word ids, custom item keys, skipSprintFinish, and custom back links', () => {
+  const rows = [
+    { key: 'a', lemma: 'één', audio_word_url: null },
+    { key: 'b', lemma: 'café', audio_word_url: null },
+  ]
+  const onAttempt = vi.fn()
+  render(
+    <MemoryRouter>
+      <DrillSession
+        userId={1}
+        exerciseType="cloze"
+        title="Cloze"
+        emptyTitle="Empty"
+        missedHeading="Missed"
+        backTo="/library?view=sentences"
+        backLabel="Back to Sentences"
+        skipSprintFinish
+        sampleLocal={() => rows}
+        fetchRemote={async () => rows}
+        getWordId={() => null}
+        getItemKey={row => row.key}
+        getLemma={row => row.lemma}
+        getAudioUrl={() => null}
+        renderMissedContent={row => row.lemma}
+        onAttempt={onAttempt}
+        Card={({ item, answer, inFeedback, starButton }) => inFeedback
+          ? <p>Done</p>
+          : <>
+              {starButton}
+              <h1>{item.lemma}</h1>
+              <button onClick={() => answer({ correct: false, hintUsed: false, revealed: false, errorCode: 'wrong_cloze' })}>Miss</button>
+            </>}
+      />
+    </MemoryRouter>,
+  )
+  expect(screen.getAllByRole('link', { name: 'Back to Sentences' }).every(el => el.getAttribute('href') === '/library?view=sentences')).toBe(true)
+  expect(screen.queryByRole('button', { name: /Star/ })).toBeNull()
+  click('Miss')
+  click('Next')
+  click('Miss')
+  click('Finish')
+  expect(screen.getByRole('heading', { name: '0 / 2' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Practice 2 again' })).toBeVisible()
+  expect(screen.getAllByRole('link', { name: 'Back to Sentences' }).every(el => el.getAttribute('href') === '/library?view=sentences')).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+  expect(onAttempt).toHaveBeenCalledTimes(2)
+  expect(onAttempt.mock.calls[0][0].wordId).toBeNull()
+})

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { formatErrorDiagnostic } from '../session/practice'
 import { buildSpellingHint, maxSpellingHints, type SpellingCheckResult, type SpellingDiff } from '../session/spelling'
 import { DrillAudioButton, DrillPanel, type DrillCardProps } from './DrillSession'
 import { Icon } from './Icons'
@@ -10,6 +11,8 @@ interface AnswerProps<T> {
   heading: ReactNode
   gloss?: string
   children: ReactNode
+  extraFeedback?: ReactNode
+  secondaryAction?: ReactNode
 }
 
 interface TypingProps<T> extends AnswerProps<T> {
@@ -18,17 +21,18 @@ interface TypingProps<T> extends AnswerProps<T> {
   placeholder: string
   expectedLabel: string
   errorCode: string
+  classifyError?: (input: string, item: T, revealed: boolean) => string
   check: (input: string, item: T) => SpellingCheckResult
   paradigm?: (correct: boolean) => ReactNode
 }
 
 export function DrillTypingForm<T>(props: TypingProps<T>) {
-  const { session, target, inputLabel, placeholder, expectedLabel, errorCode, check, children, paradigm } = props
+  const { session, target, inputLabel, placeholder, expectedLabel, errorCode, classifyError, check, children, paradigm, extraFeedback, secondaryAction } = props
   const formId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [input, setInput] = useState('')
   const [hintLevel, setHintLevel] = useState(0)
-  const [result, setResult] = useState<(SpellingCheckResult & { revealed: boolean }) | null>(null)
+  const [result, setResult] = useState<(SpellingCheckResult & { revealed: boolean; errorCode?: string }) | null>(null)
 
   useEffect(() => {
     if (!session.index) return
@@ -40,17 +44,17 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
     if (result || (!revealed && !input.trim())) return
     const checked = check(revealed ? '' : input, session.item)
     const correct = !revealed && checked.correct
-    setResult({ ...checked, correct, revealed })
+    const code = correct ? undefined : (classifyError ? classifyError(input, session.item, revealed) : errorCode)
+    setResult({ ...checked, correct, revealed, errorCode: code })
     session.answer({
-      correct, hintUsed: hintLevel > 0, revealed,
-      errorCode: correct ? undefined : errorCode,
+      correct, hintUsed: hintLevel > 0, revealed, errorCode: code,
     })
   }
 
   if (result) {
     return (
       <DrillPanel>
-        <DrillAnswerHeader session={session} word={props.word} result={result} heading={props.heading} gloss={props.gloss}>
+        <DrillAnswerHeader session={session} word={props.word} result={result} heading={props.heading} gloss={props.gloss} extraFeedback={extraFeedback}>
           {!result.correct && !result.revealed && (
             <DrillSpellingDiff diff={result.diff} expectedLabel={expectedLabel} />
           )}
@@ -82,26 +86,37 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
             className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-40">
             <Icon name="bulb" size={16} /> Hint
           </button>
-          <button type="button" onClick={() => submit(true)}
-            className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
-            Show answer
-          </button>
+          <div className="flex items-center gap-2">
+            {secondaryAction}
+            <button type="button" onClick={() => submit(true)}
+              className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
+              Show answer
+            </button>
+          </div>
         </div>
       </form>
     </DrillPanel>
   )
 }
 
-function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children }: AnswerProps<T> & { result: SpellingCheckResult }) {
+function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children, extraFeedback }:
+  AnswerProps<T> & { result: SpellingCheckResult & { revealed?: boolean; errorCode?: string } }) {
+  const diagnostic = !result.correct && !result.revealed ? formatErrorDiagnostic(result.errorCode) : null
   return (
     <div className="frost frost-strong flex flex-col gap-4 rounded-lg p-5">
       <div className="flex items-center justify-between gap-2">
-        <span className={'text-sm font-semibold ' +
-          (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
-          {result.correct ? 'Correct' : 'Missed'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={'text-sm font-semibold ' +
+            (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
+            {result.correct ? 'Correct' : 'Missed'}
+          </span>
+          {extraFeedback}
+        </div>
         {session.starButton}
       </div>
+      {diagnostic && (
+        <p className="text-sm font-semibold text-[var(--accent-terracotta)]">{diagnostic}</p>
+      )}
       <div>
         {heading}
         {result.outcome === 'accent' && (

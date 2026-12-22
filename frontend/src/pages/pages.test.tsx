@@ -506,10 +506,20 @@ it.each([200, 503])('keeps Practice usable while stats are pending and after a %
   open('/practice')
   await screen.findByRole('link', { name: 'Spelling' })
   expect(screen.queryByText('Weak words')).toBeNull()
-  await act(async () => finish(Response.json({ totals: { weak: 0 } }, { status })))
+  expect(screen.queryByText('Mistakes')).toBeNull()
+  await act(async () => finish(Response.json({ totals: { weak: 0, mistakes: 0 } }, { status })))
   expect(screen.getByRole('link', { name: 'Audio Walk' })).toBeVisible()
   expect(screen.queryByText('Weak words')).toBeNull()
+  expect(screen.queryByText('Mistakes')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('shows the Mistakes card on Practice when totals.mistakes is positive', async () => {
+  reply({ totals: { weak: 0, mistakes: 3 } })
+  open('/practice')
+  const card = await screen.findByRole('link', { name: /Mistakes\s*3\s*Start/i })
+  expect(card).toHaveAttribute('href', '/practice/mistakes')
+  expect(screen.getByRole('link', { name: 'Sentence Cloze' })).toHaveAttribute('href', '/practice/cloze')
 })
 
 it('manages Weak words, saved Sentences, and word Notes inside Library', async () => {
@@ -611,6 +621,7 @@ it('searches corpus examples inside Library Sentences, filters by register, book
     nl: 'Ik wacht op jou.',
     en: 'I wait for you.',
     source_type: 'corpus',
+    target_forms: ['wacht', 'op'],
   })
 
   fireEvent.click(screen.getByText('jou'))

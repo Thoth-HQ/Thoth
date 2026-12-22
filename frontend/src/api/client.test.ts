@@ -88,8 +88,9 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/sentences?page=2&limit=10', () => client.listSentences(2, 10)],
   ['GET', '/sentences?after_id=0&limit=10', () => client.listSentences(1, 10, 0)],
   ['POST', '/sentences', () => client.saveSentence(sentence), sentence],
+  ['POST', '/sentences', () => client.saveSentence({ ...sentence, target_forms: ['lees'] }), { ...sentence, target_forms: ['lees'] }],
   ['POST', '/sentences', () => client.saveSentence({
-    nl: 'Dag!', word_id: null, audio_url: null, en: undefined, source_type: undefined,
+    nl: 'Dag!', word_id: null, audio_url: null, en: undefined, source_type: undefined, target_forms: [],
   }), { nl: 'Dag!' }],
   ['DELETE', '/sentences/9', () => client.deleteSentence(9)],
   ['GET', '/practice/articles?limit=20', client.getArticlePractice],
@@ -99,6 +100,30 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/practice/spelling?limit=25', () => client.getSpellingPractice(25)],
   ['GET', '/practice/verbs?limit=15', client.getVerbPractice],
   ['GET', '/practice/verbs?limit=20', () => client.getVerbPractice(20)],
+  ['POST', '/practice/attempts', () => client.recordPracticeAttempt({
+    target_kind: 'word', target_key: 'word:fiets', word_id: 7, skill: 'article',
+    exercise_type: 'choice', prompt_hash: 'p1', correct: false, hint_used: false,
+    error_code: 'wrong_article', duration_ms: 999_999, sample_prompt: { lemma: 'fiets' },
+  }), {
+    target_kind: 'word', target_key: 'word:fiets', word_id: 7, skill: 'article',
+    exercise_type: 'choice', prompt_hash: 'p1', correct: false, hint_used: false,
+    error_code: 'wrong_article', duration_ms: 600_000, sample_prompt: { lemma: 'fiets' },
+  }],
+  ['POST', '/practice/attempts', () => client.recordPracticeAttempt({
+    target_kind: 'grammar', target_key: 'grammar:v2', word_id: null, skill: 'word_order',
+    exercise_type: 'token_order', prompt_hash: 'p2', correct: true,
+  }), {
+    target_kind: 'grammar', target_key: 'grammar:v2', skill: 'word_order',
+    exercise_type: 'token_order', prompt_hash: 'p2', correct: true,
+  }],
+  ['GET', '/practice/mistakes?limit=10', client.getActiveMistakes],
+  ['GET', '/practice/mistakes?limit=5', () => client.getActiveMistakes(5)],
+  ['POST', '/practice/mistakes/dismiss', () => client.dismissMistake(3, 'cloze'), { target_id: 3, skill: 'cloze' }],
+  ['GET', '/practice/cloze', client.getClozePractice],
+  ['GET', '/practice/cloze?source=sentences&limit=10&sentence_id=4&word_id=7', () =>
+    client.getClozePractice({ source: 'sentences', limit: 10, sentence_id: 4, word_id: 7 })],
+  ['GET', '/practice/cloze?source=captures&capture_id=9', () =>
+    client.getClozePractice({ source: 'captures', capture_id: 9 })],
   ['POST', '/practice/sprint/finish', () => client.finishPracticeSession(sprint), sprint],
   ['GET', '/decks', client.getDecks],
   ['POST', '/decks', () => client.createDeck({ name: 'Test', level: 'a2' }), { name: 'Test', level: 'a2' }],

@@ -506,36 +506,55 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
       ) : !data ? (
         <LoadState failed={failed} retry={retry} />
       ) : (
-        <section className="paper-card rounded-md px-4">
-          {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update sentence. Try again.</p>}
-          {!data.items.length && (
-            <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
-              {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
-            </p>
+        <>
+          {data.items.some(item => item.word_id !== null || (item.target_forms?.length ?? 0) > 0) && (
+            <Link to="/practice/cloze?source=sentences&from=library-sentences" onClick={audioPlayer.unlock}
+              className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--accent-noun)]">
+              <span>Practice cloze</span>
+              <Icon name="chevronRight" size={18} />
+            </Link>
           )}
-          <ul className="divide-y divide-[var(--border-subtle)]">
-            {data.items.map(item => (
-              <li key={item.id} className="flex items-center gap-3 py-3.5">
-                <div className="min-w-0 flex-1 wrap-anywhere">
-                  <p lang="nl" className="text-base font-semibold">{item.nl}</p>
-                  {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
-                  <AudioStatus url={item.audio_url} />
-                </div>
-                {item.audio_url && (
-                  <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                    aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url!)}>
-                    <Icon name="sound" size={20} />
-                  </button>
-                )}
-                <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
-                  disabled={busy} onClick={() => void remove(item.id, item.nl)}>
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Pager page={page} total={data.total} busy={busy} onChange={changePage} />
-        </section>
+          <section className="paper-card rounded-md px-4">
+            {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update sentence. Try again.</p>}
+            {!data.items.length && (
+              <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
+                {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
+              </p>
+            )}
+            <ul className="divide-y divide-[var(--border-subtle)]">
+              {data.items.map(item => {
+                const canCloze = item.word_id !== null || (item.target_forms?.length ?? 0) > 0
+                return (
+                  <li key={item.id} className="flex items-center gap-3 py-3.5">
+                    <div className="min-w-0 flex-1 wrap-anywhere">
+                      <p lang="nl" className="text-base font-semibold">{item.nl}</p>
+                      {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
+                      <AudioStatus url={item.audio_url} />
+                    </div>
+                    {canCloze && (
+                      <Link to={`/practice/cloze?source=sentences&sentence_id=${item.id}&from=library-sentences`}
+                        onClick={audioPlayer.unlock}
+                        className="inline-flex min-h-[44px] shrink-0 items-center px-2 text-sm font-semibold text-[var(--accent-noun)]">
+                        Cloze
+                      </Link>
+                    )}
+                    {item.audio_url && (
+                      <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                        aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url!)}>
+                        <Icon name="sound" size={20} />
+                      </button>
+                    )}
+                    <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
+                      disabled={busy} onClick={() => void remove(item.id, item.nl)}>
+                      Remove
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <Pager page={page} total={data.total} busy={busy} onChange={changePage} />
+          </section>
+        </>
       )}
       {lookupToken && <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')} />}
     </>

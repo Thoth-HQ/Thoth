@@ -341,6 +341,7 @@ export interface SavedSentence {
   en: string
   audio_url: string | null
   source_type: SentenceSourceType
+  target_forms?: string[]
   created_at: string
 }
 
@@ -352,6 +353,7 @@ export interface CreateSentenceInput {
   en?: string
   audio_url?: string | null
   source_type?: SentenceSourceType
+  target_forms?: string[]
 }
 
 export interface ArticlePracticeItem {
@@ -417,6 +419,7 @@ export interface Totals {
   weak?: number
   notes?: number
   sentences?: number
+  mistakes?: number
   today_study_seconds?: number
   learned: number
   mastered: number
@@ -597,4 +600,106 @@ export type WordPhotoAnchor = {
 
 export type WordCapturesResult = {
   items: WordPhotoAnchor[]
+}
+
+export type PracticeTargetKind = 'word' | 'form' | 'phrase' | 'grammar'
+export type PracticeSkill = 'article' | 'spelling' | 'conjugation' | 'cloze' | 'word_order' | 'listening'
+export type PracticeExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
+export type MistakeState = 'open' | 'clearing' | 'resolved' | 'dismissed'
+
+export interface PracticeAttemptInput {
+  target_kind: PracticeTargetKind
+  target_key: string
+  word_id?: number | null
+  skill: PracticeSkill
+  exercise_type: PracticeExerciseType
+  prompt_hash: string
+  correct: boolean
+  hint_used?: boolean
+  error_code?: string
+  duration_ms?: number
+  sample_prompt?: Record<string, unknown>
+}
+
+export interface PracticeAttemptResult {
+  recorded: boolean
+  already_recorded: boolean
+  target_id: number
+  skill: PracticeSkill
+  mistake_state: MistakeState | ''
+}
+
+export interface AlternateExample {
+  nl: string
+  en: string
+  target_forms: string[]
+  audio_url: string | null
+  prompt_hash: string
+}
+
+export interface MistakeItem {
+  target_id: number
+  target_kind: PracticeTargetKind
+  target_key: string
+  skill: PracticeSkill
+  word_id: number | null
+  lemma: string
+  article: string | null
+  en: string
+  audio_word_url: string | null
+  state: 'open' | 'clearing'
+  last_error_code: string
+  last_prompt_hash: string
+  sample_prompt: Record<string, unknown>
+  lapse_count: number
+  updated_at: string
+  alternate_examples: AlternateExample[]
+}
+
+export interface MistakeListResult {
+  items: MistakeItem[]
+  total: number
+}
+
+export interface DismissMistakeResult {
+  target_id: number
+  skill: PracticeSkill
+  state: 'dismissed'
+}
+
+export interface ClozeBlank {
+  start: number
+  end: number
+  answer: string
+  kind: 'target' | 'stem' | 'particle' | string
+}
+
+export interface ClozeItem {
+  source_type: 'sentence' | 'capture'
+  source_id: number
+  word_id: number | null
+  target_kind: PracticeTargetKind
+  target_key: string
+  lemma: string
+  article: string | null
+  en: string
+  nl: string
+  blanks: ClozeBlank[]
+  audio_url: string | null
+  prompt_hash: string
+  degraded_single_blank: boolean
+}
+
+export interface ClozePracticeResult {
+  items: ClozeItem[]
+}
+
+export type ClozeSource = 'all' | 'sentences' | 'captures'
+
+export interface ClozeQueryOptions {
+  source?: ClozeSource
+  limit?: number
+  sentence_id?: number
+  capture_id?: number
+  word_id?: number
 }

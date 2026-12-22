@@ -540,6 +540,7 @@ it('bookmarks example sentences and saves or clears personal word notes in WordD
     nl: 'Wij varen morgen weg.',
     en: 'We sail tomorrow.',
     source_type: 'word_example',
+    target_forms: ['varen'],
   })
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove saved sentence' }))

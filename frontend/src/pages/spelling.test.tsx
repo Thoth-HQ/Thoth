@@ -49,11 +49,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates accents, and logs session idempotently', async () => {
-  reply({ items })
-  reply({ word_id: 12, status: 'learned', is_favorite: true })
-  reply({}, 503)
-  reply({ recorded: true, study_seconds: 25, already_recorded: false })
+it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates accents, reports attempts, and logs session idempotently', async () => {
+  const attempts: { key: string | null; body: Record<string, unknown> }[] = []
+  let finishCalls = 0
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/practice/spelling?limit=15') return Response.json({ items })
+    if (url === '/api/practice/attempts') {
+      attempts.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: JSON.parse(String(init?.body)) })
+      return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'spelling', mistake_state: 'open' })
+    }
+    if (url === '/api/words/12/flags') return Response.json({ word_id: 12, status: 'learned', is_favorite: true })
+    if (url === '/api/practice/sprint/finish') {
+      finishCalls++
+      if (finishCalls === 1) return Response.json({}, { status: 503 })
+      return Response.json({ recorded: true, study_seconds: 25, already_recorded: false })
+    }
+    return Response.json({})
+  })
 
   render(<MemoryRouter><SpellingPage userId={1} /></MemoryRouter>)
   await screen.findByText('bicycle')
@@ -101,7 +113,7 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
 
   fireEvent.click(screen.getByLabelText('Star uitspraak'))
   await waitFor(() => expect(screen.getByLabelText('Unstar uitspraak')).toHaveAttribute('aria-pressed', 'true'))
-  expect(request.mock.calls[1][0]).toBe('/api/words/12/flags')
+  expect(request.mock.calls.some(([u]) => u === '/api/words/12/flags')).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
   await screen.findByText('to call')
@@ -118,14 +130,22 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
   expect(screen.getByLabelText('Star opbellen')).toHaveAttribute('aria-pressed', 'false')
 
   await screen.findByRole('alert')
-  const firstKey = new Headers(request.mock.calls[2][1]?.headers).get('Idempotency-Key')
+  const finishList = () => request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')
+  const firstKey = new Headers(finishList()[0][1]?.headers).get('Idempotency-Key')
   expect(firstKey).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-  const retryKey = new Headers(request.mock.calls[3][1]?.headers).get('Idempotency-Key')
+  const retryKey = new Headers(finishList()[1][1]?.headers).get('Idempotency-Key')
   expect(retryKey).toBe(firstKey)
-  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toMatchObject({ total: 4, correct: 2 })
+  expect(JSON.parse(String(finishList()[1][1]?.body))).toMatchObject({ total: 4, correct: 2 })
+
+  expect(attempts).toHaveLength(4)
+  expect(attempts[2].key).toBeTruthy()
+  expect(attempts[2].body).toMatchObject({
+    target_kind: 'word', target_key: 'word:uitspraak', word_id: 12,
+    skill: 'spelling', exercise_type: 'typing', correct: false, hint_used: true, error_code: 'wrong_spelling',
+  })
 
   fireEvent.click(screen.getByRole('button', { name: 'Practice 2 again' }))
   expect(screen.getByText('1 / 2')).toBeVisible()
@@ -137,7 +157,7 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
   expect(screen.getByText('2 / 2')).toBeVisible()
   expect(screen.getByText('to call')).toBeVisible()
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus())
-  expect(request).toHaveBeenCalledTimes(4)
+  expect(finishCalls).toBe(2)
 })
 
 it('respects syllableBreaks and autoPlay off preferences on reveal', async () => {
@@ -226,10 +246,15 @@ it('samples spelling locally from IndexedDB pack without requesting /api/practic
 
 it('preserves duration_ms on retry and surfaces star failure errors in SpellingPage', async () => {
   vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(4000).mockReturnValue(12000)
-  reply({ items: [items[0]] })
-  reply({}, 500)
-  reply({}, 503)
-  reply({ recorded: true, study_seconds: 3, already_recorded: false })
+  let finishCalls = 0
+  request.mockImplementation(async url => {
+    if (url === '/api/practice/spelling?limit=15') return Response.json({ items: [items[0]] })
+    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'spelling', mistake_state: 'open' })
+    if (url === '/api/words/10/flags') return Response.json({}, { status: 500 })
+    finishCalls++
+    if (finishCalls === 1) return Response.json({}, { status: 503 })
+    return Response.json({ recorded: true, study_seconds: 3, already_recorded: false })
+  })
 
   render(<MemoryRouter><SpellingPage userId={1} /></MemoryRouter>)
   await screen.findByText('bicycle')
@@ -239,13 +264,14 @@ it('preserves duration_ms on retry and surfaces star failure errors in SpellingP
 
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
   await screen.findByText(/Could not save session/)
-  const firstFinish = request.mock.calls[2]
+  const finishList = () => request.mock.calls.filter(([u]) => u === '/api/practice/sprint/finish')
+  const firstFinish = finishList()[0]
   const firstKey = new Headers(firstFinish[1]?.headers).get('Idempotency-Key')
   const firstDuration = JSON.parse(String(firstFinish[1]?.body)).duration_ms
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(screen.queryByText(/Could not save session/)).toBeNull())
-  const retryFinish = request.mock.calls[3]
+  const retryFinish = finishList()[1]
   expect(new Headers(retryFinish[1]?.headers).get('Idempotency-Key')).toBe(firstKey)
   expect(JSON.parse(String(retryFinish[1]?.body)).duration_ms).toBe(firstDuration)
 })

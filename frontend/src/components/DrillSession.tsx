@@ -16,7 +16,7 @@ export type DrillExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
 
 export interface DrillAttempt<TItem = unknown> {
   item: TItem
-  wordId: number
+  wordId: number | null
   exerciseType: DrillExerciseType
   correct: boolean
   hintUsed: boolean
@@ -45,15 +45,20 @@ interface DrillSessionProps<T> {
   missedHeading: string
   saveErrorText?: string
   continueLabel?: string
+  backTo?: string
+  backLabel?: string
+  skipSprintFinish?: boolean
   countdownMs?: number
   exerciseType: DrillExerciseType
   sampleLocal: (userId: number) => T[] | null
   fetchRemote: () => Promise<T[]>
-  getWordId: (item: T) => number
+  getWordId: (item: T) => number | null
+  getItemKey?: (item: T) => string | number
   getLemma: (item: T) => string
   getAudioUrl: (item: T) => string | null
   Card: ComponentType<DrillCardProps<T>>
   renderMissedContent: (item: T) => ReactNode
+  emptyAction?: ReactNode
   onAttempt?: (attempt: DrillAttempt<T>) => void
 }
 
@@ -82,8 +87,8 @@ function RemoteRound<T>(props: RoundProps<T>) {
   return (
     <section className="my-auto flex flex-col items-center gap-3">
       <LoadState failed={failed} retry={retry} />
-      <Link to="/practice" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">
-        Back to Practice
+      <Link to={props.backTo ?? '/practice'} className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">
+        {props.backLabel ?? 'Back to Practice'}
       </Link>
     </section>
   )
@@ -134,8 +139,14 @@ function useSessionFinish(finished: boolean, answered: number, correct: number) 
 
 function useStars<T>({ userId, items, getWordId, getLemma }:
   Pick<DrillSessionProps<T>, 'userId' | 'getWordId' | 'getLemma'> & { items: T[] }) {
-  const [starredIds, setStarredIds] = useState<Record<number, boolean>>(() =>
-    Object.fromEntries(items.map(getWordId).map(id => [id, !!getCachedProgress(userId, id)?.is_favorite])))
+  const [starredIds, setStarredIds] = useState<Record<number, boolean>>(() => {
+    const entries: [number, boolean][] = []
+    for (const item of items) {
+      const id = getWordId(item)
+      if (id !== null) entries.push([id, !!getCachedProgress(userId, id)?.is_favorite])
+    }
+    return Object.fromEntries(entries)
+  })
   const [savingStarId, setSavingStarId] = useState<number | null>(null)
   const [starError, setStarError] = useState(false)
 
@@ -161,6 +172,7 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
 
   function starButton(item: T) {
     const id = getWordId(item)
+    if (id === null) return null
     const starred = starredIds[id]
     return (
       <button type="button" aria-label={(starred ? 'Unstar ' : 'Star ') + getLemma(item)}
@@ -180,8 +192,9 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
 }
 
 function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
-  const { items, title, countdownMs, emptyTitle, saveErrorText = 'Could not save session.', missedHeading,
-    exerciseType, Card, restart, getWordId, getLemma, getAudioUrl, renderMissedContent, onAttempt } = props
+  const { items, title, countdownMs, emptyTitle, emptyAction, saveErrorText = 'Could not save session.', missedHeading,
+    backTo = '/practice', backLabel = 'Back to Practice', skipSprintFinish = false,
+    exerciseType, Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, renderMissedContent, onAttempt } = props
   const { autoPlay, syllableBreaks } = usePreferences()
   const [index, setIndex] = useState(0)
   const [remainingMs, setRemainingMs] = useState(countdownMs ?? 0)
@@ -191,12 +204,13 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   const [bestStreak, setBestStreak] = useState(0)
   const [missed, setMissed] = useState<T[]>([])
   const itemStartMs = useRef(0)
+  const keyOf = (item: T) => (getItemKey ? getItemKey(item) : getWordId(item))
   const answered = index + Number(inFeedback)
   const timed = countdownMs !== undefined
   const finished = index >= items.length || (timed && remainingMs <= 0)
   const current = items[index]
   const url = finished ? null : getAudioUrl(current)
-  const { timerRef, finishError, sendFinish } = useSessionFinish(finished, answered, correct)
+  const { timerRef, finishError, sendFinish } = useSessionFinish(finished && !skipSprintFinish, answered, correct)
   const { starButton, starError, clearStarError } = useStars(props)
 
   useEffect(() => {
@@ -243,7 +257,10 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
       setBestStreak(Math.max(bestStreak, streak + 1))
     } else {
       setStreak(0)
-      if (!missed.some(item => getWordId(item) === wordId)) setMissed([...missed, current])
+      const itemKey = keyOf(current)
+      if (itemKey === null ? !missed.includes(current) : !missed.some(item => keyOf(item) === itemKey)) {
+        setMissed([...missed, current])
+      }
     }
     if (mode === 'advance') advance()
     else setInFeedback(true)
@@ -255,13 +272,14 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
     return (
       <section className="my-auto flex flex-col items-center gap-3">
         <h1 className="text-xl font-semibold">{emptyTitle}</h1>
-        <Link to="/practice" className="text-sm font-medium text-[var(--ink-muted)] underline">Back to Practice</Link>
+        {emptyAction}
+        <Link to={backTo} className="text-sm font-medium text-[var(--ink-muted)] underline">{backLabel}</Link>
       </section>
     )
   }
 
   const back = (
-    <Link to="/practice" aria-label="Back to Practice" className="grid min-h-[44px] min-w-[44px] place-items-center">
+    <Link to={backTo} aria-label={backLabel} className="grid min-h-[44px] min-w-[44px] place-items-center">
       <Icon name="back" size={22} />
     </Link>
   )
@@ -281,7 +299,7 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
               <span>{accuracy}% accuracy</span>
               <span>Best streak {bestStreak}</span>
             </div>
-            {finishError && (
+            {!skipSprintFinish && finishError && (
               <p role="alert" className="mt-3 text-sm text-[var(--accent-danger)]">
                 {saveErrorText}{' '}
                 <button type="button" className="font-semibold underline" onClick={() => void sendFinish()}>Retry</button>
@@ -293,10 +311,10 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
               <h2 className="border-b border-[var(--border-subtle)] py-3 text-sm font-semibold text-[var(--ink-muted)]">{missedHeading}</h2>
               {starError}
               <ul className="divide-y divide-[var(--border-subtle)]">
-                {missed.map(item => {
+                {missed.map((item, missedIndex) => {
                   const audioUrl = getAudioUrl(item)
                   return (
-                    <li key={getWordId(item)} className="flex items-center gap-3 py-3">
+                    <li key={keyOf(item) ?? missedIndex} className="flex items-center gap-3 py-3">
                       <div className="min-w-0 flex-1 wrap-anywhere">{renderMissedContent(item)}</div>
                       {audioUrl && (
                         <button type="button" aria-label={'Play ' + getLemma(item)}
@@ -323,8 +341,8 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
             className={missed.length ? 'frost frost-strong min-h-12 w-full rounded-md font-semibold' : primary + ' w-full'}>
             Play again
           </button>
-          <Link to="/practice" className="inline-flex min-h-[44px] items-center justify-center text-sm font-medium text-[var(--ink-muted)] underline">
-            Back to Practice
+          <Link to={backTo} className="inline-flex min-h-[44px] items-center justify-center text-sm font-medium text-[var(--ink-muted)] underline">
+            {backLabel}
           </Link>
         </footer>
       </>

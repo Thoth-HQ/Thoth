@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useInRouterContext, useNavigate } from 'react-router-dom'
 import {
   ApiError, commitCaptureWords, createCapture, deleteCapture, enhanceCapture, getDecks, newIdempotencyKey, updateCapture,
 } from '../api/client'
+import { audioPlayer } from '../audio/player'
 import { invalidateStudyCache } from '../session/cache'
 import {
   compressCaptureImage, formatCaptureCategory, runLocalDutchOcr, selectDefaultCaptureWordIds,
@@ -246,6 +248,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
   const title = useId()
   const closed = useRef(false)
   const pendingCommitRef = useRef<{ signature: string; key: string } | null>(null)
+  const inRouter = useInRouterContext()
   const decks = useLoad(getDecks)
 
   const seed = useMemo(() => (
@@ -419,6 +422,9 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
             </button>
             <h2 id={title} className="text-base font-semibold">Capture</h2>
             <div className="flex items-center gap-1.5">
+              {inRouter && capture.words.some(w => w.context_sentence && w.surface_form) && (
+                <CaptureClozeButton captureId={capture.id} onClose={close} />
+              )}
               {capture.enhanced ? (
                 <span className="inline-flex min-h-[32px] items-center rounded-pill bg-[var(--surface-teal-soft)] px-3 text-xs font-semibold text-[var(--accent-teal-ink)]">
                   Enhanced
@@ -628,5 +634,19 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       </dialog>
       {lookupToken && <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')} />}
     </>
+  )
+}
+
+function CaptureClozeButton({ captureId, onClose }: { captureId: number; onClose: () => void }) {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => {
+      audioPlayer.unlock()
+      onClose()
+      navigate(`/practice/cloze?source=captures&capture_id=${captureId}&from=library-captures`)
+    }}
+      className="inline-flex min-h-[36px] items-center rounded-pill border border-black/10 bg-white px-3 text-xs font-semibold text-[var(--accent-noun)]">
+      Cloze
+    </button>
   )
 }

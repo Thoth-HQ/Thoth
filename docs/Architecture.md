@@ -61,7 +61,8 @@
 | `src/session/learnMachine.ts` | 3 点本轮状态机（Stage 0/1/2）、单次呈现最多计错 1 次、`stage` 答错不变、3–5/5–8 插队及本地未持久化步 `undo()` 快照 | 纯函数/状态机，脱离 UI 用 Vitest 独立覆盖全部边界 |
 | `src/api/client.ts` | 统一附加 JWT Header、401 清理本地态、写请求附带幂等标识与错误归一化 | 与 Vite `/api`、`/audio` 代理及 PWA 缓存策略协同 |
 | `src/features/registry.ts` | 编译期 `FeatureModule` 注册表派生认证路由、`AppShell` 背景与会话标志、Practice 活动分组 | 弱词入口复用 Review 路由，省略空分组 |
-| `src/components/DrillSession.tsx`、`DrillTyping.tsx` | 统一选择与输入练习的本地优先加载、远程回退、计时、幂等结算、收藏与错题重练 | `choice`、`typing` 通过可选 `onAttempt` 上报单题结果，重练保留原题并独立结算 |
+| `src/components/DrillSession.tsx`、`DrillTyping.tsx`、`DrillCloze.tsx` | 统一选择、输入与填空练习的本地优先加载、远程回退、计时、收藏与错题重练 | `choice`、`typing`、`cloze` 通过 `onAttempt` 上报单题结果；`ClozePage` 与 `MistakesPage` 不写入 `sprint_sessions` 或正式 FSRS 进度 |
+| `src/session/practice.ts`、`src/session/cloze.ts` | 逐题请求构建、错误诊断分类、Unicode 码点填空切片与判分 | 独立于 React 渲染层，供专项页与 `MistakesPage` 共享 |
 | `src/App.tsx`、`src/components/AppShell.tsx` | 认证守卫、旧链接重定向、四项主导航与页面错误边界 | 认证页面按路由使用 `React.lazy` 和 `Suspense` 分包，Library 按需加载 `CapturesSection` |
 | `src/pages/*`、`src/components/*` | `Login`、`Home`、`Practice`、`Library`、`Me`、`Learn`、`Review`、专项练习与 `LookupSheet` | `h-[100dvh]` 安全区避让、名动兼类独立共存渲染、零开发期/算法术语泄漏、遵守 `.unslop-anything/chart.md` |
 
