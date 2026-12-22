@@ -177,8 +177,8 @@ test('dictionary search reduces inflections and opens lookup sheet with corpus e
   const email = `e2e-dict-${Date.now()}@example.invalid`
   await registerViaUI(page, email, 'StrongPass123!', 'Dict Test')
 
-  await page.getByRole('link', { name: 'Content' }).click()
-  await expect(page).toHaveURL(/\/decks$/)
+  await page.getByRole('link', { name: 'Library' }).click()
+  await expect(page).toHaveURL(/\/library$/)
 
   await page.getByLabel('Look up Dutch word').fill('liepen')
   const matches = page.getByRole('list', { name: 'Dictionary matches' })
@@ -201,28 +201,48 @@ test('dictionary search reduces inflections and opens lookup sheet with corpus e
   errors.assertClean()
 })
 
+test('legacy links preserve saved views and preferences', async ({ page }) => {
+  const errors = watchErrors(page)
+  await registerViaUI(page, `e2e-links-${Date.now()}@example.invalid`, 'StrongPass123!', 'Links Test')
+  for (const [source, target, heading] of [
+    ['/decks?view=sentences', '/library?view=sentences', 'Sentences'],
+    ['/decks?tab=plan', '/me', 'Me'],
+    ['/stats?tab=preferences', '/me?tab=preferences', 'Preferences'],
+  ]) {
+    await page.goto(source)
+    await expect(page).toHaveURL(target)
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+  }
+  errors.assertClean()
+})
+
 test('responsive layouts render without horizontal overflow on mobile and desktop', async ({ page }) => {
   const errors = watchErrors(page)
   const email = `e2e-layout-${Date.now()}@example.invalid`
   await registerViaUI(page, email, 'StrongPass123!', 'Layout Test')
 
   const viewports = [
+    { width: 375, height: 812 },
     { width: 402, height: 874 },
     { width: 1280, height: 800 },
   ]
-  const routes = ['/', '/decks', '/stats']
+  const routes = ['/', '/practice', '/library', '/me']
 
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
     for (const route of routes) {
       await page.goto(route)
-      await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible()
+      const nav = page.getByRole('navigation', { name: 'Primary navigation' })
+      for (const label of ['Home', 'Practice', 'Library', 'Me']) {
+        await expect(nav.getByText(label, { exact: true })).toBeVisible()
+      }
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
       await page.waitForLoadState('networkidle')
-      const overflow = await page.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-      }))
-      expect(overflow.scrollWidth, `${route} at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(overflow.innerWidth + 1)
+      const overflow = await page.getByRole('main').evaluate(main => Math.max(
+        document.documentElement.scrollWidth - window.innerWidth,
+        main.scrollWidth - main.clientWidth,
+      ))
+      expect(overflow, `${route} at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(0)
     }
   }
 

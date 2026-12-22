@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { clearToken, getToken, onUnauthorized, setToken } from './api/client'
 import { audioPlayer } from './audio/player'
 import { AppShell } from './components/AppShell'
-import { AudioWalkPage } from './pages/AudioWalkPage'
-import { ArticleSprintPage } from './pages/ArticleSprintPage'
-import { DecksPage } from './pages/DecksPage'
-import { HomePage } from './pages/HomePage'
-import { LearnPage } from './pages/LearnPage'
-import { ReviewPage } from './pages/ReviewPage'
-import { SpellingPage } from './pages/SpellingPage'
-import { VerbPracticePage } from './pages/VerbPracticePage'
+import { FEATURE_MODULES } from './features/registry'
 import { LoginPage } from './pages/LoginPage'
-import { StatsPage } from './pages/StatsPage'
 import { setCacheUser } from './session/cache'
 import { clearLearnCheckpoint } from './session/learnCheckpoint'
 import { clearUserPackData } from './session/packStore'
@@ -46,6 +38,17 @@ function restoreSession() {
   setCacheUser(user?.id ?? null)
   setPreferencesUser(user?.id ?? null)
   return user
+}
+
+function LegacyDecksRedirect() {
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
+  return <Navigate to={params.get('tab') === 'plan' ? '/me' : '/library' + search} replace />
+}
+
+function LegacyStatsRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={'/me' + search} replace />
 }
 
 export default function App() {
@@ -92,15 +95,11 @@ export default function App() {
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onLogin={signIn} />} />
       <Route element={user ? <AppShell key={user.id} /> : <Navigate to="/login" replace />}>
-        <Route index element={<HomePage />} />
-        <Route path="decks" element={user && <DecksPage userId={user.id} />} />
-        <Route path="stats" element={user && <StatsPage user={user} onLogout={signOut} />} />
-        <Route path="learn" element={user && <LearnPage userId={user.id} />} />
-        <Route path="review" element={user && <ReviewPage userId={user.id} />} />
-        <Route path="practice/articles" element={user && <ArticleSprintPage userId={user.id} />} />
-        <Route path="practice/spelling" element={user && <SpellingPage userId={user.id} />} />
-        <Route path="practice/verbs" element={user && <VerbPracticePage userId={user.id} />} />
-        <Route path="practice/audio" element={user && <AudioWalkPage userId={user.id} />} />
+        {FEATURE_MODULES.map(({ id, routePath, Page }) => Page && (
+          <Route key={id} path={routePath} element={user && <Page user={user} userId={user.id} onLogout={signOut} />} />
+        ))}
+        <Route path="/decks" element={<LegacyDecksRedirect />} />
+        <Route path="/stats" element={<LegacyStatsRedirect />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

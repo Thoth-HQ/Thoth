@@ -424,11 +424,11 @@ it('skips both conflicting and already reviewed forgotten words and retains the 
   }
 })
 
-it('links to My Study when the requested review deck does not exist', async () => {
+it('links to Decks when the requested review deck does not exist', async () => {
   reply({}, 404)
   render(<MemoryRouter initialEntries={['/review?deck_id=999']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('Deck not found')
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/stats')
+  expect(screen.getByRole('link', { name: 'Back to Decks' })).toHaveAttribute('href', '/library?view=decks')
   expect(screen.queryByText('Retry')).toBeNull()
 })
 
@@ -575,7 +575,7 @@ it('runs weak review mode with allow_early, explicit limit, batch preference, an
   key(' ')
   click('Good')
   await screen.findByText('All weak words reviewed')
-  expect(screen.getByRole('link', { name: 'Back to My Study' })).toHaveAttribute('href', '/stats')
+  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(body(1)).toMatchObject({ word_id: 1, rating: 'good', allow_early: true })
   unmount()
 

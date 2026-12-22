@@ -100,9 +100,9 @@ function Dialog({ word, userId, onClose }: Props) {
         ) : !customDecks.length ? (
           <div className="flex flex-col items-center gap-3 py-6 text-center">
             <p className="text-sm text-[var(--ink-muted)]">No custom decks yet</p>
-            <Link to="/stats" onClick={close}
+            <Link to="/library?view=decks" onClick={close}
               className="inline-flex items-center rounded-pill bg-[var(--surface-terracotta-soft)] px-4 text-sm font-semibold text-[var(--accent-terracotta)]">
-              Create in My Study
+              Create in Library
             </Link>
           </div>
         ) : (

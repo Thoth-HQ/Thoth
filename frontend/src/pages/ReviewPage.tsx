@@ -141,7 +141,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
 
   if (session === null) return <section className="my-auto flex flex-col items-center gap-3">
     <h1 className="text-xl font-semibold">Deck not found</h1>
-    <Link to="/stats" className="inline-flex items-center underline">Back to My Study</Link>
+    <Link to="/library?view=decks" className="inline-flex items-center underline">Back to Decks</Link>
   </section>
   if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && (mode === 'weak' ? 'weak' : 'review')} /></>
 

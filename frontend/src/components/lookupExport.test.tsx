@@ -4,8 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setToken } from '../api/client'
 import { audioPlayer } from '../audio/player'
-import { DecksPage } from '../pages/DecksPage'
-import { StatsPage } from '../pages/StatsPage'
+import { LibraryPage } from '../pages/LibraryPage'
+import { MePage } from '../pages/MePage'
 import { setCacheUser } from '../session/cache'
 import { setExtrasUser } from '../session/extrasStore'
 import { setPreferencesUser } from '../session/preferences'
@@ -166,7 +166,7 @@ it('handles ExportSheet scopes, formats, download, empty scope, errors, and Esca
   expect(onClose).toHaveBeenCalledOnce()
 })
 
-it('searches dictionary inflections lazily, opens LookupSheet from matches and word rows, and preselects ExportSheet scope in Content', async () => {
+it('searches dictionary inflections lazily, opens LookupSheet from matches and word rows, and preselects ExportSheet scope in Library', async () => {
   reply({ items: [word], total: 1 })
   reply({
     query: 'liepen',
@@ -190,9 +190,9 @@ it('searches dictionary inflections lazily, opens LookupSheet from matches and w
   reply({ items: [], total: 0, page: 1, limit: 20 })
 
   render(
-    <MemoryRouter initialEntries={['/decks?tab=weak']}>
+    <MemoryRouter initialEntries={['/library?tab=weak']}>
       <Routes>
-        <Route path="/decks" element={<DecksPage userId={1} />} />
+        <Route path="/library" element={<LibraryPage userId={1} />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -232,14 +232,33 @@ it('searches dictionary inflections lazily, opens LookupSheet from matches and w
   expect(exportDialog.getByRole('button', { name: 'Weak' })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(exportDialog.getByLabelText('Close'))
 
-  fireEvent.click(screen.getByRole('button', { name: 'Notes' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Library' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Notes' }))
   await screen.findByText('No word notes yet')
   fireEvent.click(screen.getByRole('button', { name: 'Export data' }))
   const notesExport = within(await screen.findByRole('dialog'))
   expect(notesExport.getByRole('button', { name: 'Notes' })).toHaveAttribute('aria-pressed', 'true')
 })
 
-it('opens ExportSheet preselected to All from My Study account card without extra mount fetches', async () => {
+it('closes both lookup dialogs when creating a deck from the Library hub', async () => {
+  request.mockImplementation(async url => {
+    if (String(url).startsWith('/api/dictionary/search')) return Response.json({ items: [] })
+    if (url === '/api/decks') return Response.json({ decks: [deck] })
+    return Response.json({
+      query: 'huis', lemma: 'huis', in_words: true, word_id: 3, is_favorite: true,
+      article: 'het', poses: ['noun'], senses: word.senses, entries: [],
+    })
+  })
+  render(<MemoryRouter initialEntries={['/library']}><LibraryPage userId={1} /></MemoryRouter>)
+  fireEvent.change(screen.getByLabelText('Look up Dutch word'), { target: { value: 'huis' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Look up' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to deck' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'Create in Library' }))
+  await screen.findByRole('button', { name: 'New deck' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('opens ExportSheet preselected to All from Me without extra mount fetches', async () => {
   reply({
     checkins: [], streak_days: 0,
     totals: { learned: 0, mastered: 0, favorites: 0 },
@@ -247,9 +266,9 @@ it('opens ExportSheet preselected to All from My Study account card without extr
   })
 
   render(
-    <MemoryRouter initialEntries={['/stats']}>
+    <MemoryRouter initialEntries={['/me']}>
       <Routes>
-        <Route path="/stats" element={<StatsPage user={user} onLogout={vi.fn()} />} />
+        <Route path="/me" element={<MePage user={user} onLogout={vi.fn()} />} />
       </Routes>
     </MemoryRouter>,
   )

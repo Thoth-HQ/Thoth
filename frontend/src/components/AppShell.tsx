@@ -1,40 +1,48 @@
+import { Suspense } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { getRouteFeature, PRIMARY_NAV } from '../features/registry'
 import { Backdrop } from './Backdrop'
 import { ErrorBoundary } from './ErrorBoundary'
 import { Icon } from './Icons'
 
-const destinations = [['/', 'Learn', 'book'], ['/decks', 'Content', 'decks'], ['/stats', 'My Study', 'stats']] as const
-
 export function AppShell() {
   const { pathname } = useLocation()
-  const inSession = pathname === '/learn' || pathname === '/review' || pathname === '/practice/articles' ||
-    pathname === '/practice/spelling' || pathname === '/practice/verbs' || pathname === '/practice/audio'
-  const isPaper = pathname === '/decks' || pathname === '/stats'
+  const feature = getRouteFeature(pathname)
+  const inSession = feature?.inSession
+  const isPaper = feature?.surface === 'paper'
   return (
     <div lang="en" className={'safe-frame isolate flex h-[100dvh] flex-col md:flex-row' + (isPaper ? ' bg-[var(--bg-paper)]' : '')}>
-      {!isPaper && <Backdrop variant={pathname === '/' ? 'sharp' : 'soft'} />}
+      {!isPaper && <Backdrop variant={feature?.surface === 'glass-sharp' ? 'sharp' : 'soft'} />}
       <main key={pathname} className={inSession
         ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
         : 'min-h-0 min-w-0 flex-1 overflow-y-auto'}>
         <div className={inSession
           ? 'mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col px-4 pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:p-5'
-          : 'mx-auto flex min-h-full max-w-2xl flex-col gap-3 p-4 md:p-5'}>
+          : isPaper
+            ? 'mx-auto flex min-h-full flex-col gap-4 px-5 py-4 md:max-w-3xl md:px-8 md:py-7'
+            : 'mx-auto flex min-h-full max-w-2xl flex-col gap-3 p-4 md:p-5'}>
           <ErrorBoundary resetKey={pathname} variant="inline">
-            <Outlet />
+            <Suspense fallback={<div className="min-h-16" aria-hidden="true" />}>
+              <Outlet />
+            </Suspense>
           </ErrorBoundary>
         </div>
       </main>
       <nav aria-label="Primary navigation" className={(inSession ? 'hidden md:flex' : 'flex') +
+        ' shrink-0 justify-around border-t px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:order-first md:w-48 md:flex-col md:justify-start md:gap-1 md:border-t-0 md:border-r md:px-4 md:py-7 ' +
         (isPaper
-          ? ' shrink-0 justify-around border-t border-[var(--border-subtle)] bg-[var(--surface-card)]/90 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md md:border-t-0 md:border-r md:order-first md:w-44 md:flex-col md:justify-start md:gap-2 md:p-5 md:pb-5'
-          : ' shrink-0 justify-around border-t border-[var(--border-glass)] bg-[var(--surface-glass)] pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-lg md:border-t-0 md:border-r md:order-first md:w-44 md:flex-col md:justify-start md:gap-2 md:p-5 md:pb-5')}>
-        {destinations.map(([path, label, icon]) => (
-          <NavLink key={path} to={path} end className={({ isActive }) =>
-            'flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 py-1 text-sm transition-colors md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-sm md:px-3 md:text-base ' +
-            (isActive ? 'font-semibold text-[var(--ink)]' : 'text-[var(--ink-soft)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)]')
+          ? 'border-[var(--border-subtle)] bg-[var(--surface-card)]/90 backdrop-blur-md'
+          : 'border-[var(--border-glass)] bg-[var(--surface-glass)] backdrop-blur-lg')}>
+        <div className="hidden md:block px-3 pb-4 text-lg font-bold tracking-tight text-[var(--ink)]">Thoth</div>
+        {PRIMARY_NAV.map(({ section, path, label, icon, end }) => (
+          <NavLink key={section} to={path} end={end} className={({ isActive }) =>
+            'flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 transition-colors md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-sm md:px-3 ' +
+            (isActive || feature?.section === section
+              ? 'md:bg-[var(--surface-muted)] font-semibold text-[var(--ink)]'
+              : 'font-medium text-[var(--ink-soft)] hover:text-[var(--ink)] focus-visible:text-[var(--ink)]')
           }>
             <Icon name={icon} size={22} />
-            <span className="sr-only md:not-sr-only">{label}</span>
+            <span className="text-[11px] leading-tight md:text-sm">{label}</span>
           </NavLink>
         ))}
       </nav>

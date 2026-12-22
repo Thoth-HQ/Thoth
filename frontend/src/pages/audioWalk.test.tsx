@@ -79,6 +79,7 @@ it('plays learned playlist, controls speed, examples, loop, navigation, starring
   const { unmount } = render(<MemoryRouter><AudioWalkPage userId={1} /></MemoryRouter>)
 
   await screen.findByRole('heading', { name: 'fiets' })
+  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(request.mock.calls[0][0]).toBe('/api/words?filter=learned&page=1&limit=50')
   expect(screen.getByText('1 / 2')).toBeVisible()
   expect(screen.getByText('de')).toHaveClass('text-[var(--accent-noun)]')

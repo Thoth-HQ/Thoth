@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   deleteSentence, listSentences, listWordNotes, listWords, saveWordNote,
@@ -7,22 +7,25 @@ import {
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
 import { AudioStatus } from '../components/AudioStatus'
-import { CapturesSection } from '../components/CapturesSection'
 import { CorpusExamples, useCorpusFeed } from '../components/CorpusExamples'
+import { DecksSection } from '../components/DecksSection'
 import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { LookupSheet } from '../components/LookupSheet'
+import { PaperRow } from '../components/PaperRow'
 import { ArticlePill } from '../components/WordDetail'
 import { recordStudyMutation } from '../session/cache'
 import { removeSavedSentenceLocal, setWordNoteLocal } from '../session/extrasStore'
 import type { DictionarySearchItem, ExportScope, Word, WordListFilter } from '../types/api'
 
-const sections = [
-  ['words', 'Words'],
-  ['sentences', 'Sentences'],
-  ['notes', 'Notes'],
-  ['captures', 'Captures'],
+const CapturesSection = lazy(() => import('../components/CapturesSection').then(m => ({ default: m.CapturesSection })))
+
+const saved = [
+  ['words', 'Words', 'star'],
+  ['sentences', 'Sentences', 'quote'],
+  ['notes', 'Notes', 'note'],
+  ['captures', 'Captures', 'photo'],
 ] as const
 const tabs = [
   ['favorites', 'Favorites'],
@@ -39,7 +42,35 @@ const emptyMessages: Record<WordListFilter, string> = {
   mastered: 'No mastered words yet',
 }
 
-export function DecksPage({ userId }: { userId?: number } = {}) {
+function LibraryHub({ onPickPhoto }: { onPickPhoto: () => void }) {
+  const actionClass = 'paper-card flex min-h-[92px] flex-col items-start gap-3 rounded-md p-4 font-semibold'
+  return (
+    <div className="grid gap-4 md:grid-cols-2 md:items-start">
+      <div className="grid grid-cols-2 gap-2.5">
+        <button type="button" className={actionClass} onClick={onPickPhoto}>
+          <span className="text-[var(--accent-terracotta)]"><Icon name="camera" size={22} /></span>
+          Capture
+        </button>
+        <Link to="?view=decks" className={actionClass}>
+          <span className="text-[var(--accent-noun)]"><Icon name="decks" size={22} /></span>
+          Decks
+        </Link>
+      </div>
+      <section>
+        <h2 className="mb-2 px-1 text-[15px] font-semibold text-[var(--ink-muted)]">Saved</h2>
+        <div className="paper-card divide-y divide-[var(--border-subtle)] rounded-md">
+          {saved.map(([view, label, icon]) => (
+            <Link key={view} className="block" to={view === 'words' ? '?view=words&tab=favorites' : '?view=' + view}>
+              <PaperRow icon={icon} iconTone={view === 'words' ? 'text-[var(--accent-amber)]' : undefined} label={label} />
+            </Link>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+export function LibraryPage({ userId }: { userId: number }) {
   const [params, setParams] = useSearchParams()
   const [exportOpen, setExportOpen] = useState(false)
   const [lookupToken, setLookupToken] = useState('')
@@ -47,13 +78,18 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
   const [newCaptureFile, setNewCaptureFile] = useState<File | null>(null)
   const captureInputRef = useRef<HTMLInputElement>(null)
   const rawView = params.get('view')
-  const section = rawView === 'sentences' || rawView === 'notes' || rawView === 'captures' ? rawView : 'words'
-  const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'favorites'
+  const wordTab = tabs.find(([key]) => key === params.get('tab'))?.[0]
+  const savedView = saved.find(([key]) => key === rawView)
+  const section = rawView === 'decks' ? 'decks' : savedView?.[0] ?? (wordTab ? 'words' : null)
+  const title = section === 'decks' ? 'Decks' : savedView?.[1] ?? (wordTab ? 'Words' : 'Library')
+  const tab = wordTab ?? 'favorites'
   const rawPage = Number(params.get('page')) || 1
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
   const defaultExportScope: ExportScope = section === 'sentences' ? 'sentences' : section === 'notes' ? 'notes' : tab
 
   useEffect(() => {
+    setLookupToken('')
+    setExportOpen(false)
     if (section !== 'captures') setNewCaptureFile(null)
   }, [section])
 
@@ -61,7 +97,7 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
     setParams({ view: 'captures', page: String(value) })
   }, [setParams])
 
-  if (params.get('tab') === 'plan') return <Navigate to="/stats" replace />
+  if (params.get('tab') === 'plan') return <Navigate to="/me" replace />
 
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }
@@ -73,54 +109,56 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
     setParams({ tab: key })
   }
 
-  function changeSection(next: 'words' | 'sentences' | 'notes' | 'captures') {
-    if (next !== 'captures') setNewCaptureFile(null)
-    if (next === 'words') setParams({ tab })
-    else setParams({ view: next })
+  function pickPhoto() {
+    captureInputRef.current?.click()
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0] ?? null
+    const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) setNewCaptureFile(file)
+    if (!file) return
+    setNewCaptureFile(file)
+    if (section !== 'captures') setParams({ view: 'captures' })
   }
 
   return (
     <>
-      <div className="flex items-center justify-center gap-2 pt-1">
-        <div role="group" aria-label="Content sections" className="grid min-w-0 flex-1 max-w-md grid-cols-4 gap-0.5 rounded-pill bg-[var(--surface-muted)] p-1">
-          {sections.map(([key, label]) => (
-            <button key={key} type="button" aria-pressed={section === key} onClick={() => changeSection(key)}
-              className="rounded-pill px-1.5 text-xs text-[var(--ink-muted)] transition-colors sm:px-2.5 sm:text-sm aria-pressed:bg-[var(--surface-card)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-xs">
-              {label}
-            </button>
-          ))}
-        </div>
-        {section === 'captures' ? (
-          <button type="button" aria-label="New capture" onClick={() => captureInputRef.current?.click()}
-            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--action-primary)] text-white">
-            <Icon name="camera" size={18} />
-          </button>
-        ) : (
-          <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
-            className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-pill bg-[var(--surface-muted)] text-[var(--ink)]">
-            <Icon name="download" size={18} />
-          </button>
+      <header>
+        {section && (
+          <Link to="/library" aria-label="Back to Library" className="inline-flex min-h-[44px] items-center gap-1 font-medium">
+            <Icon name="back" size={18} /> Library
+          </Link>
         )}
-      </div>
-      {section === 'captures' && (
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+          {section === 'captures' ? (
+            <button type="button" aria-label="New capture" onClick={pickPhoto}
+              className="grid min-h-[44px] min-w-[44px] place-items-center rounded-pill bg-[var(--action-primary)] text-white">
+              <Icon name="camera" size={18} />
+            </button>
+          ) : section && section !== 'decks' && (
+            <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
+              className="grid min-h-[44px] min-w-[44px] place-items-center rounded-pill bg-[var(--surface-muted)]">
+              <Icon name="download" size={18} />
+            </button>
+          )}
+        </div>
+      </header>
+      {(!section || section === 'captures') && (
         <input ref={captureInputRef} type="file" accept="image/*" aria-label="Choose capture photo"
-          className="sr-only" onChange={handleFileChange} />
+          hidden onChange={handleFileChange} />
       )}
+      {(!section || section === 'words') && <DictionarySearchBar onLookup={setLookupToken} />}
+      {!section && <LibraryHub onPickPhoto={pickPhoto} />}
+      {section === 'decks' && <DecksSection userId={userId} />}
       {section === 'words' && (
         <>
-          <DictionarySearchBar onLookup={setLookupToken} />
           <div className="flex justify-center">
             <div role="tablist" aria-label="Word filters" className="grid w-full max-w-sm grid-cols-4 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
               {tabs.map(([key, label], index) => (
                 <button key={key} id={key} role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
                   aria-controls="content-panel" onKeyDown={event => move(event, index)} onClick={() => setParams({ tab: key })}
-                  className="rounded-pill px-2 text-sm text-[var(--ink-muted)] transition-colors aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
+                  className="rounded-pill px-1 text-xs text-[var(--ink-muted)] transition-colors sm:text-sm aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
                   {label}
                 </button>
               ))}
@@ -141,10 +179,11 @@ export function DecksPage({ userId }: { userId?: number } = {}) {
           changePage={value => setParams({ view: 'notes', page: String(value) })} />
       )}
       {section === 'captures' && (
-        <CapturesSection userId={userId} page={page} newFile={newCaptureFile}
-          onClearNewFile={() => setNewCaptureFile(null)}
-          onPickPhoto={() => captureInputRef.current?.click()}
-          changePage={changeCapturesPage} />
+        <Suspense fallback={<div className="min-h-16" aria-hidden="true" />}>
+          <CapturesSection userId={userId} page={page} newFile={newCaptureFile}
+            onClearNewFile={() => setNewCaptureFile(null)} onPickPhoto={pickPhoto}
+            changePage={changeCapturesPage} />
+        </Suspense>
       )}
       {lookupToken && (
         <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')}
@@ -202,19 +241,19 @@ function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }
 
   return (
     <div className="flex flex-col gap-2">
-      <form onSubmit={submit} className="paper-card flex items-center gap-2 rounded-md p-2">
-        <input type="search" aria-label="Look up Dutch word" placeholder="Look up any Dutch word"
+      <form onSubmit={submit} className="paper-card flex min-h-12 items-center rounded-md pr-2">
+        <button type="submit" aria-label="Look up"
+          className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-soft)]">
+          <Icon name="search" size={18} />
+        </button>
+        <input type="search" aria-label="Look up Dutch word" placeholder="Search words"
           value={query} onChange={event => handleInputChange(event.target.value)}
-          className="min-w-0 flex-1 rounded-sm bg-transparent px-2 py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
+          className="min-w-0 flex-1 rounded-sm bg-transparent py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
         {query && (
           <button type="button" onClick={clear} className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
             Clear
           </button>
         )}
-        <button type="submit" aria-label="Look up"
-          className="grid min-h-[44px] min-w-[44px] place-items-center rounded-sm bg-[var(--action-primary)] text-white">
-          <Icon name="search" size={18} />
-        </button>
       </form>
       {(searchError || results !== null) && (
         <section className="paper-card rounded-md px-4">

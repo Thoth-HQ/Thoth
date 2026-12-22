@@ -57,9 +57,10 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
 
   render(<MemoryRouter><SpellingPage userId={1} /></MemoryRouter>)
   await screen.findByText('bicycle')
+  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(request.mock.calls[0][0]).toBe('/api/practice/spelling?limit=15')
   expect(screen.queryByText('fiets')).toBeNull()
-  expect(audioPlayer.play).toHaveBeenCalledWith('/audio/fiets.mp3')
+  await waitFor(() => expect(audioPlayer.play).toHaveBeenCalledWith('/audio/fiets.mp3'))
 
   fireEvent.click(screen.getByRole('button', { name: 'Play audio' }))
   expect(audioPlayer.play).toHaveBeenCalledTimes(2)

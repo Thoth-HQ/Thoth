@@ -35,7 +35,7 @@ export function HomePage() {
     <section aria-label="Today's study" aria-busy={!data && !failed}
       className="flex flex-1 flex-col items-center gap-4 pb-2 pt-4 md:py-8">
       <div className="my-auto flex w-full flex-col items-center gap-3 py-6">
-        <Link to="/stats" aria-label="Open My Study"
+        <Link to="/me" aria-label="Open Me"
           className="frost frost-strong flex min-h-40 min-w-40 max-w-full flex-col items-center justify-center gap-1.5 rounded-lg p-5 text-center wrap-anywhere">
           <Icon name="calendar" size={28} />
           {data ? <>

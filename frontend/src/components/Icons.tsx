@@ -1,4 +1,11 @@
 const paths = {
+  home: 'M3.5 10.5 12 4l8.5 6.5V19a1 1 0 0 1-1 1H15v-5.5H9V20H4.5a1 1 0 0 1-1-1Z',
+  practice: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-4a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-4.2a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6Z',
+  library: 'M4.5 4h4v16h-4ZM10.5 4h4v16h-4ZM16.6 5.2l3.1-.8 2.8 14.9-3.1.8Z',
+  me: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5a7.5 7.5 0 0 1 15 0',
+  chevronRight: 'm9.5 6 6 6-6 6',
+  quote: 'M5 6h14M5 11h14M5 16h9',
+  sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
   book: 'M22 10v6M2 10l10-5 10 5-10 5-10-5ZM6 12v5c3 2.5 9 2.5 12 0v-5',
   decks: 'M4 8h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM7 4h10M9 13h6',
   stats: 'M4 18V6m0 12h16M8 14l3-4 4 3 4-5',
@@ -30,7 +37,9 @@ const paths = {
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3',
 }
 
-export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {
+export type IconName = keyof typeof paths
+
+export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

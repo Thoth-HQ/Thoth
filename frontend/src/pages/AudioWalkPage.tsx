@@ -184,7 +184,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
   return (
     <>
       <header className="flex shrink-0 items-center justify-between gap-2 py-2">
-        <Link to="/stats" aria-label="Back to My Study" className="grid min-h-[44px] min-w-[44px] place-items-center">
+        <Link to="/practice" aria-label="Back to Practice" className="grid min-h-[44px] min-w-[44px] place-items-center">
           <Icon name="back" size={22} />
         </Link>
         <span className="text-sm font-semibold tabular-nums">

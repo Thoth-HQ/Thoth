@@ -7,7 +7,8 @@ Visits: on
 ## Top tasks
 1. Learn new vocabulary in a three-dot session (`/` → `/learn`).
 2. Review words due under FSRS (`/` → `/review`).
-3. Select a deck, browse saved words and check study statistics (`/decks`, `/stats`).
+3. Practice targeted drills (`/practice` → `/practice/{articles,spelling,verbs,audio}`, `/review?mode=weak`).
+4. Look up Dutch words, capture photos, switch decks and browse saved items (`/library`). Check statistics and preferences (`/me`).
 
 ## Users and context
 Dutch learners (CEFR A0–C2) study one-handed on mobile during short breaks or on desktop web.
@@ -15,7 +16,7 @@ Dutch learners (CEFR A0–C2) study one-handed on mobile during short breaks or 
 ## Brand
 - Color: `frontend/src/styles/tokens.css` defines canvas #f2dfe3, warm paper #f6f5f4, ink #1a1a1e, muted #4a4a52, soft #63636c, white glass at 68% and 86%, white borders at 72%, veil #f6eef0 at 72%, teal #10b981, teal ink #047857, terracotta #d95d28, noun #1d4ed8, amber #b45309 and bar #f59e0b, danger #b91c1c and bar #ef4444, primary action #1f2229.
 - Type: All screens use -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif at weights 400, 500, 600 and 700.
-- Keep: Full-bleed Dutch sunrise painting (`/wallpapers/dutch-dawn.png`) with light frosted glass surfaces, a vertical three-dot mastery indicator with accessible text for stages 0–3, the inline Delft-blue `de` article pill (`rgba(29, 78, 216, 0.10)` fill, `#1d4ed8` text, pill corners) placed beside the Dutch headword, and calm warm paper (`#f6f5f4`) grouped white cards (`#ffffff`) for `My Study`, `Content`, and `Preferences`.
+- Keep: Full-bleed Dutch sunrise painting (`/wallpapers/dutch-dawn.png`) with light frosted glass surfaces, a vertical three-dot mastery indicator with accessible text for stages 0–3, the inline Delft-blue `de` article pill (`rgba(29, 78, 216, 0.10)` fill, `#1d4ed8` text, pill corners) placed beside the Dutch headword, and calm warm paper (`#f6f5f4`) grouped white cards (`#ffffff`) for `Practice`, `Library`, and `Me`. Primary navigation uses four always-visible one-word English labels (`Home`, `Practice`, `Library`, `Me`) on the mobile bottom bar and desktop left sidebar.
 - Style: none
 
 ## Accepted
@@ -30,7 +31,7 @@ Dutch learners (CEFR A0–C2) study one-handed on mobile during short breaks or 
 - **Home screen cleanliness**: Keep the upper sunrise sky unobstructed above the centered `Check in` card; never place CEFR/level pills (such as `B1–B2`) or status chips in top corners; keep `Learn` and `Review` cards to label + count only.
 - **Learn screen flow**: Never add synthetic mode/stage switcher bars (`Quiz / Context / Detail`); progress through natural study interactions only. Retain the inline Delft-blue `de` article pill beside the Dutch headword.
 - **Preferences cleanliness**: Do not include a `Language level` or `definition mode` selector block.
-- **Frontend design ownership**: All frontend UI design, layout polish, and visual/UX optimization must be performed directly by **Gemini (Antigravity)** referencing the existing implemented screens and `.agents/skills/unslop-anything/`; never delegate frontend UI design or UI optimization to Codex.
+- **Frontend design ownership**: All frontend UI design, layout polish, and visual/UX optimization must be performed directly by **Gemini or Claude (Antigravity)** referencing the existing implemented screens and `.agents/skills/unslop-anything/`; never delegate frontend UI design or UI optimization to Codex.
 
 ## Visual References
 - Approved concept layout, airy spacing, English UI copy, inline `de` article pill, and grouped paper panels:

@@ -80,6 +80,7 @@ it('drills Dutch verb tenses, hides syllable breaks until answer, renders paradi
 
   // Item 0 with Math.random() = 0 in Fisher-Yates draws past_participle first from the 6-slot schedule.
   await screen.findByRole('heading', { name: 'opbellen' })
+  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(request.mock.calls[0][0]).toBe('/api/practice/verbs?limit=15')
   expect(screen.queryByText('op·bel·len')).toBeNull()
   expect(screen.getByText('Participle')).toBeVisible()

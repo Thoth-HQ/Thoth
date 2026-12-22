@@ -44,8 +44,8 @@ function RemoteSpelling({ userId, onPlayAgain }: { userId: number; onPlayAgain: 
     return (
       <section className="my-auto flex flex-col items-center gap-3">
         <LoadState failed={failed} retry={retry} />
-        <Link to="/stats" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">
-          Back to My Study
+        <Link to="/practice" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">
+          Back to Practice
         </Link>
       </section>
     )
@@ -198,7 +198,7 @@ function SpellingSession({ userId, items, onPlayAgain }: { userId: number; items
     return (
       <section className="my-auto flex flex-col items-center gap-3">
         <h1 className="text-xl font-semibold">No spelling cards yet</h1>
-        <Link to="/stats" className="text-sm font-medium text-[var(--ink-muted)] underline">Back to My Study</Link>
+        <Link to="/practice" className="text-sm font-medium text-[var(--ink-muted)] underline">Back to Practice</Link>
       </section>
     )
   }
@@ -208,7 +208,7 @@ function SpellingSession({ userId, items, onPlayAgain }: { userId: number; items
     return (
       <>
         <header className="flex shrink-0 items-center justify-between gap-2 py-2">
-          <Link to="/stats" aria-label="Back to My Study" className="grid min-h-[44px] min-w-[44px] place-items-center">
+          <Link to="/practice" aria-label="Back to Practice" className="grid min-h-[44px] min-w-[44px] place-items-center">
             <Icon name="back" size={22} />
           </Link>
           <span className="text-sm font-semibold">Spelling</span>
@@ -269,8 +269,8 @@ function SpellingSession({ userId, items, onPlayAgain }: { userId: number; items
         </div>
         <footer className="flex shrink-0 flex-col gap-2 py-2">
           <button type="button" className={primary + ' w-full'} onClick={onPlayAgain}>Play again</button>
-          <Link to="/stats" className="inline-flex min-h-[44px] items-center justify-center text-sm font-medium text-[var(--ink-muted)] underline">
-            Back to My Study
+          <Link to="/practice" className="inline-flex min-h-[44px] items-center justify-center text-sm font-medium text-[var(--ink-muted)] underline">
+            Back to Practice
           </Link>
         </footer>
       </>
@@ -285,7 +285,7 @@ function SpellingSession({ userId, items, onPlayAgain }: { userId: number; items
   return (
     <>
       <header className="flex shrink-0 items-center justify-between gap-2 py-2">
-        <Link to="/stats" aria-label="Back to My Study" className="grid min-h-[44px] min-w-[44px] place-items-center">
+        <Link to="/practice" aria-label="Back to Practice" className="grid min-h-[44px] min-w-[44px] place-items-center">
           <Icon name="back" size={22} />
         </Link>
         <span className="text-sm font-semibold tabular-nums">{index + 1} / {items.length}</span>
