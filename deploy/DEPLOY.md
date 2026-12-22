@@ -25,8 +25,14 @@ chmod 600 .env
 
 ## 3. 首次部署
 
+`thoth-backend` 以非 root 用户 `10001:10001` 运行，启用 `read_only: true`（仅挂载 `/tmp` tmpfs）、`cap_drop: [ALL]` 与 `no-new-privileges:true`；`thoth-caddy` 启用 `no-new-privileges:true`。首次启动前确保可写卷目录属主为 `10001:10001`（若无宿主机 `sudo`，可用临时容器调整属主）：
+
 ```bash
 mkdir -p data/pgdata data/audio/lookup data/backups data/captures data/packs
+chown -R 10001:10001 data/captures data/audio/lookup && chmod 0700 data/captures && chmod 0755 data/audio/lookup
+# 或通过临时容器设置（免宿主机 sudo）：
+# docker run --rm --user 0:0 -v "$PWD/data/captures:/data/captures" -v "$PWD/data/audio:/data/audio" alpine:3.24 \
+#   sh -ec 'mkdir -p /data/audio/lookup && chmod 0700 /data/captures && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/captures /data/audio/lookup'
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
@@ -147,6 +153,8 @@ SQL
   test -d "$restore/captures"
   if [[ -d data/captures ]]; then mv data/captures "$restore/previous"; fi
   mv "$restore/captures" data/captures
+  docker run --rm --user 0:0 -v "$PWD/data/captures:/data/captures" alpine:3.24 \
+    sh -ec 'chmod 0700 /data/captures && chown -R 10001:10001 /data/captures'
 )
 ```
 
@@ -168,9 +176,26 @@ python3 scripts/build_packs.py --output-dir data/packs
 
 核对 `manifest.json` 中的 `deck_id`、`content_version` 与目标库一致。
 
+### 5.2 异地加密备份（可选）
+
+`deploy/backup.sh` 默认仅写入本地 `data/backups/`。在 `.env` 或环境变量中设置 `BACKUP_OFFSITE_REMOTE` 后（例如基于 Cloudflare R2 或 Backblaze B2 配置的 `rclone` `crypt` 远端 `thoth-crypt:backups`），本地归档校验完成后会自动上传数据库 `.dump` 与当次生成的照片 `.tar.gz`，并按 `BACKUP_OFFSITE_KEEP_DAYS`（默认同 `KEEP_DAYS`）仅清理匹配 `thoth_*.dump` 与 `thoth_captures_*.tar.gz` 的过期远端文件。可通过 `RCLONE_CONFIG` 指定配置文件路径。
+
+启用异地同步且写入 `METRICS_DIR` 时，`thoth_backup.prom` 额外输出 `thoth_backup_offsite_last_success_timestamp_seconds` 与 `thoth_backup_offsite_duration_seconds`。
+
+### 5.3 隔离恢复演练与 RTO 验证
+
+`deploy/restore_drill.sh` 在 `--network none` 的临时 PostgreSQL 16 容器中验证备份可恢复性与端到端耗时（RTO），不接触宿主机数据库或 `.env`，退出时自动清理容器与临时目录：
+
+```bash
+deploy/restore_drill.sh --dump data/backups/thoth_YYYYMMDD_HHMMSS.dump --min-users 1 --min-words 20
+deploy/restore_drill.sh --json --metrics-dir data/metrics
+```
+
+脚本按顺序执行：`pg_restore --list`、`pg_restore --single-transaction --no-owner --no-privileges`、17 张核心表存在性校验、`NOT convalidated` 约束归零校验、已验证外键计数（≥15）及关键表行数统计；若存在同时间戳 `thoth_captures_*.tar.gz`，则解压并逐条核对 `user_captures` 记录对应的非空文件。数据库存在非空 `image_path` 但缺少照片归档时会失败（可通过 `--allow-missing-captures` 显式放行）。支持 `--captures`、`--postgres-image` 与 `--json`；指定 `--metrics-dir` 时原子写入 `thoth_restore_drill.prom`（`thoth_restore_drill_last_success_timestamp_seconds`、`thoth_restore_drill_rto_seconds`、`thoth_restore_drill_dump_bytes`）。
+
 ## 6. 升级
 
-升级前执行 `deploy/backup.sh`，记录当前版本。源码部署和镜像部署均须同步本版本的 `deploy/docker-compose.yml`、`deploy/backup.sh` 与 `scripts/sync_public.sh`，执行 `mkdir -p data/captures data/packs`，确认后端挂载照片目录。镜像更新不会替换宿主机上的编排文件。更新源码后本地重建。
+升级前执行 `deploy/backup.sh`，记录当前版本。源码部署和镜像部署均须同步本版本的 `deploy/docker-compose.yml`、`deploy/backup.sh`、`deploy/restore_drill.sh`、`deploy/remote_deploy.sh` 与 `scripts/sync_public.sh`，执行 `mkdir -p data/captures data/audio/lookup data/packs`，确认后端挂载照片目录。首次切换至非 root `10001:10001` 运行前，必须迁移既有 `data/captures` 与 `data/audio/lookup` 属主至 `10001:10001`（自动部署会在 `deploy/remote_deploy.sh` 中执行该预检；手动升级按第 3 节命令执行）。镜像更新不会替换宿主机上的编排文件。更新源码后本地重建。
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
@@ -229,11 +254,19 @@ ssh-copy-id -i ~/.ssh/thoth_deploy.pub -p "${DEPLOY_PORT:-22}" \
   -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/thoth_known_hosts" deploy@example.com
 ```
 
-### 7.3 验证与回滚
+### 7.3 验证与自动回滚
 
-Deploy 串行执行。SSH 会话记录旧镜像引用，先拉取两个目标镜像。拉取失败时保留原配置和容器。拉取成功后原子更新 `.env` 中的两个镜像引用，执行 `up -d --no-build`。每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。启动或探活失败时输出容器状态。有 `jq` 时从后端最近 40 行中提取最多 15 条脱敏生命周期日志。详细日志仅通过 SSH 在 VPS 查看。回滚需手动执行。
+Deploy 串行执行，通过 `deploy/remote_deploy.sh` 完成远端发布：
 
-回滚前确认旧版与当前数据库结构兼容。在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`，仅填写标签。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
+1. 记录并快照当前 `.env` 中的 `THOTH_BACKEND_IMAGE` 与 `THOTH_WEB_IMAGE`。
+2. 仅通过内联环境变量拉取两个目标镜像（不 `export` 到 Shell，避免覆盖回滚时的 `.env`）。拉取失败时保留原配置和容器。
+3. 使用目标后端镜像的临时容器将 `data/captures`（`0700`）与 `data/audio/lookup`（`0755`）属主预检迁移至 `10001:10001`。
+4. 原子更新 `.env` 中的镜像引用，清除环境变量后执行 `up -d --no-build`。
+5. 每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。
+
+启动或探活失败时，先输出容器状态和脱敏生命周期日志（有 `jq` 时从后端最近 40 行中提取最多 15 条，完整日志仅通过 SSH 在 VPS 查看）。若快照中存在非空且不同于目标版本的旧镜像引用，脚本会自动将 `.env` 原子恢复至快照，执行 `up -d --no-build thoth-backend thoth-caddy` 并再次探活确认旧版本健康状态；无论自动回滚是否成功，Deploy 工作流均以退出码 `1` 标记本次发布失败。
+
+手动回滚或重放仍可用：确认旧版与当前数据库结构兼容后，在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`（仅填写标签）。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
 
 离线 ETL（`scripts/enrich_words.py`、`scripts/generate_tts.py`）和 Phase 5 公共表及音频同步（`scripts/sync_public.sh`、`rsync`）均为手动操作，排除在 CI/CD 之外。
 

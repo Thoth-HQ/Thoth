@@ -53,6 +53,8 @@ jobs:
           done
       - run: CGO_ENABLED=0 go build ./...
       - run: go vet ./...
+      - name: Vulnerability scan (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Run race tests and reject skips
         env:
           DATABASE_URL: postgres://thoth:thoth_ci_test@127.0.0.1:5432/thoth?sslmode=disable
@@ -94,7 +96,15 @@ jobs:
       - name: Validate Compose configurations
         run: |
           set -o pipefail
-          docker compose -f deploy/docker-compose.yml config >/dev/null
+          docker compose -f deploy/docker-compose.yml config --format json |
+            jq -e '
+              .services["thoth-backend"].user == "10001:10001" and
+              .services["thoth-backend"].read_only == true and
+              ((.services["thoth-backend"].cap_drop // []) | index("ALL") != null) and
+              ((.services["thoth-backend"].security_opt // []) | index("no-new-privileges:true") != null) and
+              ((.services["thoth-backend"].tmpfs // []) | length >= 1) and
+              ((.services["thoth-caddy"].security_opt // []) | index("no-new-privileges:true") != null)
+            '
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml config --format json |
             jq -e '
               .services["thoth-caddy"].environment.DOMAIN == ":80" and
@@ -173,8 +183,12 @@ jobs:
             [[ $? == 1 && "$error" == *"TELEGRAM_CHAT_ID must be"* ]]
             echo "Rejected invalid TELEGRAM_CHAT_ID"
           fi
-      - name: Validate backup script
-        run: bash -n deploy/backup.sh && test -x deploy/backup.sh
+      - name: Validate deploy scripts
+        run: |
+          for script in deploy/backup.sh deploy/restore_drill.sh deploy/remote_deploy.sh; do
+            bash -n "$script"
+            test -x "$script"
+          done
       - name: Build backend image
         uses: docker/build-push-action@v6
         with:
@@ -182,8 +196,15 @@ jobs:
           file: deploy/Dockerfile
           target: backend
           push: false
+          load: true
+          tags: thoth-backend:ci
           cache-from: type=gha,scope=backend
           cache-to: type=gha,scope=backend,mode=max
+      - name: Verify backend non-root user
+        run: |
+          test "$(docker inspect --format '{{.Config.User}}' thoth-backend:ci)" = "10001:10001"
+          test "$(docker run --rm --entrypoint id thoth-backend:ci -u)" = "10001"
+          test "$(docker run --rm --entrypoint id thoth-backend:ci -g)" = "10001"
       - name: Build web image
         uses: docker/build-push-action@v6
         with:
@@ -197,6 +218,45 @@ jobs:
           cache-to: type=gha,scope=web,mode=max
       - name: Validate Caddy configuration
         run: docker run --rm -e DOMAIN=:80 --entrypoint caddy thoth-web:ci validate --config /etc/caddy/Caddyfile
+      - name: Scan container images (Trivy)
+        run: |
+          set -euo pipefail
+          trivy=(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --scanners vuln --ignore-unfixed --no-progress)
+          "${trivy[@]}" --severity CRITICAL,HIGH --exit-code 1 thoth-backend:ci
+          "${trivy[@]}" --severity CRITICAL --exit-code 1 thoth-web:ci
+          "${trivy[@]}" --severity HIGH --exit-code 0 thoth-web:ci
+      - name: Run isolated restore drill smoke test
+        run: |
+          set -euo pipefail
+          seed_cid="thoth-drill-seed-$$"
+          tmp_dir=$(mktemp -d)
+          cleanup() {
+            docker rm -f "$seed_cid" >/dev/null 2>&1 || true
+            rm -rf -- "$tmp_dir"
+          }
+          trap cleanup EXIT
+          docker run -d --rm --name "$seed_cid" --network none \
+            -e POSTGRES_USER=thoth -e POSTGRES_PASSWORD=thoth_ci_test -e POSTGRES_DB=thoth \
+            postgres:16-alpine >/dev/null
+          for ((i=1; i<=30; i++)); do
+            if docker exec "$seed_cid" psql -XAt -h 127.0.0.1 -U thoth -d thoth -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -i "$seed_cid" psql -v ON_ERROR_STOP=1 -U thoth -d thoth \
+            -c 'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' >/dev/null
+          export LC_ALL=C
+          for file in backend/internal/db/migrations/*.sql; do
+            version=$(basename "$file")
+            docker exec -i "$seed_cid" psql -v ON_ERROR_STOP=1 -U thoth -d thoth < "$file" >/dev/null
+            docker exec -i "$seed_cid" psql -v ON_ERROR_STOP=1 -U thoth -d thoth \
+              -c "INSERT INTO schema_migrations(version) VALUES ('$version') ON CONFLICT DO NOTHING;" >/dev/null
+          done
+          docker exec -i "$seed_cid" psql -v ON_ERROR_STOP=1 -U thoth -d thoth < backend/internal/db/testdata/ci_seed.sql >/dev/null
+          dump="$tmp_dir/thoth_ci.dump"
+          docker exec "$seed_cid" pg_dump -U thoth -d thoth -Fc > "$dump"
+          docker rm -f "$seed_cid" >/dev/null
+          deploy/restore_drill.sh --dump "$dump" --min-users 0 --min-words 20 --json |
+            jq -e '.status == "PASS" and .invalid_constraints == 0 and .fk_constraints_validated >= 15'
 
   e2e:
     runs-on: ubuntu-latest
