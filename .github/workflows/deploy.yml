@@ -204,7 +204,28 @@ jobs:
           tmp_env=""
           diagnostics() {
             compose ps || true
-            compose logs --tail=40 thoth-backend || true
+            local backend
+            backend=$(compose ps -aq thoth-backend) || return 0
+            [[ -n "$backend" ]] || return 0
+            docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} RestartCount={{.RestartCount}} Health.Status={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$backend" || true
+            if command -v jq >/dev/null 2>&1; then
+              docker logs --tail=40 "$backend" 2>&1 |
+                jq -Rc '
+                  fromjson? | objects |
+                  select((.msg // "") != "http_request" and (.msg // "") != "auth rejected" and
+                         (.msg // "") != "rate limit exceeded" and .user_id == null and
+                         .client_ip == null and .request_id == null) |
+                  select(.msg | IN("config loaded", "server starting", "database pool opening",
+                    "database pool ready", "database ready", "migration applied", "migration already applied",
+                    "migrations complete", "seed admin ensured", "capture file cleanup pending",
+                    "pending capture deletes drained", "server listening", "metrics server listening",
+                    "metrics server failed to bind", "metrics server stopped", "server shutdown started",
+                    "server stopped", "server failed")) |
+                  {time, level, msg, error_kind, sqlstate, version, addr}
+                ' | tail -n 15 || true
+            else
+              echo "Inspect backend logs via SSH on the VPS (jq unavailable)."
+            fi
           }
           compose up -d --no-build || { diagnostics; exit 1; }
 

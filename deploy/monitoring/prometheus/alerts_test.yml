@@ -1,0 +1,127 @@
+rule_files: [alerts.yml]
+evaluation_interval: 30s
+
+tests:
+  - name: idle API
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="5xx"}'
+        values: '0x20'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: one error in two requests
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="5xx"}'
+        values: '0x9 1x10'
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="2xx"}'
+        values: '0x9 1x10'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: two errors in thirty requests
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="5xx"}'
+        values: '0x9 2x10'
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="2xx"}'
+        values: '0x9 28x10'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: three errors below the traffic floor
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="5xx"}'
+        values: '0x9 3x10'
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="2xx"}'
+        values: '0x9 16x10'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: health failures only
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/health",status_class="5xx"}'
+        values: '0+2x20'
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="2xx"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: three errors in twenty requests then recovery at five percent
+    interval: 30s
+    input_series:
+      - series: 'thoth_http_requests_total{route="/api/home",status_class="5xx"}'
+        values: '0x9 3x10'
+      - series: 'thoth_http_requests_total{route="/api/lookup",status_class="2xx"}'
+        values: '0x9 17x5 57x4'
+      - series: 'thoth_http_requests_total{route="/api/health",status_class="2xx"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - { eval_time: 6m30s, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+      - eval_time: 7m
+        alertname: ThothBackendHigh5xxRate
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: More than 5% of API responses are server errors (>= 3 errors across >= 20 requests in 10m)
+      - { eval_time: 8m, alertname: ThothBackendHigh5xxRate, exp_alerts: [] }
+
+  - name: backend unreachable then restored
+    interval: 30s
+    input_series:
+      - series: 'up{job="thoth-backend"}'
+        values: '0 0 0 1'
+    alert_rule_test:
+      - { eval_time: 30s, alertname: ThothBackendDown, exp_alerts: [] }
+      - eval_time: 1m
+        alertname: ThothBackendDown
+        exp_alerts:
+          - exp_labels: { job: thoth-backend, severity: critical }
+            exp_annotations:
+              summary: Backend metrics unreachable for one minute
+      - { eval_time: 1m30s, alertname: ThothBackendDown, exp_alerts: [] }
+
+  - name: missing backup metric
+    interval: 30s
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ThothBackupStale
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Backup metrics missing or last success older than 26 hours
+
+  - name: backup older than 26 hours then fresh
+    interval: 30s
+    input_series:
+      - series: thoth_backup_last_success_timestamp_seconds
+        values: '-93601x10 330x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ThothBackupStale
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Backup metrics missing or last success older than 26 hours
+      - { eval_time: 10m, alertname: ThothBackupStale, exp_alerts: [] }
+
+  - name: pool saturation then recovery
+    interval: 30s
+    input_series:
+      - series: thoth_db_pool_max_conns
+        values: '100x22'
+      - series: thoth_db_pool_acquired_conns
+        values: '91x10 90 89x10'
+    alert_rule_test:
+      - { eval_time: 4m30s, alertname: ThothDBPoolSaturation, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: ThothDBPoolSaturation
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: More than 90% of database connections are acquired
+      - { eval_time: 5m30s, alertname: ThothDBPoolSaturation, exp_alerts: [] }
+      - { eval_time: 11m, alertname: ThothDBPoolSaturation, exp_alerts: [] }

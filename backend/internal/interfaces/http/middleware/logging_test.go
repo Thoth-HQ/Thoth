@@ -2,8 +2,10 @@ package interfaceshttpmiddleware
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +15,16 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"thoth/backend/internal/infra/logging"
 )
 
+var requestIDPattern = regexp.MustCompile("^[0-9a-f]{24}$")
+
 func TestRequestIDs(t *testing.T) {
-	for _, id := range []string{"", "A-1._", strings.Repeat("X", 64), strings.Repeat("y", 65), "bad id", "/", "x\ny", "é"} {
+	seen := map[string]bool{}
+	for _, id := range []string{"", "A-1._", "A-1._", strings.Repeat("a", 24), strings.Repeat("X", 64), strings.Repeat("y", 65), "bad id", "/", "x\ny", "é"} {
 		req := httptest.NewRequest("GET", "/", nil)
 		if id != "" {
 			req.Header.Set("X-Request-Id", id)
@@ -29,13 +35,10 @@ func TestRequestIDs(t *testing.T) {
 			if !ok || got != w.Header().Get("X-Request-Id") {
 				t.Fatal("header and context differ")
 			}
-			if id == "A-1._" || id == strings.Repeat("X", 64) {
-				if got != id {
-					t.Fatal("valid id rejected")
-				}
-			} else if !regexp.MustCompile("^[0-9a-f]{24}$").MatchString(got) {
-				t.Fatal("invalid id accepted")
+			if !requestIDPattern.MatchString(got) || got == id || seen[got] {
+				t.Fatal("expected fresh server request ID")
 			}
+			seen[got] = true
 		})).ServeHTTP(w, req)
 	}
 }
@@ -51,7 +54,7 @@ func TestAccessLog(t *testing.T) {
 				t.Fatal("missing Unwrap")
 			}
 			RecordError(r.Context(), nil)
-			RecordError(r.Context(), errors.New("first"))
+			RecordError(r.Context(), context.DeadlineExceeded)
 			var group sync.WaitGroup
 			for range 4 {
 				group.Go(func() { RecordUserID(r.Context(), 73); RecordError(r.Context(), errors.New("later")) })
@@ -64,8 +67,14 @@ func TestAccessLog(t *testing.T) {
 			w.WriteHeader(404)
 		})
 		req := httptest.NewRequest("GET", "/items/secret?key=private", nil)
-		req.Header.Set("X-Request-Id", "abc")
-		r.ServeHTTP(httptest.NewRecorder(), req)
+		req.Header.Set("X-Request-Id", "forged-trace")
+		req.Header.Set("Authorization", "Bearer hidden-token")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		id := w.Header().Get("X-Request-Id")
+		if !requestIDPattern.MatchString(id) || strings.Contains(buf.String(), "forged-trace") || strings.Contains(buf.String(), "hidden-token") {
+			t.Fatal("invalid request ID or exposed headers")
+		}
 		var m map[string]any
 		level := "INFO"
 		if status >= 500 {
@@ -74,11 +83,50 @@ func TestAccessLog(t *testing.T) {
 			level = "WARN"
 		}
 		if json.Unmarshal(buf.Bytes(), &m) != nil || m["level"] != level || m["msg"] != "http_request" || m["route"] != "/items/{id}" || m["bytes"] != float64(4) || m["status"] != float64(status) ||
-			m["user_id"] != float64(73) || m["request_id"] != "abc" || strings.Count(buf.String(), "request_id") != 1 || strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "secret") {
+			m["user_id"] != float64(73) || m["request_id"] != id || strings.Count(buf.String(), "request_id") != 1 || strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "secret") {
 			t.Fatal(buf.String())
 		}
-		if (m["client_ip"] != nil) != (status == 401 || status == 403 || status == 429) || (m["err"] == "first") != (status >= 500) {
+		if (m["client_ip"] != nil) != (status == 401 || status == 403 || status == 429) || m["err"] != nil || (m["error_kind"] == "timeout") != (status >= 500) {
 			t.Fatal(m)
+		}
+	}
+}
+
+func TestServerErrorPrivacy(t *testing.T) {
+	const secret = "postgres://user:secret@host"
+	for _, tc := range []struct {
+		err   error
+		kind  string
+		state any
+	}{
+		{nil, "internal_error", nil},
+		{errors.New(secret), "internal_error", nil},
+		{fmt.Errorf("%s: %w", secret, context.Canceled), "canceled", nil},
+		{fmt.Errorf("%s: %w", secret, context.DeadlineExceeded), "timeout", nil},
+		{fmt.Errorf("query: %w", &pgconn.PgError{Code: "42P01", Message: secret, Detail: "raw-param"}), "sql_error", "42P01"},
+		{&pgconn.PgError{Code: "42p01", Message: secret}, "internal_error", nil},
+		{&pgconn.PgError{Code: "23505-secret"}, "internal_error", nil},
+	} {
+		var out bytes.Buffer
+		logger := infralogging.New(&out, slog.LevelError, "json")
+		handler := RequestID(AccessLog(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			RecordError(r.Context(), tc.err)
+			RecordUserID(r.Context(), 73)
+			w.WriteHeader(500)
+		})))
+		req := httptest.NewRequest("GET", "/?key=private", nil)
+		req.Header.Set("Authorization", "Bearer hidden-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var m map[string]any
+		if json.Unmarshal(out.Bytes(), &m) != nil || m["error_kind"] != tc.kind || m["sqlstate"] != tc.state ||
+			m["request_id"] != w.Header().Get("X-Request-Id") || m["user_id"] != float64(73) || m["err"] != nil {
+			t.Fatalf("unexpected error metadata for %s", tc.kind)
+		}
+		for _, private := range []string{"secret", "private", "raw-param", "hidden-token"} {
+			if strings.Contains(out.String(), private) {
+				t.Fatal("sensitive error data in log")
+			}
 		}
 	}
 }
@@ -93,19 +141,37 @@ func TestRecoverer(t *testing.T) {
 			if committed {
 				w.(http.Flusher).Flush()
 			}
-			panic("broken")
+			RecordUserID(r.Context(), 73)
+			RecordError(r.Context(), context.Canceled)
+			panic("secret-panic-payload")
 		})
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest("GET", "/panic", nil))
+		req := httptest.NewRequest("GET", "/panic?key=private", nil)
+		req.Header.Set("Authorization", "Bearer hidden-token")
+		r.ServeHTTP(w, req)
 		if committed {
 			if w.Code != 200 || !w.Flushed || w.Body.Len() != 0 {
 				t.Fatal("committed response overwritten")
 			}
-		} else if w.Code != 500 || w.Body.String() != `{"error":"Internal Server Error"}` || w.Header().Get("Content-Type") != "application/json" || !strings.Contains(out.String(), `"err":"panic: broken"`) {
+		} else if w.Code != 500 || w.Body.String() != `{"error":"Internal Server Error"}` || w.Header().Get("Content-Type") != "application/json" {
 			t.Fatal(w.Code, w.Body)
 		}
-		if !strings.Contains(out.String(), `"msg":"http panic recovered"`) || !strings.Contains(out.String(), `"stack":`) || !strings.Contains(out.String(), `"panic":"broken"`) || strings.Count(out.String(), `"msg":"http_request"`) != 1 {
-			t.Fatal(out.String())
+		var recovered, access map[string]any
+		decoder := json.NewDecoder(&out)
+		raw := out.String()
+		if decoder.Decode(&recovered) != nil || decoder.Decode(&access) != nil || decoder.More() ||
+			recovered["msg"] != "http panic recovered" || recovered["route"] != "/panic" || recovered["method"] != "GET" ||
+			recovered["panic_type"] != "string" || recovered["panic"] != nil || recovered["stack"] == nil ||
+			access["msg"] != "http_request" || access["error_kind"] != "panic" || access["err"] != nil {
+			t.Fatal("unexpected panic metadata")
+		}
+		for _, record := range []map[string]any{recovered, access} {
+			if record["request_id"] != w.Header().Get("X-Request-Id") || record["user_id"] != float64(73) {
+				t.Fatal("missing panic trace")
+			}
+		}
+		if strings.Contains(raw, "secret-panic-payload") || strings.Contains(raw, "private") || strings.Contains(raw, "hidden-token") {
+			t.Fatal("sensitive panic data in log")
 		}
 	}
 }

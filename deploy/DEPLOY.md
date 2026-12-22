@@ -17,7 +17,7 @@ chmod 600 .env
 - `POSTGRES_USER`、`POSTGRES_DB` 使用单行字面值，默认均为 `thoth`。替换 `POSTGRES_PASSWORD` 占位值。已有数据目录不会随环境变量变更重置账号或密码。
 - 容器内数据库地址为 `thoth-db:5432`。密码包含 URL 保留字符时，保留原始密码，另设 `DOCKER_DATABASE_URL=postgres://<user>:<encoded-password>@thoth-db:5432/<db>?sslmode=disable`，对密码部分做百分号编码。宿主机的 `DATABASE_URL` 和 `POSTGRES_PORT` 不控制生产容器连接。
 - 用 `openssl rand -hex 32` 生成独立的 `JWT_SECRET`。禁止记录密钥或提交 `.env`。
-- `LOG_LEVEL` 支持 `debug`、`info`（默认）、`warn` 和 `error`。`LOG_FORMAT` 支持 `json`（默认）和 `text`。服务日志写入标准输出。响应头 `X-Request-Id` 对应日志字段 `request_id`，成功的健康检查仅在 `debug` 级别记录。
+- `LOG_LEVEL` 支持 `debug`、`info`（默认）、`warn` 和 `error`。`LOG_FORMAT` 支持 `json`（默认）和 `text`。服务日志写入标准输出。服务端为每次请求生成 24 位十六进制 `request_id`，通过响应头 `X-Request-Id` 返回。5xx 记录 `error_kind` 和可用的 `sqlstate`。401、403、429 和限流事件的 `client_ip` 仅保留在 VPS 日志。成功的健康检查和原始请求错误仅在 `debug` 级别记录。
 - `ALLOW_REGISTRATION=false` 关闭公开注册。`SEED_ADMIN_EMAIL` 和 `SEED_ADMIN_PASSWORD` 设置初始管理员邮箱和强密码，启动时不覆盖已有密码。
 - `DOMAIN` 填写完整域名，不含协议和路径。按需配置 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`，缺少密钥时停用在线语音合成。
 - 拍照增强仅使用 `VISION_API_KEY`，留空时关闭。按需配置 `VISION_BASE_URL`、`VISION_MODEL`。`CAPTURE_DAILY_LIMIT` 默认 20，调用前计费，失败不返还额度。`CAPTURE_MAX_PER_USER` 限制每个账号保存的照片数，默认 500，允许 1 至 10000。
@@ -231,7 +231,7 @@ ssh-copy-id -i ~/.ssh/thoth_deploy.pub -p "${DEPLOY_PORT:-22}" \
 
 ### 7.3 验证与回滚
 
-Deploy 串行执行。SSH 会话记录旧镜像引用，先拉取两个目标镜像。拉取失败时保留原配置和容器。拉取成功后原子更新 `.env` 中的两个镜像引用，执行 `up -d --no-build`。每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。启动或探活失败时输出容器状态和后端最近 40 行日志，需手动回滚。
+Deploy 串行执行。SSH 会话记录旧镜像引用，先拉取两个目标镜像。拉取失败时保留原配置和容器。拉取成功后原子更新 `.env` 中的两个镜像引用，执行 `up -d --no-build`。每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。启动或探活失败时输出容器状态。有 `jq` 时从后端最近 40 行中提取最多 15 条脱敏生命周期日志。详细日志仅通过 SSH 在 VPS 查看。回滚需手动执行。
 
 回滚前确认旧版与当前数据库结构兼容。在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`，仅填写标签。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
 
@@ -257,7 +257,14 @@ GRANT pg_monitor TO thoth_monitor;
 \q
 ```
 
-在 `.env` 设置对应的 `POSTGRES_MONITOR_USER`、`POSTGRES_MONITOR_PASSWORD` 和独立的 `GRAFANA_ADMIN_USER`、`GRAFANA_ADMIN_PASSWORD`，替换所有占位密码。Grafana 管理员密码仅在初始化数据卷时生效。部署目录须包含 `deploy/monitoring/`。共享反代部署保留第 3.1 节的 proxy 覆盖文件，自动部署同步更新 `DEPLOY_COMPOSE_FILES`。
+监控覆盖文件要求 `.env` 中以下四项均非空，无默认值。缺项时 Compose 配置校验失败。
+
+- `POSTGRES_MONITOR_PASSWORD` 与 `POSTGRES_MONITOR_USER`（默认 `thoth_monitor`）的数据库密码一致。
+- `GRAFANA_ADMIN_PASSWORD` 为独立管理员密码，仅在初始化数据卷时生效。用户名由 `GRAFANA_ADMIN_USER` 指定，默认 `admin`。
+- `TELEGRAM_BOT_TOKEN` 由 Telegram 的 `@BotFather` 通过 `/newbot` 签发。私聊需先向机器人发送 `/start`，群组或频道需授予机器人发消息权限。
+- `TELEGRAM_CHAT_ID` 取自 Bot API `getUpdates` 返回的 `message.chat.id` 或 `channel_post.chat.id`。支持 1–20 位数字、带负号的群组 ID 或公开频道的 `@username`（至少 5 个 ASCII 字母、数字或下划线）。令牌和更新内容不得写入日志。
+
+部署目录须包含完整的 `deploy/monitoring/`，且 `grafana/entrypoint.sh` 可执行。Grafana 11.5.2 会将环境变量插值后的数字转为整数。入口脚本校验 ID，在私有临时副本中将 `chatid` 渲染为带引号的字符串，令牌保留环境变量引用。共享反代部署保留第 3.1 节的 proxy 覆盖文件，自动部署同步更新 `DEPLOY_COMPOSE_FILES`。
 
 ```bash
 mkdir -p data/metrics
@@ -277,4 +284,18 @@ monitor=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/d
 - Prometheus 每 15 秒抓取一次，每 30 秒评估告警，保留期限为 15 天，容量上限为 1 GB。Grafana 自动加载 Prometheus 数据源和 **Thoth Overview** 仪表盘。
 - `deploy/backup.sh` 成功后原子更新 `data/metrics/thoth_backup.prom`（目录 `0755`，文件 `0644`），由 node_exporter 读取成功时间、耗时和两类归档大小。无照片归档时大小为 0。显式传入 `METRICS_DIR=""` 可关闭写入。指标缺失或备份超过 26 小时触发 `ThothBackupStale`。
 - Grafana 仅绑定 `127.0.0.1:${GRAFANA_HTTP_PORT:-3000}`。默认通过 `ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host` 建立隧道，访问 `http://127.0.0.1:3000`。
-- Prometheus 规则在本地评估。启用通知需在 Grafana Alerting 创建并测试 Contact point、配置 Notification policies，并建立 Grafana 托管规则，查询 `ALERTS{alertstate="firing"}`，按告警标签对最新值大于 0 的序列发送通知，空数据状态设为 Normal。外部可用性监控从独立主机定期请求 `https://<DOMAIN>/api/health`，对超时、非 200 或 `status`、`db` 非 `ok` 独立报警。
+- 指标端口绑定或监听失败时 API 继续运行。`ThothBackendDown` 表示后端指标连续 1 分钟不可达。5xx 告警排除 `/api/health`，要求近 10 分钟至少 20 次请求、至少 3 次 5xx，且错误率超过 5% 的条件持续 2 分钟。
+- `deploy/monitoring/grafana/provisioning/alerting/` 自动加载联系点 `thoth-telegram`、通知策略和 `Thoth Alerts` 下的桥接规则。每 30 秒即时查询 `label_replace(ALERTS{alertstate="firing"}, "source_alert", "$1", "alertname", "(.*)")`，按序列判断值大于 0。`noDataState: OK`，`execErrState: Alerting`。
+- 策略按 `source_alert`、`severity` 分组，首次等待 30 秒，组间隔 5 分钟，重复间隔 4 小时。`critical` 分别为 10 秒、2 分钟、1 小时。恢复通知已启用。Grafana 11.5.2 会用桥接规则标题覆盖 `alertname`，桥接查询通过 `source_alert` 保留原始 Prometheus 告警名，避免多条告警标签碰撞并在通知摘要中显示真实告警名。
+
+在隔离验收环境验证触发与恢复，使用第 8.1 节的 Compose 参数。
+
+1. 确认 `up{job="thoth-postgres"} == 1`，且 Grafana 联系点测试消息送达。
+2. 执行 `"${monitor[@]}" stop thoth-postgres-exporter`，保留数据库运行。持续 1 分钟后核对 Prometheus 的 `ThothPostgresDown`、Grafana 告警实例和 Telegram 的 `critical` 通知。
+3. 执行 `"${monitor[@]}" start thoth-postgres-exporter`，确认 `up` 和 `pg_up` 恢复为 1，告警消失且 Telegram 收到恢复通知。验证异常时仍须恢复 exporter。
+
+### 8.3 外部独立可用性监控
+
+在 VPS 之外配置 UptimeRobot 或 Better Stack，每 60 秒通过 HTTPS 请求 `https://<DOMAIN>/api/health`。要求 HTTP 200 且 JSON 同时包含 `"status":"ok"` 和 `"db":"ok"`。超时、TLS 错误或响应不符均计为失败，连续失败 3 次后报警，恢复时通知。TLS 证书剩余有效期 ≤ 14 天时预警。
+
+同机监控在 VPS 或网络故障时可能无法发出通知。`docker-compose.proxy.yml` 部署的公网 DNS、TLS 终止和共享代理路由位于容器内采集路径之外，内部指标正常时公网入口仍可能不可用。外部探测和通知应独立于该主机。

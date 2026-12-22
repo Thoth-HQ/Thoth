@@ -3,57 +3,121 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"testing"
 	"time"
 )
 
-func TestServeStopsBothListeners(t *testing.T) {
+type serverErrorLog struct {
+	slog.Handler
+	messages chan string
+}
+
+func (l serverErrorLog) Handle(_ context.Context, r slog.Record) error {
+	if r.Level == slog.LevelError {
+		l.messages <- r.Message
+	}
+	return nil
+}
+
+func TestServe(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fail int
+		name                              string
+		failAPI, failMetrics, busyMetrics bool
 	}{
-		{"shutdown", -1},
-		{"api failure", 0},
-		{"metrics failure", 1},
+		{name: "shutdown"},
+		{name: "api failure", failAPI: true},
+		{name: "metrics failure", failMetrics: true},
+		{name: "metrics bind failure", busyMetrics: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			servers := make([]*http.Server, 2)
-			ready := make([]chan net.Listener, len(servers))
-			for i := range servers {
-				ready[i] = make(chan net.Listener, 1)
-				servers[i] = &http.Server{
+			logs := serverErrorLog{slog.Default().Handler(), make(chan string, 2)}
+			defer slog.SetDefault(slog.Default())
+			slog.SetDefault(slog.New(logs))
+			apiReady, metricsReady := make(chan net.Listener, 1), make(chan net.Listener, 1)
+			newServer := func(ready chan<- net.Listener) *http.Server {
+				return &http.Server{
 					Addr: "127.0.0.1:0",
+					Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						w.WriteHeader(http.StatusOK)
+					}),
 					BaseContext: func(l net.Listener) context.Context {
-						ready[i] <- l
+						ready <- l
 						return context.Background()
 					},
 				}
 			}
+			api, metrics := newServer(apiReady), newServer(metricsReady)
+			if tc.busyMetrics {
+				busy, err := net.Listen("tcp", metrics.Addr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer busy.Close()
+				metrics.Addr = busy.Addr().String()
+			}
 			done := make(chan error, 1)
-			go func() { done <- serve(ctx, servers) }()
-			listeners := make([]net.Listener, len(servers))
-			for i := range listeners {
+			go func() { done <- serve(ctx, api, metrics) }()
+			waitReady := func(ready <-chan net.Listener) net.Listener {
+				t.Helper()
 				select {
-				case listeners[i] = <-ready[i]:
+				case l := <-ready:
+					return l
 				case err := <-done:
 					t.Fatalf("startup failed: %v", err)
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
+				return nil
 			}
-
+			apiListener := waitReady(apiReady)
+			listeners := []net.Listener{apiListener}
+			if !tc.busyMetrics {
+				metricsListener := waitReady(metricsReady)
+				listeners = append(listeners, metricsListener)
+				if tc.failMetrics {
+					if err := metricsListener.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			var want error
-			if tc.fail < 0 {
-				cancel()
-			} else {
-				if err := listeners[tc.fail].Close(); err != nil {
+			if tc.failAPI {
+				if err := apiListener.Close(); err != nil {
 					t.Fatal(err)
 				}
 				want = net.ErrClosed
+			} else {
+				if tc.failMetrics || tc.busyMetrics {
+					message := "metrics server stopped"
+					if tc.busyMetrics {
+						message = "metrics server failed to bind"
+					}
+					select {
+					case got := <-logs.messages:
+						if got != message {
+							t.Fatalf("got %q, want %q", got, message)
+						}
+					case err := <-done:
+						t.Fatalf("metrics failure stopped API: %v", err)
+					case <-ctx.Done():
+						t.Fatal("metrics failure not logged")
+					}
+				}
+				client := &http.Client{Timeout: 2 * time.Second}
+				resp, err := client.Get("http://" + apiListener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("API returned %s", resp.Status)
+				}
+				cancel()
 			}
 			select {
 			case err := <-done:
@@ -69,5 +133,17 @@ func TestServeStopsBothListeners(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestServeAPIBindFailure(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	api := &http.Server{Addr: busy.Addr().String()}
+	if err := serve(t.Context(), api, nil); err == nil {
+		t.Fatal("expected API bind error")
 	}
 }

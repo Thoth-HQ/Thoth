@@ -101,7 +101,13 @@ jobs:
               any(.services["thoth-caddy"].ports[]; .published == "8088") and
               all(.services[].ports[]?; .published != "80" and .published != "443")
             '
-          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml config --format json |
+          POSTGRES_MONITOR_PASSWORD=$(openssl rand -hex 16)
+          GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+          TELEGRAM_BOT_TOKEN=$(openssl rand -hex 16)
+          export POSTGRES_MONITOR_PASSWORD GRAFANA_ADMIN_PASSWORD TELEGRAM_BOT_TOKEN
+          export TELEGRAM_CHAT_ID=-1001234567890
+          monitor=(docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml config)
+          "${monitor[@]}" --format json |
             jq -e '
               .services as $services |
               ($services["thoth-grafana"].ports |
@@ -113,11 +119,60 @@ jobs:
                 $services[.] | (.mem_limit | tonumber) > 0 and .logging.driver == "json-file" and
                 .logging.options["max-size"] == "20m" and .logging.options["max-file"] == "5")
             '
+          for name in POSTGRES_MONITOR_PASSWORD GRAFANA_ADMIN_PASSWORD TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
+            if error=$(env -u "$name" "${monitor[@]}" --quiet 2>&1) || [[ "$error" != *"$name must be set"* ]]; then
+              echo "::error::Expected Compose to reject missing $name"
+              exit 1
+            fi
+            echo "Rejected missing $name"
+          done
       - name: Validate monitoring configuration
         run: |
+          sh -n deploy/monitoring/grafana/entrypoint.sh
+          test -x deploy/monitoring/grafana/entrypoint.sh
           docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.2.1 test rules /etc/prometheus/alerts_test.yml
           jq empty deploy/monitoring/grafana/dashboards/thoth-overview.json
+      - name: Smoke test Grafana alert provisioning
+        run: |
+          set -euo pipefail
+          root="$PWD/deploy/monitoring/grafana"
+          image=grafana/grafana-oss:11.5.2
+          GF_SECURITY_ADMIN_PASSWORD=$(openssl rand -hex 16)
+          TELEGRAM_BOT_TOKEN=$(openssl rand -hex 16)
+          export GF_SECURITY_ADMIN_PASSWORD TELEGRAM_BOT_TOKEN
+          grafana=(docker run --network none
+            -v "$root/provisioning:/etc/grafana/provisioning:ro"
+            -v "$root/dashboards:/var/lib/grafana/dashboards:ro"
+            -v "$root/entrypoint.sh:/usr/local/bin/thoth-grafana-entrypoint.sh:ro"
+            --entrypoint /usr/local/bin/thoth-grafana-entrypoint.sh
+            -e GF_SECURITY_ADMIN_PASSWORD -e TELEGRAM_BOT_TOKEN)
+          container=$("${grafana[@]}" -d -e TELEGRAM_CHAT_ID="-1001234567890" "$image")
+          trap 'docker rm -fv "$container" >/dev/null' EXIT
+          docker exec "$container" curl -fs --retry 20 --retry-delay 1 --retry-connrefused \
+            --max-time 2 http://127.0.0.1:3000/api/health >/dev/null
+          provisioned() {
+            local response
+            response=$(docker exec "$container" curl -fsS --max-time 5 -w '%{http_code}' \
+              -u "admin:$GF_SECURITY_ADMIN_PASSWORD" "http://127.0.0.1:3000/api/v1/provisioning/$1") || return 1
+            [[ "${response: -3}" == 200 ]] || return 1
+            printf '%s' "${response%???}"
+          }
+          provisioned contact-points |
+            jq -e 'any(.[]; .uid == "thoth_telegram" and .type == "telegram" and .disableResolveMessage == false and .settings.chatid == "-1001234567890")'
+          provisioned policies |
+            jq -e '.receiver == "thoth-telegram" and .group_by == ["source_alert", "severity"] and any(.routes[]; .object_matchers == [["severity", "=", "critical"]] and .group_wait == "10s")'
+          provisioned alert-rules/thoth_prometheus_firing_alerts |
+            jq -e '.uid == "thoth_prometheus_firing_alerts" and .noDataState == "OK" and .execErrState == "Alerting" and .annotations.summary == "{{ $labels.source_alert }} ({{ $labels.severity }})" and (.data[0].model.expr | contains("label_replace(ALERTS{alertstate=\"firing\"}"))'
+          if error=$("${grafana[@]}" --rm -e TELEGRAM_CHAT_ID="bad;id" "$image" --version 2>&1); then
+            echo "::error::Grafana accepted an invalid Telegram chat ID"
+            exit 1
+          else
+            [[ $? == 1 && "$error" == *"TELEGRAM_CHAT_ID must be"* ]]
+            echo "Rejected invalid TELEGRAM_CHAT_ID"
+          fi
       - name: Validate backup script
         run: bash -n deploy/backup.sh && test -x deploy/backup.sh
       - name: Build backend image
