@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,8 @@ func TestRouterTracing(t *testing.T) {
 		_, err := pool.Exec(t.Context(), "DELETE FROM users WHERE id=$1", account.User.ID)
 		check(t, err)
 	}()
+	seen := map[string]bool{}
+	idPattern := regexp.MustCompile("^[0-9a-f]{24}$")
 	request := func(path, token string, want int) []map[string]any {
 		t.Helper()
 		out.Reset()
@@ -47,14 +50,17 @@ func TestRouterTracing(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		if rec.Code != want || rec.Header().Get("X-Request-Id") != "trace-01" || strings.Contains(out.String(), "private") || token != "" && strings.Contains(out.String(), token) {
+		id := rec.Header().Get("X-Request-Id")
+		if rec.Code != want || !idPattern.MatchString(id) || seen[id] || strings.Contains(out.String(), "trace-01") ||
+			strings.Contains(out.String(), "private") || token != "" && strings.Contains(out.String(), token) {
 			t.Fatal("response or logging mismatch")
 		}
+		seen[id] = true
 		var records []map[string]any
 		for _, line := range bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n")) {
 			var fields map[string]any
 			check(t, json.Unmarshal(line, &fields))
-			if fields["request_id"] != "trace-01" || bytes.Count(line, []byte("request_id")) != 1 {
+			if fields["request_id"] != id || bytes.Count(line, []byte("request_id")) != 1 {
 				t.Fatal("request trace mismatch")
 			}
 			records = append(records, fields)

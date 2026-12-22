@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"thoth/backend/internal/infra/logging"
 	"thoth/backend/internal/infra/metrics"
@@ -38,7 +40,7 @@ func RecordError(ctx context.Context, err error) {
 	if meta, ok := ctx.Value(metaKey{}).(*RequestMeta); ok && err != nil {
 		meta.mu.Lock()
 		defer meta.mu.Unlock()
-		if meta.err == nil {
+		if meta.err == nil || err == errPanic {
 			meta.err = err
 		}
 	}
@@ -50,17 +52,31 @@ func (m *RequestMeta) snapshot() (int64, error) {
 	return m.userID, m.err
 }
 
-var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var errPanic = errors.New("panic")
+var validSQLState = regexp.MustCompile(`^[0-9A-Z]{5}$`)
+
+func classifyError(err error) (kind, sqlstate string) {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, errPanic):
+		return "panic", ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", ""
+	case errors.Is(err, context.Canceled):
+		return "canceled", ""
+	case errors.As(err, &pgErr) && pgErr != nil && validSQLState.MatchString(pgErr.Code):
+		return "sql_error", pgErr.Code
+	default:
+		return "internal_error", ""
+	}
+}
 
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		const key = "X-Request-Id"
-		id := r.Header.Get(key)
-		if len(r.Header.Values(key)) != 1 || !validID.MatchString(id) {
-			var b [12]byte
-			rand.Read(b[:])
-			id = hex.EncodeToString(b[:])
-		}
+		var b [12]byte
+		rand.Read(b[:])
+		id := hex.EncodeToString(b[:])
 		w.Header().Set(key, id)
 		next.ServeHTTP(w, r.WithContext(infralogging.WithRequestID(r.Context(), id)))
 	})
@@ -177,8 +193,15 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 			if status == 401 || status == 403 || status == 429 || logger.Enabled(ctx, slog.LevelDebug) {
 				attrs = append(attrs, slog.String("client_ip", ClientIP(r)))
 			}
-			if status >= 500 && err != nil {
-				attrs = append(attrs, slog.String("err", err.Error()))
+			if status >= 500 || err == errPanic {
+				kind, state := classifyError(err)
+				attrs = append(attrs, slog.String("error_kind", kind))
+				if state != "" {
+					attrs = append(attrs, slog.String("sqlstate", state))
+				}
+				if err != nil && logger.Enabled(ctx, slog.LevelDebug) {
+					logger.DebugContext(ctx, "http request error", "err", err)
+				}
 			}
 			logger.LogAttrs(ctx, level, "http_request", attrs...)
 		})
@@ -211,13 +234,14 @@ func RecovererWithMetrics(logger *slog.Logger, m *inframetrics.Metrics) func(htt
 				}
 				m.IncPanic()
 				ctx := r.Context()
-				RecordError(ctx, fmt.Errorf("panic: %v", rec))
+				RecordError(ctx, errPanic)
 				if meta, ok := ctx.Value(metaKey{}).(*RequestMeta); ok {
 					if uid, _ := meta.snapshot(); uid != 0 {
 						ctx = infralogging.WithUserID(ctx, uid)
 					}
 				}
-				logger.ErrorContext(ctx, "http panic recovered", "method", r.Method, "route", routePattern(r), "panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+				logger.ErrorContext(ctx, "http panic recovered", "method", r.Method, "route", routePattern(r),
+					"panic_type", fmt.Sprintf("%T", rec), "stack", string(debug.Stack()))
 				if rw.status == 0 {
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Del("Content-Length")

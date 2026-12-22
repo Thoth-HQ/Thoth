@@ -31,15 +31,24 @@ func TestRespondContextRecordsInternalErrors(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
 		status int
+		kind   string
 	}{
-		{fmt.Errorf("private failure"), 500}, {fmt.Errorf("private timeout: %w", context.DeadlineExceeded), 503}, {fmt.Errorf("private input: %w", ErrBadRequest), 400},
+		{fmt.Errorf("private failure"), 500, "internal_error"},
+		{fmt.Errorf("private timeout: %w", context.DeadlineExceeded), 503, "timeout"},
+		{fmt.Errorf("private input: %w", ErrBadRequest), 400, ""},
 	} {
 		var out bytes.Buffer
 		w := httptest.NewRecorder()
 		interfaceshttpmiddleware.AccessLog(infralogging.New(&out, slog.LevelInfo, "json"))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			RespondContext(r.Context(), w, 200, nil, tc.err)
 		})).ServeHTTP(w, httptest.NewRequest("GET", "/private?query=hidden", nil))
-		if w.Code != tc.status || strings.Contains(w.Body.String(), "private") || strings.Contains(out.String(), "hidden") || !strings.Contains(out.String(), `"route":"unmatched"`) || strings.Contains(out.String(), tc.err.Error()) != (tc.status >= 500) {
+		var fields struct {
+			Route string `json:"route"`
+			Kind  string `json:"error_kind"`
+		}
+		if w.Code != tc.status || strings.Contains(w.Body.String(), "private") || strings.Contains(out.String(), "hidden") ||
+			strings.Contains(out.String(), "private") || json.Unmarshal(out.Bytes(), &fields) != nil ||
+			fields.Route != "unmatched" || fields.Kind != tc.kind {
 			t.Fatal(w.Code, w.Body, out.String())
 		}
 	}

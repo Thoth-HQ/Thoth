@@ -10,12 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/joho/godotenv"
-	"golang.org/x/sync/errgroup"
 
 	"thoth/backend/internal/application/account"
 	"thoth/backend/internal/application/admin"
@@ -145,64 +145,66 @@ func run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
 	}
-	servers := []*http.Server{server}
+	var metricsServer *http.Server
 	if cfg.MetricsAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", metrics.Handler())
-		servers = append(servers, &http.Server{
+		metricsServer = &http.Server{
 			Addr: cfg.MetricsAddr, Handler: mux,
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 			WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
-		})
+		}
 	}
-	return serve(ctx, servers)
+	return serve(ctx, server, metricsServer)
 }
 
-func serve(ctx context.Context, servers []*http.Server) error {
-	listeners := make([]net.Listener, 0, len(servers))
-	for _, server := range servers {
-		listener, err := net.Listen("tcp", server.Addr)
-		if err != nil {
-			for _, bound := range listeners {
-				_ = bound.Close()
-			}
-			return err
-		}
-		listeners = append(listeners, listener)
+func serve(ctx context.Context, api, metrics *http.Server) error {
+	apiListener, err := net.Listen("tcp", api.Addr)
+	if err != nil {
+		return err
 	}
 
-	var group errgroup.Group
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	for i, server := range servers {
-		message := "server listening"
-		if i > 0 {
-			message = "metrics server listening"
+	var wg sync.WaitGroup
+	if metrics != nil {
+		listener, err := net.Listen("tcp", metrics.Addr)
+		if err != nil {
+			slog.ErrorContext(ctx, "metrics server failed to bind", "addr", metrics.Addr)
+			metrics = nil
+		} else {
+			metricsAddr := listener.Addr().String()
+			slog.InfoContext(ctx, "metrics server listening", "addr", metricsAddr)
+			wg.Go(func() {
+				if err := metrics.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					slog.ErrorContext(ctx, "metrics server stopped", "addr", metricsAddr)
+				}
+			})
 		}
-		slog.InfoContext(ctx, message, "addr", listeners[i].Addr().String())
-		group.Go(func() error {
-			defer cancel()
-			err := server.Serve(listeners[i])
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		})
 	}
+
+	var apiErr error
+	slog.InfoContext(ctx, "server listening", "addr", apiListener.Addr().String())
+	wg.Go(func() {
+		defer cancel()
+		if err := api.Serve(apiListener); !errors.Is(err, http.ErrServerClosed) {
+			apiErr = err
+		}
+	})
 	<-ctx.Done()
 	slog.InfoContext(ctx, "server shutdown started")
 	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stop()
-	for _, server := range servers {
-		group.Go(func() error {
-			if err := server.Shutdown(shutdown); err != nil {
-				_ = server.Close()
-				return err
-			}
-			return nil
-		})
+	for _, server := range []*http.Server{api, metrics} {
+		if server != nil {
+			wg.Go(func() {
+				if err := server.Shutdown(shutdown); err != nil {
+					_ = server.Close()
+				}
+			})
+		}
 	}
-	err := group.Wait()
+	wg.Wait()
 	slog.InfoContext(ctx, "server stopped")
-	return err
+	return apiErr
 }
