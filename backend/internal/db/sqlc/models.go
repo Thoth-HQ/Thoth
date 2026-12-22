@@ -99,6 +99,30 @@ type DictForm struct {
 	Lemma string
 }
 
+type LearningTarget struct {
+	ID        int64
+	Kind      string
+	WordID    *int64
+	TargetKey string
+	CreatedAt time.Time
+}
+
+type PracticeAttempt struct {
+	UserID       int64
+	OperationKey string
+	RequestHash  string
+	TargetID     int64
+	Skill        string
+	ExerciseType string
+	PromptHash   string
+	Correct      bool
+	HintUsed     bool
+	ErrorCode    string
+	DurationMs   *int32
+	OccurredAt   time.Time
+	Response     json.RawMessage
+}
+
 type ReviewLog struct {
 	ID               int64
 	UserID           int64
@@ -161,14 +185,27 @@ type UserDeckSetting struct {
 }
 
 type UserFavoriteExample struct {
-	ID         int64
-	UserID     int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	AudioURL   *string
-	SourceType string
-	CreatedAt  time.Time
+	ID          int64
+	UserID      int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	SourceType  string
+	CreatedAt   time.Time
+	TargetForms json.RawMessage
+}
+
+type UserMistake struct {
+	UserID         int64
+	TargetID       int64
+	Skill          string
+	State          string
+	LastErrorCode  string
+	LastPromptHash string
+	SamplePrompt   json.RawMessage
+	LapseCount     int32
+	UpdatedAt      time.Time
 }
 
 type UserPreference struct {

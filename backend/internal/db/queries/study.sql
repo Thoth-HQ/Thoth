@@ -140,6 +140,7 @@ SELECT count(*) FILTER (WHERE status = 'learned') AS learned,
        count(*) FILTER (WHERE status = 'learned' AND consecutive_lapses >= 2) AS weak,
        (SELECT count(*) FROM user_word_notes n WHERE n.user_id = sqlc.arg(user_id)) AS notes,
        (SELECT count(*) FROM user_favorite_examples f WHERE f.user_id = sqlc.arg(user_id)) AS sentences,
+       (SELECT count(*) FROM user_mistakes m WHERE m.user_id = sqlc.arg(user_id) AND m.state IN ('open', 'clearing')) AS mistakes,
        COALESCE((SELECT c.study_seconds FROM daily_checkins c
                  WHERE c.user_id = sqlc.arg(user_id) AND c.checkin_date = sqlc.arg(today)), 0)::int AS today_study_seconds
 FROM user_progress p
@@ -435,27 +436,30 @@ LIMIT sqlc.arg(page_size);
 SELECT count(*) FROM user_favorite_examples WHERE user_id = $1;
 
 -- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at
+SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+       COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at
+SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+       COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = sqlc.arg(user_id) AND id > sqlc.arg(after_id)::bigint
 ORDER BY id ASC
 LIMIT sqlc.arg(page_size);
 
 -- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type, target_forms)
 SELECT sqlc.arg(user_id)::bigint, sqlc.narg(word_id)::bigint, sqlc.arg(nl)::text,
-       sqlc.arg(en)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text
+       sqlc.arg(en)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text, sqlc.arg(target_forms)::jsonb
 WHERE sqlc.narg(word_id)::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = sqlc.narg(word_id))
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type
+    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    target_forms = excluded.target_forms
 WHERE f.user_id = sqlc.arg(user_id)
-RETURNING id, word_id, nl, en, audio_url, source_type, created_at, (xmax = 0)::boolean AS created;
+RETURNING id, word_id, nl, en, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created;
 
 -- name: DeleteFavoriteExample :one
 DELETE FROM user_favorite_examples WHERE id = $1 AND user_id = $2 RETURNING id;
@@ -498,3 +502,71 @@ ORDER BY n.updated_at DESC, n.word_id LIMIT 10001;
 SELECT id, word_id, nl, en, source_type, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT 10001;
+
+-- name: FindPracticeAttempt :one
+SELECT request_hash, response FROM practice_attempts WHERE user_id = $1 AND operation_key = $2;
+
+-- name: InsertPracticeAttempt :exec
+INSERT INTO practice_attempts (user_id, operation_key, request_hash, target_id, skill, exercise_type,
+    prompt_hash, correct, hint_used, error_code, duration_ms, occurred_at, response)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.narg(duration_ms)::int, $11, $12);
+
+-- name: UpsertLearningTarget :one
+INSERT INTO learning_targets (kind, word_id, target_key)
+VALUES ($1, sqlc.narg(word_id)::bigint, $2)
+ON CONFLICT (target_key) DO UPDATE SET target_key = learning_targets.target_key
+RETURNING id, kind, word_id;
+
+-- name: GetUserMistakeForUpdate :one
+SELECT user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at
+FROM user_mistakes WHERE user_id = $1 AND target_id = $2 AND skill = $3 FOR UPDATE;
+
+-- name: UpsertUserMistake :exec
+INSERT INTO user_mistakes (user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at)
+VALUES (sqlc.arg(user_id), sqlc.arg(target_id), sqlc.arg(skill), sqlc.arg(state), sqlc.arg(last_error_code),
+        sqlc.arg(last_prompt_hash), sqlc.arg(sample_prompt), sqlc.arg(lapse_count), sqlc.arg(updated_at))
+ON CONFLICT (user_id, target_id, skill) DO UPDATE SET
+    state = excluded.state, last_error_code = excluded.last_error_code, last_prompt_hash = excluded.last_prompt_hash,
+    sample_prompt = excluded.sample_prompt, lapse_count = excluded.lapse_count, updated_at = excluded.updated_at
+WHERE user_mistakes.user_id = sqlc.arg(user_id);
+
+-- name: CountActiveMistakes :one
+SELECT count(*) FROM user_mistakes WHERE user_id = $1 AND state IN ('open', 'clearing');
+
+-- name: ListActiveMistakes :many
+SELECT m.target_id, m.skill, m.state, m.last_error_code, m.last_prompt_hash, m.sample_prompt, m.lapse_count, m.updated_at,
+       t.kind AS target_kind, t.target_key, t.word_id, COALESCE(w.lemma, '')::text AS lemma, w.article,
+       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+FROM user_mistakes m JOIN learning_targets t ON t.id = m.target_id LEFT JOIN words w ON w.id = t.word_id
+WHERE m.user_id = $1 AND m.state IN ('open', 'clearing')
+ORDER BY m.updated_at DESC, m.target_id, m.skill LIMIT $2;
+
+-- name: DismissUserMistake :one
+UPDATE user_mistakes SET state = 'dismissed', updated_at = $4
+WHERE user_id = $1 AND target_id = $2 AND skill = $3 RETURNING target_id, skill, state;
+
+-- name: ListWordExamplesForMistakes :many
+SELECT id, examples FROM words WHERE id = ANY(sqlc.arg(word_ids)::bigint[]);
+
+-- name: ListClozeSentenceCandidates :many
+SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.audio_url, f.target_forms,
+       COALESCE(w.lemma, '')::text AS lemma, w.article, w.syllables,
+       COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
+FROM user_favorite_examples f LEFT JOIN words w ON w.id = f.word_id
+WHERE f.user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(sentence_id)::bigint IS NULL OR f.id = sqlc.narg(sentence_id))
+  AND (sqlc.narg(word_id)::bigint IS NULL OR f.word_id = sqlc.narg(word_id))
+  AND (f.word_id IS NOT NULL OR f.target_forms <> '[]'::jsonb)
+ORDER BY f.created_at DESC, f.id DESC LIMIT sqlc.arg(candidate_limit);
+
+-- name: ListClozeCaptureCandidates :many
+SELECT cw.capture_id AS source_id, cw.word_id, cw.context_sentence AS nl, cw.surface_form,
+       COALESCE(w.lemma, cw.lemma)::text AS lemma, w.article, w.syllables,
+       COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
+FROM capture_words cw JOIN user_captures c ON c.id = cw.capture_id AND c.user_id = cw.user_id
+LEFT JOIN words w ON w.id = cw.word_id
+WHERE cw.user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(capture_id)::bigint IS NULL OR cw.capture_id = sqlc.narg(capture_id))
+  AND (sqlc.narg(word_id)::bigint IS NULL OR cw.word_id = sqlc.narg(word_id))
+  AND cw.context_sentence <> '' AND cw.surface_form <> ''
+ORDER BY c.created_at DESC, cw.capture_id DESC, cw.sort_order, cw.lemma LIMIT sqlc.arg(candidate_limit);

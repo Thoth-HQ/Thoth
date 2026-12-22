@@ -73,6 +73,17 @@ func (q *Queries) BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams
 	return content_version, err
 }
 
+const countActiveMistakes = `-- name: CountActiveMistakes :one
+SELECT count(*) FROM user_mistakes WHERE user_id = $1 AND state IN ('open', 'clearing')
+`
+
+func (q *Queries) CountActiveMistakes(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveMistakes, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countFavoriteExamples = `-- name: CountFavoriteExamples :one
 SELECT count(*) FROM user_favorite_examples WHERE user_id = $1
 `
@@ -333,6 +344,36 @@ func (q *Queries) DeleteWordNote(ctx context.Context, arg DeleteWordNoteParams) 
 	return id, err
 }
 
+const dismissUserMistake = `-- name: DismissUserMistake :one
+UPDATE user_mistakes SET state = 'dismissed', updated_at = $4
+WHERE user_id = $1 AND target_id = $2 AND skill = $3 RETURNING target_id, skill, state
+`
+
+type DismissUserMistakeParams struct {
+	UserID    int64
+	TargetID  int64
+	Skill     string
+	UpdatedAt time.Time
+}
+
+type DismissUserMistakeRow struct {
+	TargetID int64
+	Skill    string
+	State    string
+}
+
+func (q *Queries) DismissUserMistake(ctx context.Context, arg DismissUserMistakeParams) (DismissUserMistakeRow, error) {
+	row := q.db.QueryRow(ctx, dismissUserMistake,
+		arg.UserID,
+		arg.TargetID,
+		arg.Skill,
+		arg.UpdatedAt,
+	)
+	var i DismissUserMistakeRow
+	err := row.Scan(&i.TargetID, &i.Skill, &i.State)
+	return i, err
+}
+
 const ensureUserProgress = `-- name: EnsureUserProgress :exec
 INSERT INTO user_progress (user_id, word_id, status)
 VALUES ($1, $2, 'new')
@@ -541,6 +582,27 @@ func (q *Queries) FindDeckMembership(ctx context.Context, arg FindDeckMembership
 	return i, err
 }
 
+const findPracticeAttempt = `-- name: FindPracticeAttempt :one
+SELECT request_hash, response FROM practice_attempts WHERE user_id = $1 AND operation_key = $2
+`
+
+type FindPracticeAttemptParams struct {
+	UserID       int64
+	OperationKey string
+}
+
+type FindPracticeAttemptRow struct {
+	RequestHash string
+	Response    json.RawMessage
+}
+
+func (q *Queries) FindPracticeAttempt(ctx context.Context, arg FindPracticeAttemptParams) (FindPracticeAttemptRow, error) {
+	row := q.db.QueryRow(ctx, findPracticeAttempt, arg.UserID, arg.OperationKey)
+	var i FindPracticeAttemptRow
+	err := row.Scan(&i.RequestHash, &i.Response)
+	return i, err
+}
+
 const findSprintSession = `-- name: FindSprintSession :one
 SELECT total, correct, duration_ms FROM sprint_sessions WHERE user_id = $1 AND operation_key = $2
 `
@@ -627,6 +689,7 @@ SELECT count(*) FILTER (WHERE status = 'learned') AS learned,
        count(*) FILTER (WHERE status = 'learned' AND consecutive_lapses >= 2) AS weak,
        (SELECT count(*) FROM user_word_notes n WHERE n.user_id = $1) AS notes,
        (SELECT count(*) FROM user_favorite_examples f WHERE f.user_id = $1) AS sentences,
+       (SELECT count(*) FROM user_mistakes m WHERE m.user_id = $1 AND m.state IN ('open', 'clearing')) AS mistakes,
        COALESCE((SELECT c.study_seconds FROM daily_checkins c
                  WHERE c.user_id = $1 AND c.checkin_date = $2), 0)::int AS today_study_seconds
 FROM user_progress p
@@ -645,6 +708,7 @@ type GetProgressTotalsRow struct {
 	Weak              int64
 	Notes             int64
 	Sentences         int64
+	Mistakes          int64
 	TodayStudySeconds int32
 }
 
@@ -658,6 +722,7 @@ func (q *Queries) GetProgressTotals(ctx context.Context, arg GetProgressTotalsPa
 		&i.Weak,
 		&i.Notes,
 		&i.Sentences,
+		&i.Mistakes,
 		&i.TodayStudySeconds,
 	)
 	return i, err
@@ -710,6 +775,34 @@ func (q *Queries) GetTodayCheckin(ctx context.Context, arg GetTodayCheckinParams
 	row := q.db.QueryRow(ctx, getTodayCheckin, arg.UserID, arg.CheckinDate)
 	var i GetTodayCheckinRow
 	err := row.Scan(&i.LearnedCount, &i.ReviewedCount, &i.StudySeconds)
+	return i, err
+}
+
+const getUserMistakeForUpdate = `-- name: GetUserMistakeForUpdate :one
+SELECT user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at
+FROM user_mistakes WHERE user_id = $1 AND target_id = $2 AND skill = $3 FOR UPDATE
+`
+
+type GetUserMistakeForUpdateParams struct {
+	UserID   int64
+	TargetID int64
+	Skill    string
+}
+
+func (q *Queries) GetUserMistakeForUpdate(ctx context.Context, arg GetUserMistakeForUpdateParams) (UserMistake, error) {
+	row := q.db.QueryRow(ctx, getUserMistakeForUpdate, arg.UserID, arg.TargetID, arg.Skill)
+	var i UserMistake
+	err := row.Scan(
+		&i.UserID,
+		&i.TargetID,
+		&i.Skill,
+		&i.State,
+		&i.LastErrorCode,
+		&i.LastPromptHash,
+		&i.SamplePrompt,
+		&i.LapseCount,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
@@ -803,6 +896,47 @@ func (q *Queries) InsertDefaultActiveDeck(ctx context.Context, userID int64) err
 	return err
 }
 
+const insertPracticeAttempt = `-- name: InsertPracticeAttempt :exec
+INSERT INTO practice_attempts (user_id, operation_key, request_hash, target_id, skill, exercise_type,
+    prompt_hash, correct, hint_used, error_code, duration_ms, occurred_at, response)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $13::int, $11, $12)
+`
+
+type InsertPracticeAttemptParams struct {
+	UserID       int64
+	OperationKey string
+	RequestHash  string
+	TargetID     int64
+	Skill        string
+	ExerciseType string
+	PromptHash   string
+	Correct      bool
+	HintUsed     bool
+	ErrorCode    string
+	OccurredAt   time.Time
+	Response     json.RawMessage
+	DurationMs   *int32
+}
+
+func (q *Queries) InsertPracticeAttempt(ctx context.Context, arg InsertPracticeAttemptParams) error {
+	_, err := q.db.Exec(ctx, insertPracticeAttempt,
+		arg.UserID,
+		arg.OperationKey,
+		arg.RequestHash,
+		arg.TargetID,
+		arg.Skill,
+		arg.ExerciseType,
+		arg.PromptHash,
+		arg.Correct,
+		arg.HintUsed,
+		arg.ErrorCode,
+		arg.OccurredAt,
+		arg.Response,
+		arg.DurationMs,
+	)
+	return err
+}
+
 const insertReviewLog = `-- name: InsertReviewLog :exec
 INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
 VALUES ($1, $2, $3, $4, $5, $6::int)
@@ -885,6 +1019,74 @@ func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOpera
 	return err
 }
 
+const listActiveMistakes = `-- name: ListActiveMistakes :many
+SELECT m.target_id, m.skill, m.state, m.last_error_code, m.last_prompt_hash, m.sample_prompt, m.lapse_count, m.updated_at,
+       t.kind AS target_kind, t.target_key, t.word_id, COALESCE(w.lemma, '')::text AS lemma, w.article,
+       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+FROM user_mistakes m JOIN learning_targets t ON t.id = m.target_id LEFT JOIN words w ON w.id = t.word_id
+WHERE m.user_id = $1 AND m.state IN ('open', 'clearing')
+ORDER BY m.updated_at DESC, m.target_id, m.skill LIMIT $2
+`
+
+type ListActiveMistakesParams struct {
+	UserID int64
+	Limit  int32
+}
+
+type ListActiveMistakesRow struct {
+	TargetID       int64
+	Skill          string
+	State          string
+	LastErrorCode  string
+	LastPromptHash string
+	SamplePrompt   json.RawMessage
+	LapseCount     int32
+	UpdatedAt      time.Time
+	TargetKind     string
+	TargetKey      string
+	WordID         *int64
+	Lemma          string
+	Article        *string
+	EN             string
+	AudioWordURL   *string
+}
+
+func (q *Queries) ListActiveMistakes(ctx context.Context, arg ListActiveMistakesParams) ([]ListActiveMistakesRow, error) {
+	rows, err := q.db.Query(ctx, listActiveMistakes, arg.UserID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveMistakesRow{}
+	for rows.Next() {
+		var i ListActiveMistakesRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.Skill,
+			&i.State,
+			&i.LastErrorCode,
+			&i.LastPromptHash,
+			&i.SamplePrompt,
+			&i.LapseCount,
+			&i.UpdatedAt,
+			&i.TargetKind,
+			&i.TargetKey,
+			&i.WordID,
+			&i.Lemma,
+			&i.Article,
+			&i.EN,
+			&i.AudioWordURL,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCheckinsWindow = `-- name: ListCheckinsWindow :many
 SELECT to_char(checkin_date, 'YYYY-MM-DD') AS date, learned_count, reviewed_count, study_seconds
 FROM daily_checkins
@@ -932,8 +1134,142 @@ func (q *Queries) ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindow
 	return items, nil
 }
 
+const listClozeCaptureCandidates = `-- name: ListClozeCaptureCandidates :many
+SELECT cw.capture_id AS source_id, cw.word_id, cw.context_sentence AS nl, cw.surface_form,
+       COALESCE(w.lemma, cw.lemma)::text AS lemma, w.article, w.syllables,
+       COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
+FROM capture_words cw JOIN user_captures c ON c.id = cw.capture_id AND c.user_id = cw.user_id
+LEFT JOIN words w ON w.id = cw.word_id
+WHERE cw.user_id = $1
+  AND ($2::bigint IS NULL OR cw.capture_id = $2)
+  AND ($3::bigint IS NULL OR cw.word_id = $3)
+  AND cw.context_sentence <> '' AND cw.surface_form <> ''
+ORDER BY c.created_at DESC, cw.capture_id DESC, cw.sort_order, cw.lemma LIMIT $4
+`
+
+type ListClozeCaptureCandidatesParams struct {
+	UserID         int64
+	CaptureID      *int64
+	WordID         *int64
+	CandidateLimit int32
+}
+
+type ListClozeCaptureCandidatesRow struct {
+	SourceID    int64
+	WordID      *int64
+	Nl          string
+	SurfaceForm string
+	Lemma       string
+	Article     *string
+	Syllables   *string
+	IsSeparable bool
+}
+
+func (q *Queries) ListClozeCaptureCandidates(ctx context.Context, arg ListClozeCaptureCandidatesParams) ([]ListClozeCaptureCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listClozeCaptureCandidates,
+		arg.UserID,
+		arg.CaptureID,
+		arg.WordID,
+		arg.CandidateLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClozeCaptureCandidatesRow{}
+	for rows.Next() {
+		var i ListClozeCaptureCandidatesRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.WordID,
+			&i.Nl,
+			&i.SurfaceForm,
+			&i.Lemma,
+			&i.Article,
+			&i.Syllables,
+			&i.IsSeparable,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listClozeSentenceCandidates = `-- name: ListClozeSentenceCandidates :many
+SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.audio_url, f.target_forms,
+       COALESCE(w.lemma, '')::text AS lemma, w.article, w.syllables,
+       COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
+FROM user_favorite_examples f LEFT JOIN words w ON w.id = f.word_id
+WHERE f.user_id = $1
+  AND ($2::bigint IS NULL OR f.id = $2)
+  AND ($3::bigint IS NULL OR f.word_id = $3)
+  AND (f.word_id IS NOT NULL OR f.target_forms <> '[]'::jsonb)
+ORDER BY f.created_at DESC, f.id DESC LIMIT $4
+`
+
+type ListClozeSentenceCandidatesParams struct {
+	UserID         int64
+	SentenceID     *int64
+	WordID         *int64
+	CandidateLimit int32
+}
+
+type ListClozeSentenceCandidatesRow struct {
+	SourceID    int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	TargetForms json.RawMessage
+	Lemma       string
+	Article     *string
+	Syllables   *string
+	IsSeparable bool
+}
+
+func (q *Queries) ListClozeSentenceCandidates(ctx context.Context, arg ListClozeSentenceCandidatesParams) ([]ListClozeSentenceCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listClozeSentenceCandidates,
+		arg.UserID,
+		arg.SentenceID,
+		arg.WordID,
+		arg.CandidateLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClozeSentenceCandidatesRow{}
+	for rows.Next() {
+		var i ListClozeSentenceCandidatesRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.WordID,
+			&i.Nl,
+			&i.EN,
+			&i.AudioURL,
+			&i.TargetForms,
+			&i.Lemma,
+			&i.Article,
+			&i.Syllables,
+			&i.IsSeparable,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFavoriteExamples = `-- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at
+SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+       COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $3 OFFSET $2::bigint
@@ -946,13 +1282,14 @@ type ListFavoriteExamplesParams struct {
 }
 
 type ListFavoriteExamplesRow struct {
-	ID         int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	AudioURL   *string
-	SourceType string
-	CreatedAt  time.Time
+	ID          int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	SourceType  string
+	CreatedAt   time.Time
+	TargetForms json.RawMessage
 }
 
 func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExamplesParams) ([]ListFavoriteExamplesRow, error) {
@@ -972,6 +1309,7 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 			&i.AudioURL,
 			&i.SourceType,
 			&i.CreatedAt,
+			&i.TargetForms,
 		); err != nil {
 			return nil, err
 		}
@@ -984,7 +1322,8 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 }
 
 const listFavoriteExamplesAfter = `-- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at
+SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+       COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = $1 AND id > $2::bigint
 ORDER BY id ASC
@@ -998,13 +1337,14 @@ type ListFavoriteExamplesAfterParams struct {
 }
 
 type ListFavoriteExamplesAfterRow struct {
-	ID         int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	AudioURL   *string
-	SourceType string
-	CreatedAt  time.Time
+	ID          int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	SourceType  string
+	CreatedAt   time.Time
+	TargetForms json.RawMessage
 }
 
 func (q *Queries) ListFavoriteExamplesAfter(ctx context.Context, arg ListFavoriteExamplesAfterParams) ([]ListFavoriteExamplesAfterRow, error) {
@@ -1024,6 +1364,7 @@ func (q *Queries) ListFavoriteExamplesAfter(ctx context.Context, arg ListFavorit
 			&i.AudioURL,
 			&i.SourceType,
 			&i.CreatedAt,
+			&i.TargetForms,
 		); err != nil {
 			return nil, err
 		}
@@ -1581,6 +1922,35 @@ func (q *Queries) ListWeakWords(ctx context.Context, arg ListWeakWordsParams) ([
 	return items, nil
 }
 
+const listWordExamplesForMistakes = `-- name: ListWordExamplesForMistakes :many
+SELECT id, examples FROM words WHERE id = ANY($1::bigint[])
+`
+
+type ListWordExamplesForMistakesRow struct {
+	ID       int64
+	Examples json.RawMessage
+}
+
+func (q *Queries) ListWordExamplesForMistakes(ctx context.Context, wordIds []int64) ([]ListWordExamplesForMistakesRow, error) {
+	rows, err := q.db.Query(ctx, listWordExamplesForMistakes, wordIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWordExamplesForMistakesRow{}
+	for rows.Next() {
+		var i ListWordExamplesForMistakesRow
+		if err := rows.Scan(&i.ID, &i.Examples); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWordNotes = `-- name: ListWordNotes :many
 SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
        w.audio_word_url, n.note, n.updated_at
@@ -2005,34 +2375,37 @@ func (q *Queries) UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) 
 }
 
 const upsertFavoriteExample = `-- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type, target_forms)
 SELECT $1::bigint, $2::bigint, $3::text,
-       $4::text, $5::text, $6::text
+       $4::text, $5::text, $6::text, $7::jsonb
 WHERE $2::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = $2)
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type
+    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    target_forms = excluded.target_forms
 WHERE f.user_id = $1
-RETURNING id, word_id, nl, en, audio_url, source_type, created_at, (xmax = 0)::boolean AS created
+RETURNING id, word_id, nl, en, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created
 `
 
 type UpsertFavoriteExampleParams struct {
-	UserID     int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	AudioURL   *string
-	SourceType string
+	UserID      int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	SourceType  string
+	TargetForms json.RawMessage
 }
 
 type UpsertFavoriteExampleRow struct {
-	ID         int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	AudioURL   *string
-	SourceType string
-	CreatedAt  time.Time
-	Created    bool
+	ID          int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	AudioURL    *string
+	SourceType  string
+	CreatedAt   time.Time
+	TargetForms json.RawMessage
+	Created     bool
 }
 
 func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteExampleParams) (UpsertFavoriteExampleRow, error) {
@@ -2043,6 +2416,7 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		arg.EN,
 		arg.AudioURL,
 		arg.SourceType,
+		arg.TargetForms,
 	)
 	var i UpsertFavoriteExampleRow
 	err := row.Scan(
@@ -2053,8 +2427,35 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		&i.AudioURL,
 		&i.SourceType,
 		&i.CreatedAt,
+		&i.TargetForms,
 		&i.Created,
 	)
+	return i, err
+}
+
+const upsertLearningTarget = `-- name: UpsertLearningTarget :one
+INSERT INTO learning_targets (kind, word_id, target_key)
+VALUES ($1, $3::bigint, $2)
+ON CONFLICT (target_key) DO UPDATE SET target_key = learning_targets.target_key
+RETURNING id, kind, word_id
+`
+
+type UpsertLearningTargetParams struct {
+	Kind      string
+	TargetKey string
+	WordID    *int64
+}
+
+type UpsertLearningTargetRow struct {
+	ID     int64
+	Kind   string
+	WordID *int64
+}
+
+func (q *Queries) UpsertLearningTarget(ctx context.Context, arg UpsertLearningTargetParams) (UpsertLearningTargetRow, error) {
+	row := q.db.QueryRow(ctx, upsertLearningTarget, arg.Kind, arg.TargetKey, arg.WordID)
+	var i UpsertLearningTargetRow
+	err := row.Scan(&i.ID, &i.Kind, &i.WordID)
 	return i, err
 }
 
@@ -2094,6 +2495,43 @@ func (q *Queries) UpsertUserDeckSettings(ctx context.Context, arg UpsertUserDeck
 		arg.DailyReviewLimit,
 		arg.HideArticleBeforeAnswer,
 		arg.IsActive,
+	)
+	return err
+}
+
+const upsertUserMistake = `-- name: UpsertUserMistake :exec
+INSERT INTO user_mistakes (user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9)
+ON CONFLICT (user_id, target_id, skill) DO UPDATE SET
+    state = excluded.state, last_error_code = excluded.last_error_code, last_prompt_hash = excluded.last_prompt_hash,
+    sample_prompt = excluded.sample_prompt, lapse_count = excluded.lapse_count, updated_at = excluded.updated_at
+WHERE user_mistakes.user_id = $1
+`
+
+type UpsertUserMistakeParams struct {
+	UserID         int64
+	TargetID       int64
+	Skill          string
+	State          string
+	LastErrorCode  string
+	LastPromptHash string
+	SamplePrompt   json.RawMessage
+	LapseCount     int32
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) UpsertUserMistake(ctx context.Context, arg UpsertUserMistakeParams) error {
+	_, err := q.db.Exec(ctx, upsertUserMistake,
+		arg.UserID,
+		arg.TargetID,
+		arg.Skill,
+		arg.State,
+		arg.LastErrorCode,
+		arg.LastPromptHash,
+		arg.SamplePrompt,
+		arg.LapseCount,
+		arg.UpdatedAt,
 	)
 	return err
 }

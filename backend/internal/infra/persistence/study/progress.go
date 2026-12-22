@@ -466,7 +466,7 @@ func (r *ProgressRepository) Totals(ctx context.Context, userID int64, date stri
 	}
 	row, err := r.queries.GetProgressTotals(ctx, sqlcdb.GetProgressTotalsParams{UserID: userID, Today: day})
 	return domainstudy.Totals{Learned: int(row.Learned), Mastered: int(row.Mastered), Favorites: int(row.Favorites),
-		Weak: int(row.Weak), Notes: int(row.Notes), Sentences: int(row.Sentences), TodayStudySeconds: int(row.TodayStudySeconds)}, err
+		Weak: int(row.Weak), Notes: int(row.Notes), Sentences: int(row.Sentences), Mistakes: int(row.Mistakes), TodayStudySeconds: int(row.TodayStudySeconds)}, err
 }
 
 func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq int64, limit int) ([]domainstudy.ProgressItem, error) {

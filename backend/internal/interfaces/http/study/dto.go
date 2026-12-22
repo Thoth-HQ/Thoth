@@ -85,6 +85,7 @@ type Totals struct {
 	Weak              int `json:"weak"`
 	Notes             int `json:"notes"`
 	Sentences         int `json:"sentences"`
+	Mistakes          int `json:"mistakes"`
 	TodayStudySeconds int `json:"today_study_seconds"`
 }
 
@@ -443,25 +444,30 @@ type Page[T any] struct {
 }
 
 type favoriteExampleRequest struct {
-	WordID     *int64       `json:"word_id"`
-	NL         requestText  `json:"nl"`
-	EN         requestText  `json:"en"`
-	AudioURL   *requestText `json:"audio_url"`
-	SourceType requestText  `json:"source_type"`
+	TargetForms optional[[]requestText] `json:"target_forms"`
+	WordID      *int64                  `json:"word_id"`
+	NL          requestText             `json:"nl"`
+	EN          requestText             `json:"en"`
+	AudioURL    *requestText            `json:"audio_url"`
+	SourceType  requestText             `json:"source_type"`
 }
 
 type FavoriteExample struct {
-	ID         int64     `json:"id"`
-	WordID     *int64    `json:"word_id"`
-	NL         string    `json:"nl"`
-	EN         string    `json:"en"`
-	AudioURL   *string   `json:"audio_url"`
-	SourceType string    `json:"source_type"`
-	CreatedAt  time.Time `json:"created_at"`
+	TargetForms []string  `json:"target_forms"`
+	ID          int64     `json:"id"`
+	WordID      *int64    `json:"word_id"`
+	NL          string    `json:"nl"`
+	EN          string    `json:"en"`
+	AudioURL    *string   `json:"audio_url"`
+	SourceType  string    `json:"source_type"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 func favoriteExample(e domainstudy.FavoriteExample) FavoriteExample {
-	return FavoriteExample{ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
+	if e.TargetForms == nil {
+		e.TargetForms = []string{}
+	}
+	return FavoriteExample{TargetForms: e.TargetForms, ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
 }
 
 type SpellingPracticeWord struct {
@@ -562,4 +568,110 @@ type ExportSentence struct {
 	EN         string    `json:"en"`
 	SourceType string    `json:"source_type"`
 	CreatedAt  time.Time `json:"created_at"`
+}
+
+type practiceAttemptRequest struct {
+	TargetKind   requestText     `json:"target_kind"`
+	TargetKey    requestText     `json:"target_key"`
+	WordID       *int64          `json:"word_id"`
+	Skill        requestText     `json:"skill"`
+	ExerciseType requestText     `json:"exercise_type"`
+	PromptHash   requestText     `json:"prompt_hash"`
+	Correct      *bool           `json:"correct"`
+	HintUsed     optional[bool]  `json:"hint_used"`
+	ErrorCode    requestText     `json:"error_code"`
+	DurationMS   optional[int]   `json:"duration_ms"`
+	SamplePrompt json.RawMessage `json:"sample_prompt"`
+}
+
+type PracticeAttemptResult struct {
+	Recorded        bool   `json:"recorded"`
+	AlreadyRecorded bool   `json:"already_recorded"`
+	TargetID        int64  `json:"target_id"`
+	Skill           string `json:"skill"`
+	MistakeState    string `json:"mistake_state"`
+}
+
+type dismissMistakeRequest struct {
+	TargetID int64       `json:"target_id"`
+	Skill    requestText `json:"skill"`
+}
+
+type DismissMistakeResult struct {
+	TargetID int64  `json:"target_id"`
+	Skill    string `json:"skill"`
+	State    string `json:"state"`
+}
+
+type AlternateExample struct {
+	NL          string   `json:"nl"`
+	EN          string   `json:"en"`
+	TargetForms []string `json:"target_forms"`
+	AudioURL    *string  `json:"audio_url"`
+	PromptHash  string   `json:"prompt_hash"`
+}
+
+type MistakeItem struct {
+	TargetID          int64              `json:"target_id"`
+	TargetKind        string             `json:"target_kind"`
+	TargetKey         string             `json:"target_key"`
+	Skill             string             `json:"skill"`
+	WordID            *int64             `json:"word_id"`
+	Lemma             string             `json:"lemma"`
+	Article           *string            `json:"article"`
+	EN                string             `json:"en"`
+	AudioWordURL      *string            `json:"audio_word_url"`
+	State             string             `json:"state"`
+	LastErrorCode     string             `json:"last_error_code"`
+	LastPromptHash    string             `json:"last_prompt_hash"`
+	SamplePrompt      json.RawMessage    `json:"sample_prompt"`
+	LapseCount        int                `json:"lapse_count"`
+	UpdatedAt         time.Time          `json:"updated_at"`
+	AlternateExamples []AlternateExample `json:"alternate_examples"`
+}
+
+type MistakeListResult struct {
+	Items []MistakeItem `json:"items"`
+	Total int           `json:"total"`
+}
+
+func mistakeItem(m domainstudy.MistakeItem) MistakeItem {
+	return MistakeItem{TargetID: m.TargetID, TargetKind: m.TargetKind, TargetKey: m.TargetKey, Skill: m.Skill, WordID: m.WordID,
+		Lemma: m.Lemma, Article: m.Article, EN: m.EN, AudioWordURL: m.AudioWordURL, State: m.State, LastErrorCode: m.LastErrorCode,
+		LastPromptHash: m.LastPromptHash, SamplePrompt: m.SamplePrompt, LapseCount: m.LapseCount, UpdatedAt: m.UpdatedAt,
+		AlternateExamples: mapSlice(m.AlternateExamples, func(ex domainstudy.AlternateExample) AlternateExample { return AlternateExample(ex) })}
+}
+
+type ClozeBlank struct {
+	Start  int    `json:"start"`
+	End    int    `json:"end"`
+	Answer string `json:"answer"`
+	Kind   string `json:"kind"`
+}
+
+type ClozeItem struct {
+	SourceType          string       `json:"source_type"`
+	SourceID            int64        `json:"source_id"`
+	WordID              *int64       `json:"word_id"`
+	TargetKind          string       `json:"target_kind"`
+	TargetKey           string       `json:"target_key"`
+	Lemma               string       `json:"lemma"`
+	Article             *string      `json:"article"`
+	EN                  string       `json:"en"`
+	NL                  string       `json:"nl"`
+	Blanks              []ClozeBlank `json:"blanks"`
+	AudioURL            *string      `json:"audio_url"`
+	PromptHash          string       `json:"prompt_hash"`
+	DegradedSingleBlank bool         `json:"degraded_single_blank"`
+}
+
+type ClozePracticeResult struct {
+	Items []ClozeItem `json:"items"`
+}
+
+func clozeItem(item domainstudy.ClozeItem) ClozeItem {
+	return ClozeItem{SourceType: item.SourceType, SourceID: item.SourceID, WordID: item.WordID, TargetKind: item.TargetKind,
+		TargetKey: item.TargetKey, Lemma: item.Lemma, Article: item.Article, EN: item.EN, NL: item.NL, AudioURL: item.AudioURL,
+		PromptHash: item.PromptHash, DegradedSingleBlank: item.DegradedSingleBlank,
+		Blanks: mapSlice(item.Blanks, func(b domainstudy.ClozeBlank) ClozeBlank { return ClozeBlank(b) })}
 }

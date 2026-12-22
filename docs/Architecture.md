@@ -87,11 +87,12 @@ data/raw/kaikki.*.jsonl ──▶ build_dict.py ──────────�
 
 ## 5. PostgreSQL 16 数据库架构
 
-嵌入迁移 `001`–`008` 共创建 21 张表（[迁移清单](./SPEC.md#6-数据库-schemapostgresql-16)）：
+嵌入迁移 `001`–`009` 共创建 24 张业务表（[迁移清单](./SPEC.md#6-数据库-schemapostgresql-16)）：
 
 - `001` 建立下列 10 张核心表，`002` 增加 `study_operations`，`003` 扩展公开与私有词书、弱词及进度同步序列。
 - `004` 增加 `user_preferences`、`user_word_notes`、`user_favorite_examples`、`sprint_sessions` 和学习时长字段，`005` 增加 `corpus_sentences` 与 GIN 索引，`006` 增加词典检索索引。
 - `007` 增加 `user_captures`、`capture_words`、`capture_daily_usage`，`008` 增加 `capture_commit_operations`、`capture_pending_deletes`、学习操作请求摘要与查询索引。
+- `009` 增加共享目标 `learning_targets`、按用户隔离的作答流水 `practice_attempts` 和错题状态 `user_mistakes`，并为收藏例句增加 `target_forms` 数组。
 
 ### 5.1 初始双域逻辑 ER 模型（公共共享域 vs 用户隔离域）
 
@@ -134,9 +135,11 @@ data/raw/kaikki.*.jsonl ──▶ build_dict.py ──────────�
    - `idx_progress_user_due`：`(user_id, due_at) WHERE status = 'learned'`（加速到期复习拉取）。
    - `idx_progress_user_fav`：`(user_id, updated_at DESC) WHERE is_favorite = TRUE`（加速生词本分页）。
    - `idx_progress_user_mastered`：`(user_id, updated_at DESC) WHERE status = 'mastered'`（加速熟词分页）。
+   - `idx_user_mistakes_active` 覆盖 `(user_id, updated_at DESC, target_id, skill) WHERE state IN ('open', 'clearing')`，用于活动错题计数与有序拉取。
 2. **外键与查询索引**：`idx_deck_words_order(deck_id, sort_order)`、`idx_deck_words_word(word_id, deck_id)`、`idx_review_logs_word(word_id)`、`idx_dict_forms_form(form)`、`idx_dict_forms_lemma(lemma)`。
 3. **短事务与并发安全**：
    - 写操作（毕业 / 复习提交 / 切词书）均在单一短事务内完成，**严禁在事务内发起外部 HTTP 请求（如 Azure TTS）**。
    - 固定跨表锁序：`user_deck_settings` → `user_progress` → `review_logs` → `daily_checkins`；首次毕业采用 `INSERT ... ON CONFLICT (user_id, word_id) DO UPDATE` 原子占位，防空行 `FOR UPDATE` 竞态。
+   - 专项作答按用户锁定 `practice_attempt:<operation_key>` 并检查重放，绑定目标后锁定 `mistake:<target_id>:<skill>`，在同一事务内读取并锁定错题行、执行领域状态转换、写入错题和作答流水。练习、错题和填空独立于 FSRS、复习日志、签到和词书设置。
    - `pgxpool` 显式配置最大连接数与空闲超时，适配 2C4G 宿主机。
 4. **Phase 5 公共表安全同步**：通过临时 staging 表按 `decks.slug` / `words.lemma` 幂等 `UPSERT` 公共表并更新 `deck_words`，**严禁 `DROP`/`TRUNCATE` 覆盖 `words.id`**，确保线上 `user_progress` 外键零破坏。

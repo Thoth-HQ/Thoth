@@ -32,6 +32,7 @@ type Totals struct {
 	Weak              int
 	Notes             int
 	Sentences         int
+	Mistakes          int
 	TodayStudySeconds int
 }
 

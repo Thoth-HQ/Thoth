@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -58,10 +59,11 @@ func NormalizeWordNote(raw string) (string, error) {
 }
 
 type FavoriteExampleInput struct {
-	WordID     *int64
-	NL, EN     string
-	AudioURL   *string
-	SourceType string
+	WordID      *int64
+	NL, EN      string
+	AudioURL    *string
+	SourceType  string
+	TargetForms []string
 }
 
 type FavoriteExample struct {
@@ -75,6 +77,18 @@ func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, er
 	if in.NL == "" || !validText(in.NL, 500) || !validText(in.EN, 500) || (in.WordID != nil && *in.WordID <= 0) {
 		return FavoriteExampleInput{}, ErrInvalidInput
 	}
+	forms := make([]string, 0, min(len(in.TargetForms), 8))
+	for _, raw := range in.TargetForms {
+		form := strings.TrimSpace(raw)
+		if form == "" || slices.Contains(forms, form) {
+			continue
+		}
+		if len(forms) >= 8 || !validPracticeText(form, 80) {
+			return FavoriteExampleInput{}, ErrInvalidInput
+		}
+		forms = append(forms, form)
+	}
+	in.TargetForms = forms
 	switch in.SourceType {
 	case "":
 		in.SourceType = "word_example"
