@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildArticleAttempt, buildClozeAttempt, buildSpellingAttempt, buildVerbAttempt,
+  buildArticleAttempt, buildClozeAttempt, buildGrammarAttempt, buildSpellingAttempt, buildVerbAttempt,
   clampDurationMs, classifyVerbError, formatErrorDiagnostic,
 } from './practice'
+import { getGrammarPack } from './grammar'
 import { buildVerbCard } from './verbDrill'
 
 const separableVerb = {
@@ -67,6 +68,9 @@ describe('classifyVerbError', () => {
     expect(formatErrorDiagnostic('missing_particle')).toBe('Missing particle')
     expect(formatErrorDiagnostic('wrong_auxiliary')).toBe('Wrong auxiliary')
     expect(formatErrorDiagnostic('wrong_article')).toBe('Wrong article')
+    expect(formatErrorDiagnostic('v2_order')).toBe('Verb stays in second position')
+    expect(formatErrorDiagnostic('subordinate_order')).toBe('Verb moves to the end')
+    expect(formatErrorDiagnostic('separable_order')).toBe('Check separable verb placement')
     expect(formatErrorDiagnostic('wrong_spelling')).toBeNull()
     expect(formatErrorDiagnostic(undefined)).toBeNull()
   })
@@ -149,6 +153,32 @@ describe('attempt builders', () => {
       exercise_type: 'cloze',
       prompt_hash: 'hash-1',
       error_code: 'wrong_cloze',
+    })
+
+    const v2Item = getGrammarPack('v2').items[0]
+    expect(buildGrammarAttempt(v2Item, { correct: false, hintUsed: true, revealed: false, durationMs: 550 })).toEqual({
+      target_kind: 'grammar',
+      target_key: 'grammar:nl.v2.time_fronting',
+      word_id: undefined,
+      skill: 'word_order',
+      exercise_type: 'token_order',
+      prompt_hash: 'v2-time-1',
+      correct: false,
+      hint_used: true,
+      error_code: 'v2_order',
+      duration_ms: 550,
+      sample_prompt: {
+        id: v2Item.id,
+        pack_id: v2Item.pack_id,
+        rule_label: v2Item.rule_label,
+        en: v2Item.en,
+        starts_with: v2Item.starts_with,
+        tokens: v2Item.tokens,
+        accepted: v2Item.accepted,
+        punctuation: v2Item.punctuation,
+        rule_hint: v2Item.rule_hint,
+        error_code: v2Item.error_code,
+      },
     })
   })
 })

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { audioPlayer } from '../audio/player'
@@ -140,4 +140,52 @@ it('surfaces inline error when attempt saving fails without blocking progression
   await screen.findByText('Could not save attempt')
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
   await screen.findByRole('heading', { name: '0 resolved' })
+})
+
+it('serves an alternate grammar prompt for word_order mistakes and resolves it without word_id', async () => {
+  const grammarMistake: MistakeItem = {
+    target_id: 42,
+    target_kind: 'grammar',
+    target_key: 'grammar:nl.v2.time_fronting',
+    skill: 'word_order',
+    word_id: null,
+    lemma: '',
+    article: null,
+    en: '',
+    audio_word_url: null,
+    state: 'open',
+    last_error_code: 'v2_order',
+    last_prompt_hash: 'v2-time-1',
+    sample_prompt: {},
+    lapse_count: 1,
+    updated_at: '2026-12-22T12:02:00Z',
+    alternate_examples: [],
+  }
+  let submitted: Record<string, unknown> | null = null
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/practice/mistakes?limit=10') return Response.json({ items: [grammarMistake], total: 1 })
+    if (url === '/api/practice/attempts') {
+      submitted = JSON.parse(String(init?.body))
+      return Response.json({ recorded: true, already_recorded: false, target_id: 42, skill: 'word_order', mistake_state: 'resolved' })
+    }
+    return Response.json({})
+  })
+
+  render(<MemoryRouter><MistakesPage /></MemoryRouter>)
+  await screen.findByText('Vanavond')
+  const bank = within(screen.getByRole('group', { name: 'Available words' }))
+  for (const token of ['eten', 'we', 'thuis']) {
+    fireEvent.click(bank.getByRole('button', { name: token }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+  await screen.findByText('Resolved')
+  expect(submitted).toMatchObject({
+    target_kind: 'grammar',
+    target_key: 'grammar:nl.v2.time_fronting',
+    skill: 'word_order',
+    exercise_type: 'token_order',
+    prompt_hash: 'v2-time-2',
+    correct: true,
+  })
+  expect(submitted).not.toHaveProperty('word_id')
 })

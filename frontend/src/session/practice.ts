@@ -2,6 +2,7 @@ import { recordPracticeAttempt } from '../api/client'
 import type {
   ArticlePracticeItem, ClozeItem, PracticeAttemptInput, SpellingPracticeItem,
 } from '../types/api'
+import type { GrammarTokenOrderItem } from './grammar'
 import { normalizeSpelling, stripDiacritics } from './spelling'
 import { primaryVerbTarget, type VerbDrillCard } from './verbDrill'
 
@@ -48,6 +49,9 @@ export function formatErrorDiagnostic(errorCode?: string): string | null {
     case 'missing_particle': return 'Missing particle'
     case 'wrong_auxiliary': return 'Wrong auxiliary'
     case 'wrong_article': return 'Wrong article'
+    case 'v2_order': return 'Verb stays in second position'
+    case 'subordinate_order': return 'Verb moves to the end'
+    case 'separable_order': return 'Check separable verb placement'
     default: return null
   }
 }
@@ -140,6 +144,33 @@ export function buildClozeAttempt(item: ClozeItem, attempt: AttemptMeta): Practi
       blanks: item.blanks,
       audio_url: item.audio_url,
       degraded_single_blank: item.degraded_single_blank,
+    },
+  }
+}
+
+export function buildGrammarAttempt(item: GrammarTokenOrderItem, attempt: AttemptMeta): PracticeAttemptInput {
+  return {
+    target_kind: 'grammar',
+    target_key: item.target_key,
+    word_id: undefined,
+    skill: 'word_order',
+    exercise_type: 'token_order',
+    prompt_hash: item.id,
+    correct: attempt.correct,
+    hint_used: attempt.hintUsed,
+    error_code: attempt.correct ? undefined : (attempt.errorCode || item.error_code),
+    duration_ms: clampDurationMs(attempt.durationMs),
+    sample_prompt: {
+      id: item.id,
+      pack_id: item.pack_id,
+      rule_label: item.rule_label,
+      en: item.en,
+      starts_with: item.starts_with,
+      tokens: item.tokens,
+      accepted: item.accepted,
+      punctuation: item.punctuation,
+      rule_hint: item.rule_hint,
+      error_code: item.error_code,
     },
   }
 }

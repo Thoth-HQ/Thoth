@@ -337,6 +337,72 @@ test('mistake two-step clearing, dismiss, and separable-verb cloze flow', async 
   errors.assertClean()
 })
 
+test('grammar word order resolves via transfer sentence and keeps FSRS isolated', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page, { strictAudio: true })
+
+  await registerViaUI(page, `e2e-stage2c-${Date.now()}@example.invalid`, 'StrongPass123!', 'Stage2C Test')
+  await page.getByRole('link', { name: 'Practice', exact: true }).click()
+  await expect(page).toHaveURL('/practice')
+  await expect(page.getByRole('heading', { name: 'Grammar', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Word order', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Separable verbs', exact: true })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Word order', exact: true }).click()
+  await expect(page).toHaveURL('/practice/grammar/v2')
+  for (const vp of [{ width: 375, height: 812 }, { width: 402, height: 874 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(vp)
+    const overflow = await page.getByRole('main').evaluate(main => Math.max(
+      document.documentElement.scrollWidth - window.innerWidth,
+      main.scrollWidth - main.clientWidth,
+    ))
+    expect(overflow, `/practice/grammar/v2 at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(0)
+  }
+  await page.setViewportSize({ width: 402, height: 874 })
+
+  const bank = page.getByRole('group', { name: 'Available words' })
+  for (const token of ['ik', 'ga', 'naar', 'Amsterdam']) {
+    await bank.getByRole('button', { name: token, exact: true }).click()
+  }
+  const missReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Check' }).click()
+  const missRes = await missReq
+  expect(missRes.request().postDataJSON()).not.toHaveProperty('word_id')
+  expect(await missRes.json()).toMatchObject({ mistake_state: 'open' })
+  await expect(page.getByText('Verb stays in second position', { exact: true })).toBeVisible()
+
+  await page.goto('/practice')
+  await page.getByRole('link', { name: /Mistakes\s*1\s*Start/i }).click()
+  await expect(page).toHaveURL('/practice/mistakes')
+  await expect(page.getByText('Vanavond', { exact: true })).toBeVisible()
+  const transferBank = page.getByRole('group', { name: 'Available words' })
+  for (const token of ['eten', 'we', 'thuis']) {
+    await transferBank.getByRole('button', { name: token, exact: true }).click()
+  }
+  const resolveReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Check' }).click()
+  expect(await (await resolveReq).json()).toMatchObject({ mistake_state: 'resolved' })
+  await expect(page.getByText('Resolved', { exact: true })).toBeVisible()
+
+  await page.goto('/practice/grammar/separable')
+  await expect(page.getByText('Ik', { exact: true })).toBeVisible()
+  const sepBank = page.getByRole('group', { name: 'Available words' })
+  for (const token of ['bel', 'je', 'morgen', 'op']) {
+    await sepBank.getByRole('button', { name: token, exact: true }).click()
+  }
+  const sepReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
+  await page.getByRole('button', { name: 'Check' }).click()
+  expect((await sepReq).status()).toBe(200)
+  await expect(page.getByText('Correct', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ik bel je morgen op.', { exact: true })).toBeVisible()
+
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Check in', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Learn\s*2/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Review\s*0/ })).toBeVisible()
+  errors.assertClean()
+})
+
 test('dictionary search reduces inflections and opens lookup sheet with corpus examples', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
   const errors = watchErrors(page)

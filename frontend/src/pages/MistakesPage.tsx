@@ -4,6 +4,7 @@ import { dismissMistake, getActiveMistakes, recordPracticeAttempt } from '../api
 import { audioPlayer } from '../audio/player'
 import { DrillClozeForm } from '../components/DrillCloze'
 import { DrillAudioButton, DrillPanel, type DrillCardProps } from '../components/DrillSession'
+import { DrillTokenOrderForm } from '../components/DrillTokenOrder'
 import { DrillTypingForm } from '../components/DrillTyping'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
@@ -11,6 +12,7 @@ import { primary, useShortcuts } from '../components/StudySession'
 import { ArticlePill } from '../components/WordDetail'
 import { getArticleHint } from '../session/articleRules'
 import { buildAlternateClozeBlanks } from '../session/cloze'
+import { findGrammarItem, type GrammarErrorCode, type GrammarPackId, type GrammarTokenOrderItem } from '../session/grammar'
 import { clampDurationMs, classifyVerbError } from '../session/practice'
 import { checkSpelling } from '../session/spelling'
 import { createStudyTimer } from '../session/timer'
@@ -118,6 +120,47 @@ function asVerbTense(value: unknown): VerbTense {
     : 'past_sg'
 }
 
+function asGrammarErrorCode(value: unknown): GrammarErrorCode {
+  return value === 'subordinate_order' || value === 'separable_order' ? value : 'v2_order'
+}
+
+function resolveGrammarMistake(item: MistakeItem): { grammarItem: GrammarTokenOrderItem; promptHash: string } | null {
+  const catalogMatch = findGrammarItem(item.target_key, item.last_prompt_hash)
+  if (catalogMatch && catalogMatch.id !== item.last_prompt_hash) {
+    return { grammarItem: catalogMatch, promptHash: catalogMatch.id.slice(0, 128) }
+  }
+  const sample = item.sample_prompt ?? {}
+  const tokens = asStringArray(sample.tokens)
+  const en = asString(sample.en)
+  const ruleHint = asString(sample.rule_hint)
+  if (tokens.length > 0 && en && ruleHint) {
+    const rawAccepted = Array.isArray(sample.accepted)
+      ? sample.accepted.map(entry => asStringArray(entry)).filter(entry => entry.length === tokens.length)
+      : []
+    const packId: GrammarPackId = sample.pack_id === 'separable' ? 'separable' : 'v2'
+    return {
+      grammarItem: {
+        id: asString(sample.id) ?? item.last_prompt_hash ?? item.target_key,
+        pack_id: packId,
+        target_key: item.target_key,
+        rule_label: asString(sample.rule_label) ?? 'Word order',
+        en,
+        starts_with: asString(sample.starts_with),
+        tokens,
+        accepted: rawAccepted,
+        punctuation: typeof sample.punctuation === 'string' ? sample.punctuation : '.',
+        rule_hint: ruleHint,
+        error_code: asGrammarErrorCode(sample.error_code ?? item.last_error_code),
+      },
+      promptHash: defaultPromptHash(item),
+    }
+  }
+  if (catalogMatch) {
+    return { grammarItem: catalogMatch, promptHash: defaultPromptHash(item) }
+  }
+  return null
+}
+
 export function MistakesPage() {
   const [round, setRound] = useState(0)
   return <MistakesLoader key={round} onRestart={() => setRound(r => r + 1)} />
@@ -210,6 +253,11 @@ function MistakesRound({ initialItems, initialTotal, onRestart }: {
       }
     }
     return null
+  }, [current])
+
+  const resolvedGrammar = useMemo(() => {
+    if (!current || current.skill !== 'word_order') return null
+    return resolveGrammarMistake(current)
   }, [current])
 
   const audioUrl = current
@@ -365,7 +413,9 @@ function MistakesRound({ initialItems, initialTotal, onRestart }: {
 
   const promptHash = item.skill === 'cloze' && resolvedCloze
     ? resolvedCloze.promptHash
-    : alternatePromptHash(item)
+    : item.skill === 'word_order' && resolvedGrammar
+      ? resolvedGrammar.promptHash
+      : alternatePromptHash(item)
 
   const mockSession = {
     item,
@@ -397,8 +447,8 @@ function MistakesRound({ initialItems, initialTotal, onRestart }: {
         </p>
       )}
       <MistakeCardBody key={cardKey} item={item} session={mockSession} inFeedback={inFeedback}
-        resolvedCloze={resolvedCloze} extraFeedback={extraFeedback} secondaryAction={dismissButton}
-        onAnswer={answer => void submitAttempt(answer, promptHash)} />
+        resolvedCloze={resolvedCloze} resolvedGrammar={resolvedGrammar} extraFeedback={extraFeedback}
+        secondaryAction={dismissButton} onAnswer={answer => void submitAttempt(answer, promptHash)} />
       {inFeedback && (
         <footer className="flex shrink-0 items-center gap-2 py-2">
           {dismissButton && (
@@ -416,16 +466,27 @@ function MistakesRound({ initialItems, initialTotal, onRestart }: {
   )
 }
 
-function MistakeCardBody({ item, session, inFeedback, resolvedCloze, extraFeedback, secondaryAction, onAnswer }: {
+function MistakeCardBody({ item, session, inFeedback, resolvedCloze, resolvedGrammar, extraFeedback, secondaryAction, onAnswer }: {
   item: MistakeItem
   session: DrillCardProps<MistakeItem>
   inFeedback: boolean
   resolvedCloze: { nl: string; en: string; blanks: ClozeBlank[]; audioUrl: string | null; promptHash: string } | null
+  resolvedGrammar: { grammarItem: GrammarTokenOrderItem; promptHash: string } | null
   extraFeedback: ReactNode
   secondaryAction: ReactNode
   onAnswer: (answer: AttemptAnswer) => void
 }) {
   const sample = item.sample_prompt ?? {}
+  if (item.skill === 'word_order' && resolvedGrammar) {
+    return (
+      <DrillTokenOrderForm
+        item={resolvedGrammar.grammarItem}
+        extraFeedback={extraFeedback}
+        secondaryAction={secondaryAction}
+        onSubmit={onAnswer}
+      />
+    )
+  }
   if (item.skill === 'cloze' && resolvedCloze) {
     return (
       <DrillClozeForm
