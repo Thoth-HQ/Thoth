@@ -43,23 +43,26 @@
 | 包路径 | 分层与职责 | 依赖规则与边界 | 测试策略 |
 |---|---|---|---|
 | `internal/db/{migrations,queries,sqlc}` | 嵌入式版本化 SQL 迁移、权威 `.sql` 查询与 `sqlc` 生成的 `pgx/v5` 代码（`sqlcdb`） | 仅由 `internal/infra/database` 与 `internal/infra/persistence/*` 引用；局部索引敏感查询按分支拆分静态 SQL | `sqlc generate` 一致性校验与迁移测试 |
-| `internal/domain/{account,srs,dictionary,study}` | 纯实体、值对象、业务规则（邮箱凭据、FSRS 调度、分词归一、4 级干扰项、`LocalDay`、毕业/复习状态转移、幂等键校验）、领域错误与仓储契约 | 仅依赖标准库与纯领域包；**零 `pgx`、`sqlc`、`net/http` 或 HTTP JSON 标签**；`study` 内清晰区分只读 `CatalogRepository` 与读写 `ProgressRepository` | 纯内存 `*_test.go` 单测（零数据库依赖） |
-| `internal/application/{account,dictionary,study}` | 用例编排 `Service`、入参/出参模型及最小外部端口接口（`PasswordHasher`、`TokenSigner`、`TTSProvider`、`AudioStore`）；写用例显式接收 `OccurredAt` 与 `OperationKey` | 依赖 `domain/*` 接口与自身声明的最小接口；不持有 `pgx.Tx` 或 SQL | 脱离数据库的用例单测 |
-| `internal/infra/{config,database,security,tts,persistence}` | 环境变量校验、`pgxpool` 与嵌入式迁移、HS256 JWT + bcrypt（含防计时 `dummyHash`）、Azure/Noop TTS 与原子落盘、`sqlc` + `Queries.WithTx` 仓储实现 | 实现 `domain` 与 `application` 接口；短事务与固定锁序（`study_operations` → `user_deck_settings` → `user_progress` → `review_logs` → `daily_checkins`）全部收敛在 `persistence/*`；外部 HTTP 调用严格在事务外 | 直连隔离 PG 16 执行 `-race` 集成、并发、幂等与越权测试 |
-| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,router}` | Bearer JWT 中间件（写入 `user_id` context）、严格 JSON 编解码与领域错误映射（400/401/403/404/409/500/503）、各域 `dto.go` + `handler.go` 及 `chi` 集中路由 | 仅调用 `application/*`（与 `/api/health` 最小健康探针）；HTTP 契约字段隔离在 `dto.go` | `httptest` + 真实 PG 覆盖全路由契约与多用户并发隔离 |
+| `internal/domain/{account,srs,dictionary,study,corpus,capture}` | 纯实体、值对象、业务规则（邮箱凭据、FSRS 调度、分词归一、4 级干扰项、`LocalDay`、毕业/复习状态转移、幂等键校验）、领域错误与仓储契约 | 仅依赖标准库与纯领域包；**零 `pgx`、`sqlc`、`net/http` 或 HTTP JSON 标签**；`study` 内清晰区分只读 `CatalogRepository` 与读写 `ProgressRepository` | 纯内存 `*_test.go` 单测（零数据库依赖） |
+| `internal/application/{account,dictionary,study,corpus,capture,admin}` | 用例编排 `Service`、入参/出参模型及最小外部端口接口（`PasswordHasher`、`TokenSigner`、`TTSProvider`、`AudioStore`）；写用例显式接收 `OccurredAt` 与 `OperationKey` | 依赖 `domain/*` 接口与自身声明的最小接口；不持有 `pgx.Tx` 或 SQL | 脱离数据库的用例单测 |
+| `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture}` | 环境变量校验、`pgxpool` 与嵌入式迁移、HS256 JWT + bcrypt（含防计时 `dummyHash`）、Azure/Noop TTS 与原子落盘、`sqlc` + `Queries.WithTx` 仓储实现、词书包、日志、指标与照片处理 | 实现 `domain` 与 `application` 接口；短事务与固定锁序（`study_operations` → `user_deck_settings` → `user_progress` → `review_logs` → `daily_checkins`）全部收敛在 `persistence/*`；外部 HTTP 调用严格在事务外 | 直连隔离 PG 16 执行 `-race` 集成、并发、幂等与越权测试 |
+| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,corpus,capture,router}` | Bearer JWT 中间件（写入 `user_id` context）、严格 JSON 编解码与领域错误映射（400/401/403/404/409/500/503）、各域 `dto.go` + `handler.go` 及 `chi` 集中路由 | 仅调用 `application/*`（与 `/api/health` 最小健康探针）；HTTP 契约字段隔离在 `dto.go` | `httptest` + 真实 PG 覆盖全路由契约与多用户并发隔离 |
+| `internal/interfaces/cli` | 管理命令解析与输出 | 调用 `application/admin` 用例 | `admin_test.go` |
 
 ---
 
 ## 3. 前端 PWA 架构（`frontend/`）
 
-前端同样将状态与浏览器副作用沉淀到 **3 个纯 TypeScript 深模块**，React 页面只负责轻量渲染与用户事件绑定：
+前端以 TypeScript 模块管理会话、浏览器副作用与路由配置，React 页面负责渲染与事件绑定：
 
 | 模块 / 层 | 职责 | 关键约束 |
 |---|---|---|
 | `src/audio/player.ts` | 维护全局唯一 `<audio>` 实例、首页手势同步静音解锁、快速切词竞态取消、播放失败手动降级状态 | 严禁组件内 `new Audio()`；对外仅暴露 `unlock()`、`play(url)` 与状态订阅 |
 | `src/session/learnMachine.ts` | 3 点本轮状态机（Stage 0/1/2）、单次呈现最多计错 1 次、`stage` 答错不变、3–5/5–8 插队及本地未持久化步 `undo()` 快照 | 纯函数/状态机，脱离 UI 用 Vitest 独立覆盖全部边界 |
 | `src/api/client.ts` | 统一附加 JWT Header、401 清理本地态、写请求附带幂等标识与错误归一化 | 与 Vite `/api`、`/audio` 代理及 PWA 缓存策略协同 |
-| `src/pages/*` & `components/*` | `Login`、`Home`、`Learn`、`Review`、`Decks`、`Stats`、`LookupSheet` | `h-[100dvh]` 安全区避让、名动兼类独立共存渲染、零开发期/算法术语泄漏、遵守 `.unslop-anything/chart.md` |
+| `src/features/registry.ts` | 编译期 `FeatureModule` 注册表派生认证路由、`AppShell` 背景与会话标志、Practice 活动分组 | 弱词入口复用 Review 路由，省略空分组 |
+| `src/App.tsx`、`src/components/AppShell.tsx` | 认证守卫、旧链接重定向、四项主导航与页面错误边界 | 认证页面按路由使用 `React.lazy` 和 `Suspense` 分包，Library 按需加载 `CapturesSection` |
+| `src/pages/*`、`src/components/*` | `Login`、`Home`、`Practice`、`Library`、`Me`、`Learn`、`Review`、专项练习与 `LookupSheet` | `h-[100dvh]` 安全区避让、名动兼类独立共存渲染、零开发期/算法术语泄漏、遵守 `.unslop-anything/chart.md` |
 
 ---
 
@@ -83,7 +86,13 @@ data/raw/kaikki.*.jsonl ──▶ build_dict.py ──────────�
 
 ## 5. PostgreSQL 16 数据库架构
 
-### 5.1 双域逻辑 ER 模型（公共共享域 vs 用户隔离域）
+嵌入迁移 `001`–`008` 共创建 21 张表（[迁移清单](./SPEC.md#6-数据库-schemapostgresql-16)）：
+
+- `001` 建立下列 10 张核心表，`002` 增加 `study_operations`，`003` 扩展公开与私有词书、弱词及进度同步序列。
+- `004` 增加 `user_preferences`、`user_word_notes`、`user_favorite_examples`、`sprint_sessions` 和学习时长字段，`005` 增加 `corpus_sentences` 与 GIN 索引，`006` 增加词典检索索引。
+- `007` 增加 `user_captures`、`capture_words`、`capture_daily_usage`，`008` 增加 `capture_commit_operations`、`capture_pending_deletes`、学习操作请求摘要与查询索引。
+
+### 5.1 初始双域逻辑 ER 模型（公共共享域 vs 用户隔离域）
 
 ```text
 【公共共享域：全站单份存储】                     【用户隔离域：强制 JWT user_id 条件】
@@ -107,9 +116,9 @@ data/raw/kaikki.*.jsonl ──▶ build_dict.py ──────────�
 
 | 表名 | 所属域 | 主键 | 核心字段与设计要点 |
 |---|---|---|---|
-| `decks` | 公共 | `id` (`slug` 唯一) | 6 本公开词书：`dutch-core`、`dutch-general`（默认激活）、`dutch-newspapers`、`dutch-fiction`、`dutch-web`、`dutch-spoken` |
+| `decks` | 公开或所有者隔离 | `id` (`slug` 唯一) | 6 本公开词书：`dutch-core`、`dutch-general`（默认激活）、`dutch-newspapers`、`dutch-fiction`、`dutch-web`、`dutch-spoken` |
 | `words` | 公共 | `id` (`lemma` 唯一) | 荷/英双语词条；含 `variants`/`poses`/`is_reflexive`、`article`/`plural`、`conjugations`、`senses`、`examples`（`target_forms[]`）、四模块 `JSONB` 与 `/audio/words/...` |
-| `deck_words` | 公共 | `(deck_id, word_id)` | 多对多归属；`sort_order` 存对应词书最小 `Rank` |
+| `deck_words` | 随词书隔离 | `(deck_id, word_id)` | 多对多归属；`sort_order` 存对应词书最小 `Rank` |
 | `dict_entries` | 公共 | `lemma` | Kaikki 英文版荷兰语全量词目；`entries JSONB` 聚合多词性释义，避免同形词覆盖 |
 | `dict_forms` | 公共 | `(form, lemma)` | 变位/复数/比较级词形还原映射表 |
 | `users` | 认证 | `id` (`email` 唯一) | 登录、注册与启动种子管理员校验（`role`: `admin \| user`） |

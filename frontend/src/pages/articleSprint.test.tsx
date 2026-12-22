@@ -56,6 +56,7 @@ it('shows morphological rule hints on mistakes, logs sprint idempotently, and st
 
   render(<MemoryRouter><ArticleSprintPage userId={1} /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'huis' })
+  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(request.mock.calls[0][0]).toBe('/api/practice/articles?limit=30')
   expect(screen.queryByText('het')).toBeEnabled()
 

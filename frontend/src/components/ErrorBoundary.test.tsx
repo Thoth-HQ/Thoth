@@ -60,7 +60,7 @@ it('renders fullscreen fallback using 100dvh and calls reload and home handlers'
 
   const main = screen.getByRole('main')
   expect(main.className).toContain('h-[100dvh]')
-  expect(main.className).not.toContain('100vh')
+  expect(main.className).not.toMatch(/\b\d+vh\b/)
   expect(screen.getByRole('heading', { level: 1, name: 'This screen could not load' })).toBeVisible()
   expect(screen.getByRole('alert').textContent).not.toContain('SecretInternalCrash')
 
@@ -73,14 +73,14 @@ it('renders fullscreen fallback using 100dvh and calls reload and home handlers'
 it('resets automatically when resetKey changes', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const { rerender } = render(
-    <ErrorBoundary variant="inline" resetKey="/decks">
+    <ErrorBoundary variant="inline" resetKey="/library">
       <Explode fail />
     </ErrorBoundary>,
   )
 
   expect(screen.getByRole('alert')).toBeVisible()
   rerender(
-    <ErrorBoundary variant="inline" resetKey="/stats">
+    <ErrorBoundary variant="inline" resetKey="/me">
       <Explode fail={false} />
     </ErrorBoundary>,
   )

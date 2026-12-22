@@ -121,8 +121,8 @@ export function SessionState({ failed, retry, complete }: {
         <h1 className="text-xl font-semibold">{title}</h1>
         {complete === 'learn' && <Link to="/review" onClick={audioPlayer.unlock}
           className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Go to Review</Link>}
-        {complete === 'weak' && <Link to="/stats"
-          className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Back to My Study</Link>}
+        {complete === 'weak' && <Link to="/practice"
+          className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Back to Practice</Link>}
       </> : <LoadState failed={failed} retry={retry} />}
       <Link to="/" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">Back to Home</Link>
     </section>

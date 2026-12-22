@@ -232,6 +232,21 @@ CREATE INDEX idx_dict_forms_form ON dict_forms(form);
 CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 ```
 
+### Migrations `001`–`008` Inventory
+
+上方 DDL 为初始核心结构。`backend/internal/db/migrations/` 按文件名顺序嵌入 8 个迁移，共创建 21 张表。
+
+| 迁移 | 结构与索引 |
+|---|---|
+| `001_init.sql` | `users`、`decks`、`user_deck_settings`、`words`、`deck_words`、`user_progress`、`review_logs`、`daily_checkins`、`dict_entries`、`dict_forms` 及上述索引。 |
+| `002_study_operations.sql` | `study_operations` 以 `(user_id, operation_key)` 保存幂等响应，`idx_study_operations_word` 索引 `word_id`。 |
+| `003_multi_deck_packs.sql` | `decks` 增加 `series`、`level`、`source_type`、`owner_user_id`、`content_version`，约束公开性与所有者，增加所有者及公开系列等级索引。`deck_words.section` 分区段；`user_progress` 增加 `consecutive_lapses`、`sync_seq`，以序列 `user_progress_sync_seq` 回填，增加同步及弱词局部索引。 |
+| `004_study_boosters.sql` | `review_logs` 增加 `client_reviewed_at`、`duration_ms`，`daily_checkins` 增加 `study_seconds`。新增 `user_preferences`、`user_word_notes`、`user_favorite_examples`、`sprint_sessions`，笔记与收藏例句按用户时间及词条建索引。 |
+| `005_corpus_sentences.sql` | `corpus_sentences` 的荷兰语生成列 `nl_tsv`（`tsvector`）与 `nl`（`pg_trgm`）分别使用 GIN 索引 `idx_corpus_nl_tsv`、`idx_corpus_nl_trgm`。 |
+| `006_dictionary_search_index.sql` | `words`、`dict_entries` 对 `lower(lemma)` 建 `text_pattern_ops` 前缀索引，`dict_forms` 对 `lower(form)` 建表达式索引。 |
+| `007_captures.sql` | `user_captures` 按用户时间和分类检索；`capture_words` 以 `(user_id, capture_id)` 外键校验归属，按词条及词书建局部索引；`capture_daily_usage` 按用户与日期记录增强次数。 |
+| `008_v01_hardening.sql` | 新增 `study_operations.request_hash`、幂等提交表 `capture_commit_operations` 与待删除图像队列 `capture_pending_deletes`。增加 `idx_dict_forms_lower_lemma_form`、`idx_capture_commit_ops_capture`、`idx_user_fav_examples_user_id`。 |
+
 ---
 
 ## 7. 后端 API 契约（Go `chi`）
@@ -256,14 +271,16 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 
 ## 8. 前端 UI/UX 与 iOS PWA 技术规范
 - **视觉与布局层级**：
-  - 首页采用全屏竖幅画作/风景背景（`frontend/public/wallpapers/`）、居中毛玻璃「签到」卡片、底部左右 `Learn` / `Review` 双卡片（含待学/待复习数量）与 3 图标透明底栏。
+  - 首页采用全屏竖幅画作/风景背景（`frontend/public/wallpapers/`）、居中毛玻璃「签到」卡片、底部左右 `Learn` / `Review` 双卡片（含待学/待复习数量）。
+  - 主导航为 Home（`/`）、Practice（`/practice`）、Library（`/library`）、Me（`/me`）。移动端底栏和桌面左侧栏始终显示单词英文标签，移动端会话隐藏底栏。Practice 进入 `/practice/{articles,spelling,verbs,audio}` 与 `/review?mode=weak`。
+  - 认证后兼容旧链接：`/decks` → `/library`、`/stats` → `/me`，原样保留查询串；`/decks?tab=plan` 直接转至 `/me`。
   - 学习与详情页采用低干扰柔和渐变或强模糊背景、左对齐词头与自下而上点亮的 3 个状态圆点、详情页四 Tab 栏位于信息卡片底部；详情页中间内容区采用可滚动容器（适配荷兰语语法、变位表与双语释义密度），底部操作栏固定于安全区上方。
 - **视口与安全区**：`index.html` 必须配置 `viewport-fit=cover`、`apple-mobile-web-app-capable=yes`、`apple-mobile-web-app-status-bar-style=black-translucent`；全站使用 `h-[100dvh]`（严禁 `100vh`），顶部与底部通过 `env(safe-area-inset-top/bottom)` 避让系统栏与手势区。
 - **iOS 音频解锁**：全局维护唯一可复用 `<audio>` 单例（严禁每次切词 `new Audio()`）；在首页点击 `Learn` / `Review` 的同步用户手势内对该单例播放极短静音音频解锁上下文；切词时仅替换该单例的 `src` 并调用 `.play()`（自动播放受阻时保留手动播音入口）。
 - **开发联调**：Vite 配置 `server.host = true` 并代理 `/api` 与 `/audio` 至 `localhost:8080`，支持局域网移动端热更新预览。
 - **界面克制与反冗余约束**：
   - 仅展示学习者需要阅读与点击的内容；**严禁在用户界面暴露环境变量名（如 `ALLOW_REGISTRATION`）、调度算法参数（如 `FSRS v4` / `EnableShortTerm`）、时区标识（如 `Europe/Amsterdam`）、内部表来源或技术实现术语（如 `Audio Singleton`、`Auto`）**。
-  - 首页保持全屏画作与极简毛玻璃布局（居中 `签到` 卡仅展示日期与连续天数 `streak`，底部 `Learn` / `Review` 与 3 图标底栏），不叠放多余标签。
+  - 首页保持全屏画作与极简毛玻璃布局（居中 `签到` 卡仅展示日期与连续天数 `streak`，底部 `Learn` / `Review` 与四项主导航），不叠放多余标签。
   - 交互控件使用语义 `<button>` / `<a>`、`:focus-visible` 焦点样式、单色矢量 SVG 图标（禁止使用 emoji 替代图标）及收敛的设计令牌阶梯（固定圆角与字重）。
 
 ---

@@ -5,7 +5,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setToken } from '../api/client'
 import { audioPlayer } from '../audio/player'
-import { DecksPage } from '../pages/DecksPage'
+import { LibraryPage } from '../pages/LibraryPage'
 import { setCacheUser } from '../session/cache'
 import * as captureMedia from '../session/captureMedia'
 import { setExtrasUser } from '../session/extrasStore'
@@ -117,7 +117,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('renders Content Captures gallery, filters by category and search, and opens detail without affecting Words tab', async () => {
+it('passes the photo selected on the Library hub to the lazy capture view', async () => {
+  const file = new File(['raw'], 'sign.png', { type: 'image/png' })
+  const compress = vi.spyOn(captureMedia, 'compressCaptureImage').mockResolvedValue(new Blob(['jpeg']))
+  vi.spyOn(captureMedia, 'runLocalDutchOcr').mockResolvedValue('Uitrit vrijhouden')
+  fetchMock.mockImplementation(async url => String(url).includes('capabilities')
+    ? jsonReply(capsOn) : jsonReply({ items: [], total: 0, page: 1, limit: 20 }))
+  render(<MemoryRouter initialEntries={['/library']}><LibraryPage userId={1} /></MemoryRouter>)
+  const input = screen.getByLabelText('Choose capture photo')
+  const pick = vi.spyOn(input, 'click')
+  fireEvent.click(screen.getByRole('button', { name: 'Capture' }))
+  expect(pick).toHaveBeenCalledOnce()
+  expect(fetchMock).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { files: [file] } })
+  expect(await screen.findByRole('heading', { name: 'New capture' })).toBeVisible()
+  expect(compress.mock.calls[0][0]).toBe(file)
+  expect(await screen.findByDisplayValue('Uitrit vrijhouden')).toBeVisible()
+})
+
+it('renders Library Captures gallery, filters by category and search, and opens detail without affecting Words tab', async () => {
   fetchMock.mockImplementation(async url => {
     const u = String(url)
     if (u.startsWith('/api/captures/capabilities')) return jsonReply(capsOn)
@@ -137,9 +155,9 @@ it('renders Content Captures gallery, filters by category and search, and opens 
   })
 
   render(
-    <MemoryRouter initialEntries={['/decks?view=captures']}>
+    <MemoryRouter initialEntries={['/library?view=captures']}>
       <Routes>
-        <Route path="/decks" element={<DecksPage userId={1} />} />
+        <Route path="/library" element={<LibraryPage userId={1} />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -147,7 +165,7 @@ it('renders Content Captures gallery, filters by category and search, and opens 
   expect(await screen.findByText('Plasticvrije doekjes')).toBeVisible()
   expect(screen.getByRole('button', { name: 'New capture' })).toBeVisible()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Packaging' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Packaging' }))
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('category=packaging'))).toBe(true))
 
   fireEvent.change(screen.getByLabelText('Search captures'), { target: { value: 'doekjes' } })
@@ -387,9 +405,9 @@ it('handles OCR abort/failure, 413/409 errors, filter failure recovery, category
     return jsonReply({})
   })
   render(
-    <MemoryRouter initialEntries={['/decks?view=captures']}>
+    <MemoryRouter initialEntries={['/library?view=captures']}>
       <Routes>
-        <Route path="/decks" element={<DecksPage userId={1} />} />
+        <Route path="/library" element={<LibraryPage userId={1} />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -403,9 +421,11 @@ it('handles OCR abort/failure, 413/409 errors, filter failure recovery, category
   const input = screen.getByLabelText('Choose capture photo') as HTMLInputElement
   fireEvent.change(input, { target: { files: [file] } })
   expect(await screen.findByRole('heading', { name: 'New capture' })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Words' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Library' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Words' }))
   await screen.findByText('No favorite words yet')
-  fireEvent.click(screen.getByRole('button', { name: 'Captures' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Library' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Captures' }))
   await screen.findByText('Plasticvrije doekjes')
   expect(screen.queryByRole('heading', { name: 'New capture' })).toBeNull()
 })
@@ -441,11 +461,11 @@ it('does not revert to Loading when a deletion refresh resolves after switching 
   })
 
   render(
-    <MemoryRouter initialEntries={['/decks?view=captures']}>
-      <Link to="/decks?tab=plan">Go plan</Link>
+    <MemoryRouter initialEntries={['/library?view=captures']}>
+      <Link to="/library?tab=plan">Go plan</Link>
       <Routes>
-        <Route path="/decks" element={<DecksPage userId={1} />} />
-        <Route path="/stats" element={<h1>Stats target</h1>} />
+        <Route path="/library" element={<LibraryPage userId={1} />} />
+        <Route path="/me" element={<h1>Me target</h1>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -471,7 +491,7 @@ it('does not revert to Loading when a deletion refresh resolves after switching 
   expect(screen.queryByText('Loading')).toBeNull()
 
   fireEvent.click(screen.getByRole('link', { name: 'Go plan' }))
-  expect(await screen.findByRole('heading', { name: 'Stats target' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Me target' })).toBeVisible()
 })
 
 it('reconciles empty page after category move and refreshes active search when text edits exclude an item', async () => {
@@ -526,14 +546,14 @@ it('reconciles empty page after category move and refreshes active search when t
   })
 
   render(
-    <MemoryRouter initialEntries={['/decks?view=captures&page=2']}>
+    <MemoryRouter initialEntries={['/library?view=captures&page=2']}>
       <Routes>
-        <Route path="/decks" element={<DecksPage userId={1} />} />
+        <Route path="/library" element={<LibraryPage userId={1} />} />
       </Routes>
     </MemoryRouter>,
   )
 
-  fireEvent.click(screen.getByRole('button', { name: 'Packaging' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Packaging' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
   expect(await screen.findByText('Biologisch afbreekbaar')).toBeVisible()
 
