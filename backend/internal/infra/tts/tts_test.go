@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +40,7 @@ func TestAzureProvider(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "POST" || r.Header.Get("Ocp-Apim-Subscription-Key") != key || r.Header.Get("Content-Type") != "application/ssml+xml" || r.Header.Get("X-Microsoft-OutputFormat") != "audio-24khz-48kbitrate-mono-mp3" || r.UserAgent() != "thoth" {
+				if r.Method != http.MethodPost || r.Header.Get("Ocp-Apim-Subscription-Key") != key || r.Header.Get("Content-Type") != "application/ssml+xml" || r.Header.Get("X-Microsoft-OutputFormat") != "audio-24khz-48kbitrate-mono-mp3" || r.UserAgent() != "thoth" {
 					t.Error("wrong method or headers")
 				}
 				var ssml struct {
@@ -65,7 +66,9 @@ func TestAzureProvider(t *testing.T) {
 					w.Header().Set("Location", "/redirect")
 				}
 				w.WriteHeader(tc.status)
-				io.WriteString(w, tc.body)
+				if _, err := io.WriteString(w, tc.body); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer server.Close()
 			provider := NewAzureProvider(key, "westeurope", tc.voice)
@@ -86,10 +89,10 @@ func TestAzureProvider(t *testing.T) {
 }
 
 func TestUnavailable(t *testing.T) {
-	if data, err := (NoopProvider{}).Synthesize(t.Context(), "lopen"); err != domaindictionary.ErrTTSUnavailable || data != nil {
+	if data, err := (NoopProvider{}).Synthesize(t.Context(), "lopen"); !errors.Is(err, domaindictionary.ErrTTSUnavailable) || data != nil {
 		t.Error("unexpected noop result")
 	}
-	if data, err := NewAzureProvider("  ", "", "").Synthesize(t.Context(), "lopen"); err != domaindictionary.ErrTTSUnavailable || data != nil {
+	if data, err := NewAzureProvider("  ", "", "").Synthesize(t.Context(), "lopen"); !errors.Is(err, domaindictionary.ErrTTSUnavailable) || data != nil {
 		t.Error("unexpected unconfigured result")
 	}
 }
@@ -113,7 +116,7 @@ func TestLocalAudioStore(t *testing.T) {
 	if err := store.Write(filename, []byte("replacement")); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "replacement" {
+	if data, err := fs.ReadFile(os.DirFS(dir), filename); err != nil || string(data) != "replacement" {
 		t.Fatal("wrong content", err)
 	}
 	if err := os.Symlink(path, filepath.Join(dir, "alias.mp3")); err != nil {
@@ -134,7 +137,7 @@ func TestWriteAudioCleanup(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "lookup")
 	store := NewLocalAudioStore(root)
-	if err := os.MkdirAll(filepath.Join(dir, "lopen.mp3"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "lopen.mp3"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if store.Cached("lopen.mp3") {
@@ -170,7 +173,7 @@ func captureLogs(t *testing.T) (*bytes.Buffer, context.Context, string) {
 func scrapeMetrics(t *testing.T, m *inframetrics.Metrics) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	return w.Body.String()
 }
 
@@ -288,7 +291,7 @@ func TestAzureBodyCanceled(t *testing.T) {
 	m := inframetrics.New()
 	p := NewAzureProvider(key, "westeurope", "").WithMetrics(m)
 	p.client.Transport = speechTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(readerFunc(func([]byte) (int, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(readerFunc(func([]byte) (int, error) {
 			cancel()
 			return 0, context.Canceled
 		}))}, nil
@@ -324,7 +327,7 @@ func TestAzureSlowRequest(t *testing.T) {
 				p := NewAzureProvider(key, "westeurope", "").WithMetrics(m)
 				p.client.Transport = speechTransport(func(*http.Request) (*http.Response, error) {
 					time.Sleep(tc.delay)
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(audio))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(audio))}, nil
 				})
 				if data, err := p.Synthesize(ctx, input); err != nil || string(data) != audio {
 					t.Fatal("wrong synthesis result")

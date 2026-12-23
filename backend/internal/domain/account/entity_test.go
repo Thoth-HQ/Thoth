@@ -1,6 +1,7 @@
 package domainaccount
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ func TestEmail(t *testing.T) {
 		t.Fatal("valid email rejected")
 	}
 	for _, input := range []string{"", "bad", "a@localhost", "a b@example.com", "Name <a@example.com>", "a@exa\u2003mple.com"} {
-		if ValidateEmail(input) != ErrInvalidInput {
+		if !errors.Is(ValidateEmail(input), ErrInvalidInput) {
 			t.Errorf("accepted %q", input)
 		}
 	}
@@ -30,11 +31,11 @@ func TestPasswordLimits(t *testing.T) {
 		if !tc.valid {
 			want = ErrInvalidInput
 		}
-		if ValidatePassword(tc.password) != want || ValidateSeedPassword(tc.password) != want {
+		if !errors.Is(ValidatePassword(tc.password), want) || !errors.Is(ValidateSeedPassword(tc.password), want) {
 			t.Errorf("incorrect validation for %d bytes", len(tc.password))
 		}
 	}
-	if ValidatePassword("changeme") != nil || ValidateSeedPassword("changeme") != ErrInvalidInput {
+	if ValidatePassword("changeme") != nil || !errors.Is(ValidateSeedPassword("changeme"), ErrInvalidInput) {
 		t.Fatal("placeholder rule must apply only to seed credentials")
 	}
 }

@@ -3,11 +3,11 @@ import { matchPath } from 'react-router-dom'
 import type { IconName } from '../components/Icons'
 import type { User } from '../types/api'
 
-export type NavSection = 'home' | 'practice' | 'library' | 'me'
-export type PracticeGroup = 'vocabulary' | 'grammar' | 'listening'
-export type FeatureSurface = 'glass-sharp' | 'glass-soft' | 'paper'
+type NavSection = 'home' | 'practice' | 'library' | 'me'
+type PracticeGroup = 'vocabulary' | 'grammar' | 'listening'
+type FeatureSurface = 'glass-sharp' | 'glass-soft' | 'paper'
 export type PrimaryNavItem = { section: NavSection; path: string; label: string; icon: IconName; end?: boolean }
-export type FeaturePageProps = { user: User; userId: number; onLogout: () => void }
+type FeaturePageProps = { user: User; userId: number; onLogout: () => void }
 
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
   { section: 'home', path: '/', label: 'Home', icon: 'home', end: true },

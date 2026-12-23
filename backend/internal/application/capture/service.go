@@ -94,7 +94,7 @@ func tokens(text string) []d.Token { return d.Extract(norm.NFC.String(text)) }
 
 func (s *Service) analyze(ctx context.Context, u int64, b []byte, c *Change) (d.Capture, error) {
 	if !s.vision.Enabled() || s.limit == 0 {
-		return d.Capture{}, d.Unavailable
+		return d.Capture{}, d.ErrUnavailable
 	}
 	if err := s.repo.SpendCaptureQuota(ctx, u, s.day(), s.limit); err != nil {
 		return d.Capture{}, err
@@ -108,7 +108,7 @@ func (s *Service) analyze(ctx context.Context, u int64, b []byte, c *Change) (d.
 		slog.DebugContext(ctx, "vision analysis finished", "capture_id", id, "image_bytes", len(b), "duration_ms", duration.Milliseconds(), "lemma_count", len(a.Lemmas), "outcome", outcome)
 	}()
 	if err != nil || !d.Category(a.Category) || !d.Valid(a.Text, 4000) || !d.Valid(a.Context, 1000) || len(a.Lemmas) > 500 {
-		return d.Capture{}, d.Unavailable
+		return d.Capture{}, d.ErrUnavailable
 	}
 	c.Category = &a.Category
 	c.Text = &a.Text
@@ -116,7 +116,7 @@ func (s *Service) analyze(ctx context.Context, u int64, b []byte, c *Change) (d.
 	for _, t := range a.Lemmas {
 		t.Lemma = strings.ToLower(norm.NFC.String(strings.ReplaceAll(strings.TrimSpace(t.Lemma), "’", "'")))
 		if t.Lemma == "" || !d.Valid(t.Lemma, 100) || !d.Valid(t.Surface, 100) || !d.Valid(t.Sentence, 500) {
-			return d.Capture{}, d.Unavailable
+			return d.Capture{}, d.ErrUnavailable
 		}
 		c.Tokens = append(c.Tokens, t)
 	}
@@ -135,14 +135,14 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 		category = "other"
 	}
 	if !d.Category(category) || !d.Valid(text, 4000) {
-		return d.Capture{}, d.Invalid
+		return d.Capture{}, d.ErrInvalid
 	}
 	count, err := s.repo.CountUserCaptures(ctx, u)
 	if err != nil {
 		return d.Capture{}, err
 	}
 	if count >= int64(s.maxPerUser) {
-		return d.Capture{}, d.StorageFull
+		return d.Capture{}, d.ErrStorageFull
 	}
 	path, b, err := s.images.Save(ctx, u, r)
 	if err != nil {
@@ -174,7 +174,7 @@ func (s *Service) Create(ctx context.Context, u int64, r io.Reader, text, catego
 
 func (s *Service) Patch(ctx context.Context, u, id int64, text, category *string) (d.Capture, error) {
 	if text == nil && category == nil || category != nil && !d.Category(*category) || text != nil && !d.Valid(*text, 4000) {
-		return d.Capture{}, d.Invalid
+		return d.Capture{}, d.ErrInvalid
 	}
 	c := Change{ID: id, Text: text, Category: category}
 	if text != nil {
@@ -251,7 +251,7 @@ func (s *Service) DrainPendingDeletes(ctx context.Context) error {
 
 func (s *Service) List(ctx context.Context, u int64, f Filter) ([]d.Summary, int64, error) {
 	if f.Category != "" && !d.Category(f.Category) || !d.Valid(f.Query, 200) || f.Page < 1 || f.Page > 1000000 || f.Limit < 1 || f.Limit > 100 {
-		return nil, 0, d.Invalid
+		return nil, 0, d.ErrInvalid
 	}
 	return s.repo.List(ctx, u, f)
 }
@@ -262,12 +262,12 @@ func (s *Service) Anchors(ctx context.Context, u, id int64) ([]d.Anchor, error) 
 
 func (s *Service) Commit(ctx context.Context, u int64, req CommitRequest) (d.Commit, error) {
 	if len(req.WordIDs) < 1 || len(req.WordIDs) > 100 || req.DeckID != nil && *req.DeckID <= 0 {
-		return d.Commit{}, d.Invalid
+		return d.Commit{}, d.ErrInvalid
 	}
 	req.WordIDs = slices.Clone(req.WordIDs)
 	slices.Sort(req.WordIDs)
 	if req.WordIDs[0] <= 0 || len(slices.Compact(req.WordIDs)) != len(req.WordIDs) {
-		return d.Commit{}, d.Invalid
+		return d.Commit{}, d.ErrInvalid
 	}
 	result, err := s.repo.Commit(ctx, u, req)
 	if err == nil {

@@ -3,6 +3,7 @@ package infraaccount
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -132,7 +133,7 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 			         (d.slug = 'dutch-general' AND count(dw.word_id) >= 10) DESC,
 			         count(dw.word_id) DESC, d.id
 			LIMIT 1`).Scan(&deckID, &deckWordsCount)
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
@@ -185,7 +186,7 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		if err := s.seedCheckins(ctx, tx, userID, now); err != nil {
 			return err
 		}
-		if err := s.seedMistakes(ctx, tx, q, userID, words, now); err != nil {
+		if err := s.seedMistakes(ctx, q, userID, words, now); err != nil {
 			return err
 		}
 		if err := s.seedSentences(ctx, tx, userID, words, now); err != nil {
@@ -319,11 +320,11 @@ type mistakeSeed struct {
 	exercise  string
 	state     string
 	errorCode string
-	lapses    int
+	lapses    int32
 	offset    time.Duration
 }
 
-func (s *DemoStore) seedMistakes(ctx context.Context, tx pgx.Tx, q *sqlcdb.Queries, userID int64, words []demoWord, now time.Time) error {
+func (s *DemoStore) seedMistakes(ctx context.Context, q *sqlcdb.Queries, userID int64, words []demoWord, now time.Time) error {
 	if len(words) == 0 {
 		return nil
 	}
@@ -383,7 +384,7 @@ func (s *DemoStore) seedMistakes(ctx context.Context, tx pgx.Tx, q *sqlcdb.Queri
 		if err := q.UpsertUserMistake(ctx, sqlcdb.UpsertUserMistakeParams{
 			UserID: userID, TargetID: target.ID, Skill: m.skill, State: m.state,
 			LastErrorCode: m.errorCode, LastPromptHash: promptHash, SamplePrompt: sample,
-			LapseCount: int32(m.lapses), UpdatedAt: at,
+			LapseCount: m.lapses, UpdatedAt: at,
 		}); err != nil {
 			return err
 		}
@@ -467,7 +468,7 @@ func (s *DemoStore) seedSentences(ctx context.Context, tx pgx.Tx, userID int64, 
 		err := tx.QueryRow(ctx, `SELECT nl, en FROM corpus_sentences
 			WHERE nl_tsv @@ plainto_tsquery('dutch', $1)
 			ORDER BY quality_score DESC, id LIMIT 1`, w.lemma).Scan(&nl, &en)
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {

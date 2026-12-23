@@ -40,7 +40,7 @@ func RecordError(ctx context.Context, err error) {
 	if meta, ok := ctx.Value(metaKey{}).(*RequestMeta); ok && err != nil {
 		meta.mu.Lock()
 		defer meta.mu.Unlock()
-		if meta.err == nil || err == errPanic {
+		if meta.err == nil || errors.Is(err, errPanic) {
 			meta.err = err
 		}
 	}
@@ -193,7 +193,7 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 			if status == 401 || status == 403 || status == 429 || logger.Enabled(ctx, slog.LevelDebug) {
 				attrs = append(attrs, slog.String("client_ip", ClientIP(r)))
 			}
-			if status >= 500 || err == errPanic {
+			if status >= 500 || errors.Is(err, errPanic) {
 				kind, state := classifyError(err)
 				attrs = append(attrs, slog.String("error_kind", kind))
 				if state != "" {
@@ -224,16 +224,16 @@ func RecovererWithMetrics(logger *slog.Logger, m *inframetrics.Metrics) func(htt
 			default:
 				rw, w = wrap(w)
 			}
+			ctx := r.Context()
 			defer func() {
 				rec := recover()
 				if rec == nil {
 					return
 				}
-				if rec == http.ErrAbortHandler {
+				if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(rec)
 				}
 				m.IncPanic()
-				ctx := r.Context()
 				RecordError(ctx, errPanic)
 				if meta, ok := ctx.Value(metaKey{}).(*RequestMeta); ok {
 					if uid, _ := meta.snapshot(); uid != 0 {

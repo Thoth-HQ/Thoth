@@ -66,7 +66,7 @@ func (*Repository) Verify(ctx context.Context, dir, identity string, decks []app
 	if err != nil {
 		return []string{"cannot open packs directory"}, nil
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	m, err := infrapacks.ReadManifest(root)
 	if err != nil {
 		return []string{err.Error()}, nil
@@ -126,7 +126,7 @@ func verifyFile(root *os.Root, name string, entry infrapacks.Entry) string {
 	if err != nil {
 		return "cannot open file"
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	if err != nil || n != *entry.Bytes {

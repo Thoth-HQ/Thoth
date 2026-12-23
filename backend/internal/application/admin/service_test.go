@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func TestAccounts(t *testing.T) {
 	for _, tc := range []struct{ email, password, role string }{
 		{"bad", pw, "user"}, {email, "short", "admin"}, {email, strings.Repeat("x", 73), "user"}, {email, pw, "owner"},
 	} {
-		if _, err := s.CreateUser(ctx, tc.email, tc.password, "", tc.role); err != domainaccount.ErrInvalidInput {
+		if _, err := s.CreateUser(ctx, tc.email, tc.password, "", tc.role); !errors.Is(err, domainaccount.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +62,7 @@ func TestAccounts(t *testing.T) {
 		t.Fatal("create", err)
 	}
 	hash := a.hash
-	if _, err := s.ResetPassword(ctx, email, "short"); err != domainaccount.ErrInvalidInput || a.hash != hash {
+	if _, err := s.ResetPassword(ctx, email, "short"); !errors.Is(err, domainaccount.ErrInvalidInput) || a.hash != hash {
 		t.Fatal("invalid reset")
 	}
 	if updated, err := s.ResetPassword(ctx, strings.ToUpper(email), rand.Text()); err != nil || updated != user || a.hash == hash {

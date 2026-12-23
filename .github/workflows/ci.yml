@@ -53,6 +53,10 @@ jobs:
           done
       - run: CGO_ENABLED=0 go build ./...
       - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
+          working-directory: backend
       - name: Vulnerability scan (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Run race tests and reject skips
@@ -80,6 +84,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run knip
       - run: npm test
       - run: npm run build
       - name: Verify PWA artifacts
@@ -185,10 +190,11 @@ jobs:
           fi
       - name: Validate deploy scripts
         run: |
-          for script in deploy/backup.sh deploy/restore_drill.sh deploy/remote_deploy.sh; do
+          for script in scripts/check_env.sh scripts/with_test_db.sh deploy/backup.sh deploy/restore_drill.sh deploy/remote_deploy.sh; do
             bash -n "$script"
             test -x "$script"
           done
+      - run: python3 -m unittest scripts/test_check_env.py
       - name: Build backend image
         uses: docker/build-push-action@v6
         with:

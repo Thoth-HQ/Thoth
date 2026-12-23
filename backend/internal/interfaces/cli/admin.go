@@ -94,11 +94,13 @@ func AdminNeedsDatabase(args []string) bool {
 func RunAdmin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, svc *applicationadmin.Service, defaultPacksDir string) int {
 	o, err := parse(args)
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(stdout, usage)
+		if _, err := fmt.Fprintln(stdout, usage); err != nil {
+			return 1
+		}
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, usage)
+		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
 	if o.dir == "" {
@@ -109,16 +111,16 @@ func RunAdmin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	case err == nil:
 		return 0
 	case errors.Is(err, domainaccount.ErrInvalidInput):
-		fmt.Fprintln(stderr, "Invalid input. Passwords require at least 8 characters and at most 72 bytes.")
+		_, _ = fmt.Fprintln(stderr, "Invalid input. Passwords require at least 8 characters and at most 72 bytes.")
 		return 2
 	case errors.Is(err, domainaccount.ErrNotFound):
-		fmt.Fprintln(stderr, "User not found")
+		_, _ = fmt.Fprintln(stderr, "User not found")
 	case errors.Is(err, domainaccount.ErrEmailTaken):
-		fmt.Fprintln(stderr, "Email already taken")
+		_, _ = fmt.Fprintln(stderr, "Email already taken")
 	case errors.Is(err, errVerification):
-		fmt.Fprintln(stderr, "Pack verification failed")
+		_, _ = fmt.Fprintln(stderr, "Pack verification failed")
 	default:
-		fmt.Fprintln(stderr, "Admin command failed")
+		_, _ = fmt.Fprintln(stderr, "Admin command failed")
 	}
 	return 1
 }
@@ -240,9 +242,13 @@ func writeUsers(out io.Writer, users []domainaccount.UserSummary, asJSON bool) e
 		return json.NewEncoder(out).Encode(rows)
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tEMAIL\tNAME\tROLE\tCREATED AT\tSTUDIED WORDS")
+	if _, err := fmt.Fprintln(w, "ID\tEMAIL\tNAME\tROLE\tCREATED AT\tSTUDIED WORDS"); err != nil {
+		return err
+	}
 	for _, u := range users {
-		fmt.Fprintf(w, "%d\t%q\t%q\t%s\t%s\t%d\n", u.ID, u.Email, u.DisplayName, u.Role, u.CreatedAt.Format(time.RFC3339), u.StudiedWords)
+		if _, err := fmt.Fprintf(w, "%d\t%q\t%q\t%s\t%s\t%d\n", u.ID, u.Email, u.DisplayName, u.Role, u.CreatedAt.Format(time.RFC3339), u.StudiedWords); err != nil {
+			return err
+		}
 	}
 	return w.Flush()
 }

@@ -32,11 +32,11 @@ func clean(ctx context.Context, r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	if len(b) > MaxUpload {
-		return nil, d.TooLarge
+		return nil, d.ErrTooLarge
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || format != "jpeg" && format != "png" || cfg.Width > 4096 || cfg.Height > 4096 || cfg.Width*cfg.Height > 16777216 {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	if err := imageSlots.Acquire(ctx, 1); err != nil {
 		return nil, err
@@ -44,21 +44,21 @@ func clean(ctx context.Context, r io.Reader) ([]byte, error) {
 	defer imageSlots.Release(1)
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	var out bytes.Buffer
 	if err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}); err != nil {
 		return nil, err
 	}
 	if out.Len() > MaxUpload {
-		return nil, d.TooLarge
+		return nil, d.ErrTooLarge
 	}
 	return out.Bytes(), nil
 }
 
 func (s *LocalImageStore) user(u int64, create bool) (*os.Root, error) {
 	if u <= 0 {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	if create {
 		if err := os.MkdirAll(s.dir, 0700); err != nil {
@@ -69,7 +69,7 @@ func (s *LocalImageStore) user(u int64, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	name := strconv.FormatInt(u, 10)
 	if create {
 		if err = root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -81,7 +81,7 @@ func (s *LocalImageStore) user(u int64, create bool) (*os.Root, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	return root.OpenRoot(name)
 }
@@ -95,7 +95,7 @@ func (s *LocalImageStore) Save(ctx context.Context, u int64, r io.Reader) (strin
 	if err != nil {
 		return "", nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	var key [16]byte
 	rand.Read(key[:])
 	name := hex.EncodeToString(key[:]) + ".jpg"
@@ -104,7 +104,7 @@ func (s *LocalImageStore) Save(ctx context.Context, u int64, r io.Reader) (strin
 	if err != nil {
 		return "", nil, err
 	}
-	defer root.Remove(tmp)
+	defer func() { _ = root.Remove(tmp) }()
 	_, err = f.Write(b)
 	closeErr := f.Close()
 	if err != nil {
@@ -129,19 +129,19 @@ func validName(name string) bool {
 
 func (s *LocalImageStore) Read(u int64, name string) ([]byte, error) {
 	if !validName(name) {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	root, err := s.user(u, false)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return root.ReadFile(name)
 }
 
 func (s *LocalImageStore) Delete(u int64, name string) error {
 	if !validName(name) {
-		return d.Invalid
+		return d.ErrInvalid
 	}
 	root, err := s.user(u, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -150,7 +150,7 @@ func (s *LocalImageStore) Delete(u int64, name string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	err = root.Remove(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

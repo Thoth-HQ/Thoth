@@ -173,7 +173,8 @@ func TransitionMistake(current *MistakeRecord, attempt AttemptOutcome, occurredA
 	}
 	next.UpdatedAt = occurredAt
 	next.LastPromptHash = attempt.PromptHash
-	if !attempt.Correct {
+	switch {
+	case !attempt.Correct:
 		next.State = MistakeOpen
 		next.LapseCount++
 		next.LastErrorCode = attempt.ErrorCode
@@ -181,9 +182,9 @@ func TransitionMistake(current *MistakeRecord, attempt AttemptOutcome, occurredA
 		if json.Unmarshal(attempt.SamplePrompt, &fields) == nil && len(fields) > 0 {
 			next.SamplePrompt = attempt.SamplePrompt
 		}
-	} else if !attempt.HintUsed && attempt.PromptHash != current.LastPromptHash {
+	case !attempt.HintUsed && attempt.PromptHash != current.LastPromptHash:
 		next.State = MistakeResolved
-	} else {
+	default:
 		next.State = MistakeClearing
 	}
 	return &next, true

@@ -11,6 +11,7 @@ import (
 
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/dictionary"
+	"thoth/backend/internal/infra/persistence"
 )
 
 type Repository struct {
@@ -77,7 +78,7 @@ func (r *Repository) FindUserWordFavorite(ctx context.Context, userID, wordID in
 }
 
 func (r *Repository) SearchDictionary(ctx context.Context, query, prefix string, limit int) ([]domaindictionary.SearchMatch, error) {
-	rows, err := r.queries.SearchDictionary(ctx, sqlcdb.SearchDictionaryParams{Query: query, Prefix: prefix, MaxResults: int32(limit)})
+	rows, err := r.queries.SearchDictionary(ctx, sqlcdb.SearchDictionaryParams{Query: query, Prefix: prefix, MaxResults: infrapersistence.Count(limit)})
 	if err != nil {
 		return nil, err
 	}

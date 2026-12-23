@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -79,7 +80,7 @@ func TestValidateClozeQuery(t *testing.T) {
 		}
 	}
 	for _, q := range []ClozeQuery{{Source: "other"}, {Limit: -1}, {Limit: 51}, {WordID: new(int64(0))}, {SentenceID: new(int64(-1))}, {CaptureID: new(int64(0))}} {
-		if _, err := ValidateClozeQuery(q); err != ErrInvalidInput {
+		if _, err := ValidateClozeQuery(q); !errors.Is(err, ErrInvalidInput) {
 			t.Error(q, err)
 		}
 	}

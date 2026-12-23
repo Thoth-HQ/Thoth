@@ -3,6 +3,7 @@ package infrastudy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -98,7 +99,7 @@ func TestActiveDeck(t *testing.T) {
 		return err
 	})
 	core, general := idFor(t, s, "dutch-core"), idFor(t, s, "dutch-general")
-	if _, err := s.UpdateDeckSettings(ctx, u, general, domainstudy.DeckSettingsPatch{IsActive: new(false)}); err != domainstudy.ErrInvalidInput {
+	if _, err := s.UpdateDeckSettings(ctx, u, general, domainstudy.DeckSettingsPatch{IsActive: new(false)}); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	concurrent(t, func(i int) error {
@@ -405,10 +406,10 @@ func TestConcurrentDailyNewLimit(t *testing.T) {
 	var winner domainstudy.GraduateResult
 	fresh, blocked := 0, 0
 	for i, r := range results {
-		switch errs[i] {
-		case domainstudy.ErrDailyLimitReached:
+		switch {
+		case errors.Is(errs[i], domainstudy.ErrDailyLimitReached):
 			blocked++
-		case nil:
+		case errs[i] == nil:
 			if !r.AlreadyGraduated {
 				winner = r
 				fresh++
@@ -442,7 +443,7 @@ func TestConcurrentReviewRetries(t *testing.T) {
 			ctx, u, w := t.Context(), user(t, s), idFor(t, s, "eten")
 			grad, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false})
 			check(t, err)
-			if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: rating}); err != domainstudy.ErrNotDue {
+			if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: rating}); !errors.Is(err, domainstudy.ErrNotDue) {
 				t.Fatal(err)
 			}
 			s.now = func() time.Time { return grad.DueAt }
@@ -476,8 +477,8 @@ func TestConcurrentReviewRetries(t *testing.T) {
 func TestLocalDayAndLimits(t *testing.T) {
 	s := testService(t)
 	u, ctx := user(t, s), t.Context()
-	now := s.now()
-	s.now = func() time.Time { return now.UTC() }
+	now := s.now().UTC()
+	s.now = func() time.Time { return now }
 	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyNewLimit: new(1)})
 	check(t, err)
 	for day := 1; day <= 2; day++ {
@@ -610,7 +611,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 			t.Fatal(filter)
 		}
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: b, WordID: eten, Rating: domainsrs.RatingGood}); err != domainstudy.ErrNotLearned {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: b, WordID: eten, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
 		t.Fatal(err)
 	}
 	flags, err := s.UpdateWordFlags(ctx, b, eten, domainstudy.WordFlagsPatch{Mastered: new(true)})
@@ -619,7 +620,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 		t.Fatal(flags)
 	}
 	now = now.Add(time.Minute)
-	if _, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingHard}); err != domainstudy.ErrNotDue {
+	if _, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingHard}); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatalf("previous day's review allowed: %v", err)
 	}
 	_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: fiets, Rating: domainsrs.RatingHard})
@@ -644,10 +645,10 @@ func TestFlagsPaginationStats(t *testing.T) {
 		if flags.Status != "mastered" || !flags.IsFavorite {
 			t.Fatal(flags)
 		}
-		if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id, HadErrors: false}); err != domainstudy.ErrWordMastered {
+		if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id, HadErrors: false}); !errors.Is(err, domainstudy.ErrWordMastered) {
 			t.Fatal(err)
 		}
-		if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingGood}); err != domainstudy.ErrNotLearned {
+		if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
 			t.Fatal(err)
 		}
 	}
@@ -692,44 +693,44 @@ func TestValidation(t *testing.T) {
 	ctx, u := t.Context(), user(t, s)
 	missing := int64(-1)
 	for _, patch := range []domainstudy.DeckSettingsPatch{{}, {DailyNewLimit: new(0)}, {DailyReviewLimit: new(-1)}} {
-		if _, err := s.UpdateDeckSettings(ctx, u, missing, patch); err != domainstudy.ErrInvalidInput {
+		if _, err := s.UpdateDeckSettings(ctx, u, missing, patch); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.UpdateDeckSettings(ctx, u, missing, domainstudy.DeckSettingsPatch{IsActive: new(true)}); err != domainstudy.ErrNotFound {
+	if _, err := s.UpdateDeckSettings(ctx, u, missing, domainstudy.DeckSettingsPatch{IsActive: new(true)}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: missing, HadErrors: false}); err != domainstudy.ErrNotFound {
+	if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: missing, HadErrors: false}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: "easy"}); err != domainstudy.ErrInvalidInput {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: "easy"}); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: domainsrs.RatingGood}); err != domainstudy.ErrNotFound {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.ReviewSession(ctx, u, &missing); err != domainstudy.ErrNotFound {
+	if _, err := s.ReviewSession(ctx, u, &missing); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.ListWords(ctx, u, "learned", &missing, 0, 0); err != domainstudy.ErrNotFound {
+	if _, err := s.ListWords(ctx, u, "learned", &missing, 0, 0); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateWordFlags(ctx, u, missing, domainstudy.WordFlagsPatch{}); err != domainstudy.ErrInvalidInput {
+	if _, err := s.UpdateWordFlags(ctx, u, missing, domainstudy.WordFlagsPatch{}); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateWordFlags(ctx, u, missing, domainstudy.WordFlagsPatch{IsFavorite: new(false)}); err != domainstudy.ErrNotFound {
+	if _, err := s.UpdateWordFlags(ctx, u, missing, domainstudy.WordFlagsPatch{IsFavorite: new(false)}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		filter      string
 		page, limit int
 	}{{"all", 1, 20}, {"learned", -1, 1}, {"favorites", 1, 101}, {"mastered", 1, -1}} {
-		if _, err := s.ListWords(ctx, u, tc.filter, nil, tc.page, tc.limit); err != domainstudy.ErrInvalidInput {
+		if _, err := s.ListWords(ctx, u, tc.filter, nil, tc.page, tc.limit); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
 	for _, days := range []int{-1, 366} {
-		if _, err := s.Stats(ctx, u, days); err != domainstudy.ErrInvalidInput {
+		if _, err := s.Stats(ctx, u, days); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -810,10 +811,10 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 	grad, err := s.GraduateLearn(ctx, input)
 	check(t, err)
 	input.WordID = fiets
-	if _, err := s.GraduateLearn(ctx, input); err != domainstudy.ErrConflict {
+	if _, err := s.GraduateLearn(ctx, input); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood, OperationKey: "same"}); err != domainstudy.ErrConflict {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood, OperationKey: "same"}); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
 	input.UserID = b
@@ -885,10 +886,10 @@ func TestDeckWordConcurrentEdits(t *testing.T) {
 	if distinct != 2 {
 		t.Fatal(distinct)
 	}
-	if _, err := s.SetDeckWord(ctx, b, d.ID, ids[0], nil); err != domainstudy.ErrNotFound {
+	if _, err := s.SetDeckWord(ctx, b, d.ID, ids[0], nil); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.DeckPack(ctx, b, d.ID, func(int) bool { t.Fatal("private version exposed"); return true }); err != domainstudy.ErrNotFound {
+	if _, err := s.DeckPack(ctx, b, d.ID, func(int) bool { t.Fatal("private version exposed"); return true }); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateDeckSettings(ctx, a, d.ID, domainstudy.DeckSettingsPatch{IsActive: new(true)}); err != nil {
@@ -1030,7 +1031,7 @@ func TestConcurrentReviewLimit(t *testing.T) {
 		}()
 	}
 	a, b := <-results, <-results
-	if !(a == nil && b == domainstudy.ErrConflict || b == nil && a == domainstudy.ErrConflict) {
+	if (a != nil || !errors.Is(b, domainstudy.ErrConflict)) && (b != nil || !errors.Is(a, domainstudy.ErrConflict)) {
 		t.Fatal(a, b)
 	}
 	var reviewed, logs int
@@ -1048,12 +1049,12 @@ func TestOperationPayloadMismatch(t *testing.T) {
 	check(t, err)
 	changed := learn
 	changed.HadErrors = true
-	if _, err = s.GraduateLearn(ctx, changed); err != domainstudy.ErrConflict {
+	if _, err = s.GraduateLearn(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
 	changed = learn
 	changed.DurationMS = new(101)
-	if _, err = s.GraduateLearn(ctx, changed); err != domainstudy.ErrConflict {
+	if _, err = s.GraduateLearn(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
 	_, err = s.pool.Exec(ctx, "UPDATE study_operations SET request_hash='' WHERE user_id=$1 AND operation_key='learn'", uid)
@@ -1075,7 +1076,7 @@ func TestOperationPayloadMismatch(t *testing.T) {
 		case 2:
 			changed.DurationMS = new(99)
 		}
-		if _, err = s.SubmitReview(ctx, changed); err != domainstudy.ErrConflict {
+		if _, err = s.SubmitReview(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
 			t.Fatal(i, err)
 		}
 	}
@@ -1099,7 +1100,7 @@ func TestAllowEarlyRespectsDailyReviewLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Non-weak due card cannot bypass exhausted daily_review_limit using allow_early.
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: b, Rating: domainsrs.RatingGood, AllowEarly: true}); err != domainstudy.ErrConflict {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: b, Rating: domainsrs.RatingGood, AllowEarly: true}); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatalf("expected ErrConflict for non-weak card past daily limit, got %v", err)
 	}
 	// Same-day retest of an already reviewed card still succeeds.

@@ -5,7 +5,7 @@ export type ClozeSegment =
   | { kind: 'text'; text: string }
   | { kind: 'blank'; index: number; blank: ClozeBlank }
 
-export interface ClozeBlankResult {
+interface ClozeBlankResult {
   index: number
   blank: ClozeBlank
   typed: string

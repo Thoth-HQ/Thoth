@@ -9,13 +9,13 @@ import (
 )
 
 var (
-	Invalid     = errors.New("invalid capture")
-	Missing     = errors.New("capture or deck not found")
-	Unavailable = errors.New("vision unavailable")
-	Conflict    = errors.New("capture conflict")
-	Quota       = errors.New("capture limit reached")
-	StorageFull = errors.New("capture storage limit reached")
-	TooLarge    = errors.New("image too large")
+	ErrInvalid     = errors.New("invalid capture")
+	ErrMissing     = errors.New("capture or deck not found")
+	ErrUnavailable = errors.New("vision unavailable")
+	ErrConflict    = errors.New("capture conflict")
+	ErrQuota       = errors.New("capture limit reached")
+	ErrStorageFull = errors.New("capture storage limit reached")
+	ErrTooLarge    = errors.New("image too large")
 )
 
 type Token struct{ Lemma, Surface, Sentence string }

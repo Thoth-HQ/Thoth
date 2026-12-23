@@ -107,7 +107,7 @@ func TestExportLimitCapsAt10000(t *testing.T) {
 	ctx := t.Context()
 	tx, err := s.pool.Begin(ctx)
 	check(t, err)
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var uid int64
 	check(t, tx.QueryRow(ctx, `INSERT INTO users(email,password_hash) VALUES('export-cap-' || txid_current() || '@example.invalid','!') RETURNING id`).Scan(&uid))
 	_, err = tx.Exec(ctx, `INSERT INTO words(lemma,senses,examples)

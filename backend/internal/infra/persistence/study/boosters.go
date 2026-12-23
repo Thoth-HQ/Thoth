@@ -9,10 +9,11 @@ import (
 
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/study"
+	"thoth/backend/internal/infra/persistence"
 )
 
 func (r *CatalogRepository) SpellingPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.SpellingPracticeWord, error) {
-	rows, err := r.queries.ListSpellingPracticeWords(ctx, sqlcdb.ListSpellingPracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	rows, err := r.queries.ListSpellingPracticeWords(ctx, sqlcdb.ListSpellingPracticeWordsParams{UserID: uid, SampleLimit: infrapersistence.Count(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +40,7 @@ func (r *CatalogRepository) SpellingPractice(ctx context.Context, uid int64, lim
 }
 
 func (r *CatalogRepository) ArticlePractice(ctx context.Context, uid int64, limit int) ([]domainstudy.ArticlePracticeWord, error) {
-	rows, err := r.queries.ListArticlePracticeWords(ctx, sqlcdb.ListArticlePracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	rows, err := r.queries.ListArticlePracticeWords(ctx, sqlcdb.ListArticlePracticeWordsParams{UserID: uid, SampleLimit: infrapersistence.Count(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func (r *ProgressRepository) ListWordNotes(ctx context.Context, uid int64, page,
 		return nil, 0, err
 	}
 	rows, err := r.queries.ListWordNotes(ctx, sqlcdb.ListWordNotesParams{
-		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: int32(limit),
+		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: infrapersistence.Count(limit),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -116,7 +117,7 @@ func (r *ProgressRepository) ListWordNotesAfter(ctx context.Context, uid, afterI
 		return nil, 0, err
 	}
 	rows, err := r.queries.ListWordNotesAfter(ctx, sqlcdb.ListWordNotesAfterParams{
-		UserID: uid, AfterID: afterID, PageSize: int32(limit),
+		UserID: uid, AfterID: afterID, PageSize: infrapersistence.Count(limit),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -142,7 +143,7 @@ func (r *ProgressRepository) ListFavoriteExamples(ctx context.Context, uid int64
 		return nil, 0, err
 	}
 	rows, err := r.queries.ListFavoriteExamples(ctx, sqlcdb.ListFavoriteExamplesParams{
-		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: int32(limit),
+		UserID: uid, PageOffset: int64((page - 1) * limit), PageSize: infrapersistence.Count(limit),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -163,7 +164,7 @@ func (r *ProgressRepository) ListFavoriteExamplesAfter(ctx context.Context, uid,
 		return nil, 0, err
 	}
 	rows, err := r.queries.ListFavoriteExamplesAfter(ctx, sqlcdb.ListFavoriteExamplesAfterParams{
-		UserID: uid, AfterID: afterID, PageSize: int32(limit),
+		UserID: uid, AfterID: afterID, PageSize: infrapersistence.Count(limit),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -204,8 +205,11 @@ func (r *ProgressRepository) FinishSprint(ctx context.Context, op domainstudy.Op
 	if op.DurationMS == nil || op.OperationKey == "" {
 		return false, domainstudy.ErrInvalidInput
 	}
+	if err := domainstudy.ValidateSprintFinish(total, correct, *op.DurationMS); err != nil {
+		return false, err
+	}
 	input := sqlcdb.InsertSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey, CreatedAt: op.OccurredAt,
-		Total: int32(total), Correct: int32(correct), DurationMs: int32(*op.DurationMS)}
+		Total: infrapersistence.Count(total), Correct: infrapersistence.Count(correct), DurationMs: infrapersistence.Count(*op.DurationMS)}
 	var replay bool
 	err := r.transaction(ctx, func(q *sqlcdb.Queries) error {
 		// The unique key serializes concurrent finishes before the checkin is incremented.
@@ -239,7 +243,7 @@ type verbConjugation struct {
 }
 
 func (r *CatalogRepository) VerbPractice(ctx context.Context, uid int64, limit int) ([]domainstudy.VerbPracticeWord, error) {
-	rows, err := r.queries.ListVerbPracticeWords(ctx, sqlcdb.ListVerbPracticeWordsParams{UserID: uid, SampleLimit: int32(limit)})
+	rows, err := r.queries.ListVerbPracticeWords(ctx, sqlcdb.ListVerbPracticeWordsParams{UserID: uid, SampleLimit: infrapersistence.Count(limit)})
 	if err != nil {
 		return nil, err
 	}

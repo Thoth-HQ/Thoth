@@ -24,7 +24,7 @@ func (r *CatalogRepository) PacksManifest(ctx context.Context, userID int64) ([]
 	staticHits := 0
 	root, err := os.OpenRoot(r.packsDir)
 	if err == nil {
-		defer root.Close()
+		defer func(root *os.Root) { _ = root.Close() }(root)
 		manifest, _ := infrapacks.ReadManifest(root)
 		meta = make(map[string]infrapacks.Entry, len(manifest.Packs))
 		for _, entry := range manifest.Packs {

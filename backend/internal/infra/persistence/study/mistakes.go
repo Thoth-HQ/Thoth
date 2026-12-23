@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -111,6 +112,9 @@ func recordMistake(ctx context.Context, q *sqlcdb.Queries, uid, id int64, in dom
 	if !persist {
 		return row.State, nil
 	}
+	if next.LapseCount < 0 || next.LapseCount > math.MaxInt32 {
+		return "", domainstudy.ErrInvalidInput
+	}
 	err = q.UpsertUserMistake(ctx, sqlcdb.UpsertUserMistakeParams{UserID: uid, TargetID: id, Skill: in.Skill, State: next.State,
 		LastErrorCode: next.LastErrorCode, LastPromptHash: next.LastPromptHash, SamplePrompt: next.SamplePrompt,
 		LapseCount: int32(next.LapseCount), UpdatedAt: next.UpdatedAt})
@@ -133,7 +137,7 @@ func (r *ProgressRepository) ListActiveMistakes(ctx context.Context, uid int64, 
 	if err != nil {
 		return result, err
 	}
-	rows, err := r.queries.ListActiveMistakes(ctx, sqlcdb.ListActiveMistakesParams{UserID: uid, Limit: int32(limit)})
+	rows, err := r.queries.ListActiveMistakes(ctx, sqlcdb.ListActiveMistakesParams{UserID: uid, Limit: infrapersistence.Count(limit)})
 	if err != nil {
 		return result, err
 	}
@@ -221,7 +225,7 @@ func prioritizeExamples(examples []domainstudy.AlternateExample, last string) []
 }
 
 func (r *ProgressRepository) ListClozeItems(ctx context.Context, uid int64, query domainstudy.ClozeQuery) ([]domainstudy.ClozeItem, error) {
-	limit := int32(min(query.Limit*3, 150))
+	limit := infrapersistence.Count(min(query.Limit, 50) * 3)
 	items := make([]domainstudy.ClozeItem, 0, query.Limit)
 	add := func(item domainstudy.ClozeItem, forms []string, surface string, syllables *string, separable bool) {
 		prefix := domainstudy.SeparablePrefixFromWord(item.Lemma, syllables, separable)

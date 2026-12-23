@@ -30,14 +30,14 @@ func (s *LocalAudioStore) Write(filename string, data []byte) error {
 	if !validFilename(filename) || len(data) == 0 {
 		return os.ErrInvalid
 	}
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+	if err := os.MkdirAll(s.dir, 0o750); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(s.dir, ".lookup-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if _, err = f.Write(data); err == nil {
 		err = f.Chmod(0o644)
 	}

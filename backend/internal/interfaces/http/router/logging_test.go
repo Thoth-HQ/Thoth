@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -43,7 +44,7 @@ func TestRouterTracing(t *testing.T) {
 	request := func(path, token string, want int) []map[string]any {
 		t.Helper()
 		out.Reset()
-		req := httptest.NewRequest("GET", path+"?ignore=private", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+"?ignore=private", nil)
 		req.Header.Set("X-Request-Id", "trace-01")
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)

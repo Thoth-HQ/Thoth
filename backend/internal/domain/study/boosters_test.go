@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -19,12 +20,12 @@ func TestDurationAndSprintBounds(t *testing.T) {
 		}
 	}
 	for _, n := range []int{-1, 600001} {
-		if _, _, err := ValidateDurationMS(&n); err != ErrInvalidInput || ValidateSprintFinish(1, 0, n) != ErrInvalidInput {
+		if _, _, err := ValidateDurationMS(&n); !errors.Is(err, ErrInvalidInput) || !errors.Is(ValidateSprintFinish(1, 0, n), ErrInvalidInput) {
 			t.Fatal(n, err)
 		}
 	}
 	for _, pair := range [][2]int{{-1, 0}, {501, 0}, {0, 1}, {5, -1}, {5, 6}} {
-		if ValidateSprintFinish(pair[0], pair[1], 0) != ErrInvalidInput {
+		if !errors.Is(ValidateSprintFinish(pair[0], pair[1], 0), ErrInvalidInput) {
 			t.Fatal(pair)
 		}
 	}
@@ -35,7 +36,7 @@ func TestDurationAndSprintBounds(t *testing.T) {
 
 func TestPreferencesPatch(t *testing.T) {
 	for _, p := range []PreferencesPatch{{}, {AutoPlay: new("")}, {AutoPlay: new("on")}, {ReviewBatchSize: new(-1)}, {ReviewBatchSize: new(30)}} {
-		if ValidatePreferencesPatch(p) != ErrInvalidInput {
+		if !errors.Is(ValidatePreferencesPatch(p), ErrInvalidInput) {
 			t.Fatal(p)
 		}
 	}
@@ -59,7 +60,7 @@ func TestNormalizeWordNote(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"a\x00b", "\xff", maxNote + "!"} {
-		if _, err := NormalizeWordNote(raw); err != ErrInvalidInput {
+		if _, err := NormalizeWordNote(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -82,13 +83,13 @@ func TestNormalizeFavoriteExample(t *testing.T) {
 		{NL: " "}, {NL: "\xff"}, {NL: "\x00"}, {NL: maxText + "x"}, {NL: "x", EN: "\xff"}, {NL: "x", EN: "\x00"}, {NL: "x", EN: maxText + "x"},
 		{NL: "x", WordID: new(int64(0))}, {NL: "x", WordID: new(int64(-1))}, {NL: "x", SourceType: "unknown"},
 	} {
-		if _, err := NormalizeFavoriteExample(bad); err != ErrInvalidInput {
+		if _, err := NormalizeFavoriteExample(bad); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(bad, err)
 		}
 	}
 	for _, path := range []string{"https://example.invalid/audio/x", "/audio", "/audio/../x", "/audio/a\tb", "/audio/\xff", "/audio/\x00"} {
 		in.AudioURL = &path
-		if _, err := NormalizeFavoriteExample(in); err != ErrInvalidInput {
+		if _, err := NormalizeFavoriteExample(in); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(path, err)
 		}
 	}
@@ -104,11 +105,11 @@ func TestReviewOptions(t *testing.T) {
 		}
 	}
 	for _, n := range []int{-1, 301} {
-		if _, _, err := ValidateReviewOptions("weak", n); err != ErrInvalidInput {
+		if _, _, err := ValidateReviewOptions("weak", n); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(n, err)
 		}
 	}
-	if _, _, err := ValidateReviewOptions("all", 1); err != ErrInvalidInput {
+	if _, _, err := ValidateReviewOptions("all", 1); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	if _, _, err := ValidateWordListQuery("weak", 0, 0); err != nil {
@@ -131,13 +132,13 @@ func TestPlanEarlyReview(t *testing.T) {
 				if err != nil || next == nil || r.Reps != 2 || r.AlreadyReviewed {
 					t.Fatal(n, r, err)
 				}
-			} else if err != ErrNotDue || next != nil {
+			} else if !errors.Is(err, ErrNotDue) || next != nil {
 				t.Fatal(n, allow, r, err)
 			}
 		}
 	}
 	state.ConsecutiveLapses = 1
-	if _, _, err := PlanReview(state, new(domainsrs.RatingGood), now, domainsrs.RatingHard, true, engine); err != ErrNotDue {
+	if _, _, err := PlanReview(state, new(domainsrs.RatingGood), now, domainsrs.RatingHard, true, engine); !errors.Is(err, ErrNotDue) {
 		t.Fatal(err)
 	}
 	if _, next, err := PlanReview(state, new(domainsrs.RatingAgain), now, domainsrs.RatingHard, true, engine); err != nil || next == nil {

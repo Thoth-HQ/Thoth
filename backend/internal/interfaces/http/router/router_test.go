@@ -60,6 +60,7 @@ func check(t *testing.T, err error) {
 }
 
 func start(t *testing.T, allow bool) client {
+	t.Helper()
 	return startWithPool(t, allow, testPool(t))
 }
 
@@ -76,6 +77,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 }
 
 func startWithPool(t *testing.T, allow bool, pool *pgxpool.Pool) client {
+	t.Helper()
 	return startWithCaptures(t, allow, pool, nil)
 }
 
@@ -110,7 +112,7 @@ func (c client) request(t *testing.T, method, path, body string, want int, out a
 	}
 	res, err := c.server.Client().Do(req)
 	check(t, err)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != want || res.Header.Get("Content-Type") != "application/json" {
 		t.Fatalf("%s %s: got %d %q, want %d JSON", method, path, res.StatusCode, res.Header.Get("Content-Type"), want)
 	}
@@ -441,6 +443,7 @@ func TestConcurrentIsolation(t *testing.T) {
 		})
 	}
 	parallel("write", func(t *testing.T, i int, c client) {
+		t.Helper()
 		other := users[1-i].id
 		var deck interfaceshttpstudy.DeckSummary
 		c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings?user_id=%d", targets[i], other), fmt.Sprintf(`{"is_active":true,"daily_new_limit":%d,"daily_review_limit":%d}`, i+3, i+5), 200, &deck)
@@ -462,6 +465,7 @@ func TestConcurrentIsolation(t *testing.T) {
 		c.due(t, words[i])
 	})
 	parallel("review", func(t *testing.T, i int, c client) {
+		t.Helper()
 		due := get[interfaceshttpstudy.ReviewSessionResult](t, c, fmt.Sprintf("review/session?user_id=%d", users[1-i].id))
 		if due.DailyReviewLimit != 5+i || len(due.Items) != 1 || due.Items[0].Word.ID != words[i] || !due.Items[0].Word.IsFavorite {
 			t.Fatal("incorrect due queue")
@@ -487,6 +491,7 @@ func TestConcurrentIsolation(t *testing.T) {
 		}
 	})
 	parallel("read", func(t *testing.T, i int, c client) {
+		t.Helper()
 		forged := fmt.Sprintf("user_id=%d", users[1-i].id)
 		home := get[interfaceshttpstudy.HomeSummary](t, c, "home?"+forged)
 		if home.ActiveDeck.ID != targets[i] || home.TodayLearned != 2 || home.TodayReviewed != 1+i || home.ReviewDue != 0 || !home.CheckedInToday {
@@ -540,13 +545,13 @@ func TestConcurrentIsolation(t *testing.T) {
 
 func (c client) pack(t *testing.T, path, ifNoneMatch, wantTag string, status int) []byte {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), "GET", c.server.URL+"/api/"+path+"/pack", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.server.URL+"/api/"+path+"/pack", nil)
 	check(t, err)
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("If-None-Match", ifNoneMatch)
 	res, err := c.server.Client().Do(req)
 	check(t, err)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(res.Body)
 	check(t, err)
 	if res.StatusCode != status || res.Header.Get("ETag") != wantTag || res.Header.Get("Cache-Control") != "private, no-cache" || (status == 304 && len(data) > 0) {
@@ -883,13 +888,13 @@ func upload(t *testing.T, c client, enhance bool, want int) dto.CaptureDetail {
 		check(t, form.WriteField("enhance", "true"))
 	}
 	check(t, form.Close())
-	req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/captures", &body)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, c.server.URL+"/api/captures", &body)
 	check(t, err)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	res, err := c.server.Client().Do(req)
 	check(t, err)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != want {
 		t.Fatalf("upload %d want %d", res.StatusCode, want)
 	}
@@ -948,13 +953,13 @@ func TestCaptureEndpoints(t *testing.T) {
 	if v := get[list](t, owner, "captures?q=Fiets&category=other"); v.Total != 1 || len(v.Items) != 1 {
 		t.Fatal(v)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), "GET", owner.server.URL+photo.ImageURL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, owner.server.URL+photo.ImageURL, nil)
 	check(t, err)
 	req.Header.Set("Authorization", "Bearer "+owner.token)
 	res, err := owner.server.Client().Do(req)
 	check(t, err)
-	defer res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/jpeg" || res.Header.Get("Cache-Control") != "private, max-age=3600" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/jpeg" || res.Header.Get("Cache-Control") != "private, max-age=3600" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal(res.StatusCode)
 	}
 	type result struct {
@@ -1021,12 +1026,12 @@ func testPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-func multipartCapture(t *testing.T, c client, fields [][2]string, fileField, fileName string, fileData []byte, want int) []byte {
+func multipartCapture(t *testing.T, c client, fields [][2]string, fileField string, fileData []byte, want int) []byte {
 	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	if fileField != "" {
-		part, err := form.CreateFormFile(fileField, fileName)
+		part, err := form.CreateFormFile(fileField, "photo.png")
 		check(t, err)
 		_, err = part.Write(fileData)
 		check(t, err)
@@ -1035,13 +1040,13 @@ func multipartCapture(t *testing.T, c client, fields [][2]string, fileField, fil
 		check(t, form.WriteField(field[0], field[1]))
 	}
 	check(t, form.Close())
-	req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/captures", &body)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, c.server.URL+"/api/captures", &body)
 	check(t, err)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	res, err := c.server.Client().Do(req)
 	check(t, err)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(res.Body)
 	check(t, err)
 	if res.StatusCode != want {
@@ -1098,13 +1103,13 @@ func TestCaptureContractAndEdges(t *testing.T) {
 		{"invalid enhance", [][2]string{{"enhance", "maybe"}}, "image", photo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			multipartCapture(t, owner, tc.fields, tc.fileField, "photo.png", tc.fileData, 400)
+			multipartCapture(t, owner, tc.fields, tc.fileField, tc.fileData, 400)
 		})
 	}
 	if list := get[map[string]any](t, owner, "captures"); list["total"] != float64(0) {
 		t.Fatal("invalid uploads created a capture")
 	}
-	raw := multipartCapture(t, owner, [][2]string{{"extracted_text", text}}, "image", "photo.png", photo, 201)
+	raw := multipartCapture(t, owner, [][2]string{{"extracted_text", text}}, "image", photo, 201)
 	var photoDetail map[string]json.RawMessage
 	check(t, json.Unmarshal(raw, &photoDetail))
 	assertJSONKeys(t, photoDetail, "id", "category", "extracted_text", "context", "enhanced", "image_url", "created_at", "updated_at", "words")
@@ -1146,7 +1151,7 @@ func TestCaptureContractAndEdges(t *testing.T) {
 	if ownedDecks() != 0 {
 		t.Fatal("invalid commit created a deck")
 	}
-	rawSecond := multipartCapture(t, owner, [][2]string{{"extracted_text", "eten"}}, "image", "photo.png", photo, 201)
+	rawSecond := multipartCapture(t, owner, [][2]string{{"extracted_text", "eten"}}, "image", photo, 201)
 	var secondCapture dto.CaptureDetail
 	check(t, json.Unmarshal(rawSecond, &secondCapture))
 	etenID := *secondCapture.Words[0].WordID
@@ -1252,11 +1257,11 @@ func TestCaptureDisabledVision(t *testing.T) {
 	if caps["vision_enabled"] != false || caps["daily_limit"] != float64(1) || caps["remaining_today"] != float64(0) {
 		t.Fatal(caps)
 	}
-	raw := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", "photo.png", testPNG(t), 201)
+	raw := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", testPNG(t), 201)
 	var capture dto.CaptureDetail
 	check(t, json.Unmarshal(raw, &capture))
 	c.request(t, "POST", fmt.Sprintf("captures/%d/enhance", capture.ID), "{}", 503, nil)
-	multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}, {"enhance", "true"}}, "image", "photo.png", testPNG(t), 503)
+	multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}, {"enhance", "true"}}, "image", testPNG(t), 503)
 	if caps := get[map[string]any](t, c, "captures/capabilities"); caps["remaining_today"] != float64(0) {
 		t.Fatal(caps)
 	}
@@ -1267,12 +1272,12 @@ func TestAuthRateLimits(t *testing.T) {
 	post := func(c client, path, email string, attempt, want int) {
 		t.Helper()
 		body := fmt.Sprintf(`{"email":%q,"password":%q}`, email, strings.Repeat("x", 73))
-		req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/auth/"+path, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, c.server.URL+"/api/auth/"+path, strings.NewReader(body))
 		check(t, err)
 		req.Header.Set("X-Forwarded-For", fmt.Sprintf("192.0.2.%d", attempt))
 		res, err := c.server.Client().Do(req)
 		check(t, err)
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != want || want == 429 && res.Header.Get("Retry-After") == "" {
 			t.Fatal(path, attempt, res.StatusCode, res.Header)
 		}
@@ -1297,7 +1302,7 @@ func TestCaptureCommitKey(t *testing.T) {
 	svc := a.New(captures.New(pool), images.NewLocalImageStore(t.TempDir()), testVision{}, 1, 1, time.UTC)
 	c := startWithCaptures(t, true, pool, svc).register(t, rand.Text())
 	photo := upload(t, c, false, 201)
-	rawFull := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", "photo.png", testPNG(t), 429)
+	rawFull := multipartCapture(t, c, [][2]string{{"extracted_text", "fiets"}}, "image", testPNG(t), 429)
 	if !strings.Contains(string(rawFull), "Capture storage limit reached") {
 		t.Fatalf("expected distinct storage error message, got %s", rawFull)
 	}
@@ -1325,7 +1330,7 @@ type deadlineVision struct {
 	remaining chan time.Duration
 }
 
-func (deadlineVision) Enabled() bool { return true }
+func (*deadlineVision) Enabled() bool { return true }
 func (v *deadlineVision) Analyze(ctx context.Context, _ []byte) (d.Analysis, error) {
 	deadline, _ := ctx.Deadline()
 	v.remaining <- time.Until(deadline)

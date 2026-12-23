@@ -2,6 +2,7 @@ package infrastudy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -58,11 +59,11 @@ func TestWordNotesIsolationAndPagination(t *testing.T) {
 		t.Fatal(n)
 	}
 	for _, note := range []string{"", "text"} {
-		if _, err := s.SetWordNote(ctx, a, 1<<60, note); err != domainstudy.ErrNotFound {
+		if _, err := s.SetWordNote(ctx, a, 1<<60, note); !errors.Is(err, domainstudy.ErrNotFound) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.WordNote(ctx, a, 1<<60); err != domainstudy.ErrNotFound {
+	if _, err := s.WordNote(ctx, a, 1<<60); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	for _, in := range []struct {
@@ -142,7 +143,7 @@ func TestFavoriteExampleDeduplicationAndOwnership(t *testing.T) {
 		t.Fatal(updated)
 	}
 	in.WordID = new(int64(1 << 60))
-	if _, _, err = s.SaveFavoriteExample(ctx, a, in); err != domainstudy.ErrNotFound {
+	if _, _, err = s.SaveFavoriteExample(ctx, a, in); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	manual, _, err := s.SaveFavoriteExample(ctx, a, domainstudy.FavoriteExampleInput{NL: "Hallo", SourceType: "manual"})
@@ -154,11 +155,11 @@ func TestFavoriteExampleDeduplicationAndOwnership(t *testing.T) {
 			t.Fatal(items, total)
 		}
 	}
-	if err := s.DeleteFavoriteExample(ctx, b, updated.ID); err != domainstudy.ErrNotFound {
+	if err := s.DeleteFavoriteExample(ctx, b, updated.ID); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	check(t, s.DeleteFavoriteExample(ctx, a, updated.ID))
-	if err := s.DeleteFavoriteExample(ctx, a, updated.ID); err != domainstudy.ErrNotFound {
+	if err := s.DeleteFavoriteExample(ctx, a, updated.ID); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	items, total, err := s.ListFavoriteExamples(ctx, b, 1, 20)
@@ -264,12 +265,12 @@ func TestWeakReviewQueueAndBatch(t *testing.T) {
 		t.Fatal(stats.Totals)
 	}
 	in := applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood}
-	if _, err := s.SubmitReview(ctx, in); err != domainstudy.ErrNotDue {
+	if _, err := s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatal(err)
 	}
 	in.AllowEarly = true
 	in.WordID = wagen
-	if _, err := s.SubmitReview(ctx, in); err != domainstudy.ErrNotDue {
+	if _, err := s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatal(err)
 	}
 	in.WordID = eten
@@ -332,7 +333,7 @@ func TestSprintAndReviewTimeExactlyOnce(t *testing.T) {
 		conflict := in
 		field := []*int{&conflict.Total, &conflict.Correct, &conflict.DurationMS}[i]
 		*field--
-		if _, err := s.FinishSprint(ctx, conflict); err != domainstudy.ErrConflict {
+		if _, err := s.FinishSprint(ctx, conflict); !errors.Is(err, domainstudy.ErrConflict) {
 			t.Fatal(i, err)
 		}
 	}
@@ -506,7 +507,7 @@ func TestNotesAndExamplesCursorPagination(t *testing.T) {
 	if len(page3) != 1 || page3[0].WordID != orderedIDs[2] {
 		t.Fatal(page3)
 	}
-	if _, _, err := s.ListWordNotesAfter(ctx, a, -1, 10); err != domainstudy.ErrInvalidInput {
+	if _, _, err := s.ListWordNotesAfter(ctx, a, -1, 10); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 
@@ -534,7 +535,7 @@ func TestNotesAndExamplesCursorPagination(t *testing.T) {
 	if len(s3) != 1 || s3[0].ID != sentIDs[2] {
 		t.Fatal(s3)
 	}
-	if _, _, err := s.ListFavoriteExamplesAfter(ctx, a, -1, 10); err != domainstudy.ErrInvalidInput {
+	if _, _, err := s.ListFavoriteExamplesAfter(ctx, a, -1, 10); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 }

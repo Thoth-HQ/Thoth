@@ -78,16 +78,16 @@ func TestAccountValidation(t *testing.T) {
 	if s.AllowRegistration() {
 		t.Fatal("registration enabled")
 	}
-	if _, err := s.Register(ctx, "", "", ""); err != domainaccount.ErrRegistrationDisabled {
+	if _, err := s.Register(ctx, "", "", ""); !errors.Is(err, domainaccount.ErrRegistrationDisabled) {
 		t.Fatal("registration gate", err)
 	}
 	if err := s.EnsureSeedAdmin(ctx, "  ", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnsureSeedAdmin(ctx, "seed@example.com", "changeme"); err != domainaccount.ErrInvalidInput {
+	if err := s.EnsureSeedAdmin(ctx, "seed@example.com", "changeme"); !errors.Is(err, domainaccount.ErrInvalidInput) {
 		t.Fatal("accepted seed placeholder")
 	}
-	if _, err := s.Login(ctx, "seed@example.com", strings.Repeat("a", 73)); err != domainaccount.ErrInvalidCredentials {
+	if _, err := s.Login(ctx, "seed@example.com", strings.Repeat("a", 73)); !errors.Is(err, domainaccount.ErrInvalidCredentials) {
 		t.Fatal("overlong login", err)
 	}
 	s = New(nil, nil, nil, true)
@@ -104,10 +104,10 @@ func TestAccountValidation(t *testing.T) {
 		{"a@example.com", strings.Repeat("界", 25)},
 		{"a@example.com", strings.Repeat("a", 73)},
 	} {
-		if _, err := s.Register(ctx, tc.email, tc.password, ""); err != domainaccount.ErrInvalidInput {
+		if _, err := s.Register(ctx, tc.email, tc.password, ""); !errors.Is(err, domainaccount.ErrInvalidInput) {
 			t.Error("registration validation", err)
 		}
-		if tc.email != "" && s.EnsureSeedAdmin(ctx, tc.email, tc.password) != domainaccount.ErrInvalidInput {
+		if tc.email != "" && !errors.Is(s.EnsureSeedAdmin(ctx, tc.email, tc.password), domainaccount.ErrInvalidInput) {
 			t.Error("seed validation")
 		}
 	}
@@ -132,7 +132,7 @@ func TestSeedAndRegister(t *testing.T) {
 			if err != nil || result.User.DisplayName != "Learner" || result.User.Role != domainaccount.RoleUser || result.User != tokens.user || result.Token != "signed" {
 				t.Fatal("incorrect registration", err)
 			}
-			if _, err := s.Register(ctx, "learner@example.com", rand.Text(), ""); err != domainaccount.ErrEmailTaken {
+			if _, err := s.Register(ctx, "learner@example.com", rand.Text(), ""); !errors.Is(err, domainaccount.ErrEmailTaken) {
 				t.Fatal("duplicate registration", err)
 			}
 		}
@@ -140,10 +140,10 @@ func TestSeedAndRegister(t *testing.T) {
 		if err != nil || result.User.Email != "learner@example.com" || result.User != repo.account.User || tokens.user != result.User || result.Token != "signed" {
 			t.Fatal("incorrect login", err)
 		}
-		if _, err := s.Login(ctx, email, rand.Text()); err != domainaccount.ErrInvalidCredentials || h.dummyPassword != "" {
+		if _, err := s.Login(ctx, email, rand.Text()); !errors.Is(err, domainaccount.ErrInvalidCredentials) || h.dummyPassword != "" {
 			t.Fatal("wrong password handling", err)
 		}
-		if _, err := s.Login(ctx, "missing@example.com", password); err != domainaccount.ErrInvalidCredentials || h.dummyPassword != password {
+		if _, err := s.Login(ctx, "missing@example.com", password); !errors.Is(err, domainaccount.ErrInvalidCredentials) || h.dummyPassword != password {
 			t.Fatal("unknown email handling", err)
 		}
 	}
@@ -156,17 +156,17 @@ func TestAccountErrors(t *testing.T) {
 	failure := errors.New("unavailable")
 	repo, h, tokens := &repository{findErr: failure}, &hasher{hashErr: failure}, &signer{err: failure}
 	s := New(repo, h, tokens, true)
-	if _, err := s.Login(ctx, email, password); err != failure || h.dummyPassword != "" {
+	if _, err := s.Login(ctx, email, password); !errors.Is(err, failure) || h.dummyPassword != "" {
 		t.Error("lookup failure", err)
 	}
-	if err := s.EnsureSeedAdmin(ctx, email, password); err != failure {
+	if err := s.EnsureSeedAdmin(ctx, email, password); !errors.Is(err, failure) {
 		t.Error("seed hash failure", err)
 	}
-	if _, err := s.Register(ctx, email, password, ""); err != failure {
+	if _, err := s.Register(ctx, email, password, ""); !errors.Is(err, failure) {
 		t.Error("registration hash failure", err)
 	}
 	h.hashErr = nil
-	if result, err := s.Register(ctx, email, password, ""); err != failure || result != (AuthResult{}) {
+	if result, err := s.Register(ctx, email, password, ""); !errors.Is(err, failure) || result != (AuthResult{}) {
 		t.Error("signer failure", err)
 	}
 	repo.findErr = nil

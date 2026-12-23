@@ -114,6 +114,9 @@ func (e *Engine) schedule(card fsrs.Card, now time.Time, rating Rating) (Result,
 		return Result{}, ErrInvalidCard
 	}
 	next := info.Card
+	if next.Reps > math.MaxInt || next.Lapses > math.MaxInt || next.ScheduledDays > math.MaxInt {
+		return Result{}, ErrInvalidCard
+	}
 	raw, err := json.Marshal(next)
 	if err != nil {
 		return Result{}, ErrInvalidCard

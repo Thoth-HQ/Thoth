@@ -257,7 +257,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if latest == nil && !(op.AllowEarly && state.ConsecutiveLapses >= 2) {
+		if latest == nil && (!op.AllowEarly || state.ConsecutiveLapses < 2) {
 			deck, e := q.FindActiveDeck(ctx, op.UserID)
 			if e == nil {
 				checkin, e := today(ctx, q, op.UserID, op.Day.Date)
@@ -294,7 +294,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 }
 
 func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (sqlcdb.UpdateProgressScheduledRow, error) {
-	if next.Reps > math.MaxInt32 || next.Lapses > math.MaxInt32 {
+	if next.Reps < 0 || next.Reps > math.MaxInt32 || next.Lapses < 0 || next.Lapses > math.MaxInt32 {
 		return sqlcdb.UpdateProgressScheduledRow{}, domainsrs.ErrInvalidCard
 	}
 	updated, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
@@ -314,6 +314,9 @@ func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, ne
 }
 
 func addCheckin(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, learned, reviewed int32) error {
+	if op.StudySeconds < 0 || op.StudySeconds > math.MaxInt32 {
+		return domainstudy.ErrInvalidInput
+	}
 	var date pgtype.Date
 	if err := date.Scan(op.Day.Date); err != nil {
 		return err
@@ -326,7 +329,7 @@ func addCheckin(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation
 func (r *ProgressRepository) reviewRows(ctx context.Context, query domainstudy.ReviewQueueQuery) ([]sqlcdb.ListReviewQueueRow, error) {
 	if query.Mode == "weak" {
 		weak, err := r.queries.ListWeakReviewQueue(ctx, sqlcdb.ListWeakReviewQueueParams{
-			UserID: query.UserID, DeckID: query.DeckID, QueueLimit: int32(query.Limit),
+			UserID: query.UserID, DeckID: query.DeckID, QueueLimit: infrapersistence.Count(query.Limit),
 		})
 		if err != nil {
 			return nil, err
@@ -339,11 +342,11 @@ func (r *ProgressRepository) reviewRows(ctx context.Context, query domainstudy.R
 	}
 	var batch *int32
 	if query.Limit > 0 {
-		batch = new(int32(query.Limit))
+		batch = new(infrapersistence.Count(query.Limit))
 	}
 	return r.queries.ListReviewQueue(ctx, sqlcdb.ListReviewQueueParams{
 		UserID: query.UserID, DeckID: query.DeckID, DayStart: query.Day.Start, DayEnd: query.Day.End,
-		OccurredAt: query.OccurredAt, BatchLimit: batch, Remaining: int32(query.Remaining), DailyReviewLimit: int32(query.DailyReviewLimit),
+		OccurredAt: query.OccurredAt, BatchLimit: batch, Remaining: infrapersistence.Count(query.Remaining), DailyReviewLimit: infrapersistence.Count(query.DailyReviewLimit),
 	})
 }
 
@@ -388,7 +391,7 @@ func (r *ProgressRepository) ReviewQueue(ctx context.Context, query domainstudy.
 
 func (r *ProgressRepository) ListWords(ctx context.Context, userID int64, filter string, deckID *int64, page, limit int) ([]domainstudy.Word, int, error) {
 	count := sqlcdb.CountFavoriteWordsParams{UserID: userID, DeckID: deckID}
-	list := sqlcdb.ListFavoriteWordsParams{UserID: userID, DeckID: deckID, PageOffset: int64((page - 1) * limit), PageSize: int32(limit)}
+	list := sqlcdb.ListFavoriteWordsParams{UserID: userID, DeckID: deckID, PageOffset: int64((page - 1) * limit), PageSize: infrapersistence.Count(limit)}
 	q := r.queries
 	switch filter {
 	case "favorites":
@@ -448,7 +451,7 @@ func (r *ProgressRepository) StreakDays(ctx context.Context, userID int64, date 
 
 func (r *ProgressRepository) CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap, reviewCap int) (int, int, error) {
 	row, err := r.queries.CountHomeBounded(ctx, sqlcdb.CountHomeBoundedParams{
-		UserID: userID, DeckID: deckID, OccurredAt: now, LearnCap: int32(learnCap), ReviewCap: int32(reviewCap),
+		UserID: userID, DeckID: deckID, OccurredAt: now, LearnCap: infrapersistence.Count(learnCap), ReviewCap: infrapersistence.Count(reviewCap),
 	})
 	return int(row.LearnRemaining), int(row.ReviewDue), err
 }
@@ -458,7 +461,7 @@ func (r *ProgressRepository) Checkins(ctx context.Context, userID int64, date st
 	if err := day.Scan(date); err != nil {
 		return nil, err
 	}
-	rows, err := r.queries.ListCheckinsWindow(ctx, sqlcdb.ListCheckinsWindowParams{UserID: userID, Today: day, Days: int32(days)})
+	rows, err := r.queries.ListCheckinsWindow(ctx, sqlcdb.ListCheckinsWindowParams{UserID: userID, Today: day, Days: infrapersistence.Count(days)})
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +483,7 @@ func (r *ProgressRepository) Totals(ctx context.Context, userID int64, date stri
 }
 
 func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq int64, limit int) ([]domainstudy.ProgressItem, error) {
-	rows, err := r.queries.PullProgress(ctx, sqlcdb.PullProgressParams{UserID: userID, SinceSeq: sinceSeq, PageSize: int32(limit)})
+	rows, err := r.queries.PullProgress(ctx, sqlcdb.PullProgressParams{UserID: userID, SinceSeq: sinceSeq, PageSize: infrapersistence.Count(limit)})
 	if err != nil {
 		return nil, err
 	}

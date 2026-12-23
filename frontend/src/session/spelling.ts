@@ -2,7 +2,7 @@ import type { SpellingPracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
 import { getAllCachedWords, getCachedProgress } from './packStore'
 
-export type SpellingOutcome = 'exact' | 'accent' | 'wrong'
+type SpellingOutcome = 'exact' | 'accent' | 'wrong'
 
 export interface SpellingDiff {
   typed: Array<{ char: string; status: 'match' | 'wrong' }>

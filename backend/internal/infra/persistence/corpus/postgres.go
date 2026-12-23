@@ -10,6 +10,7 @@ import (
 
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/corpus"
+	"thoth/backend/internal/infra/persistence"
 )
 
 type Repository struct {
@@ -84,7 +85,7 @@ func (r *Repository) SearchCorpusFTS(ctx context.Context, query string, f domain
 	rows, err := r.queries.SearchCorpusFTS(ctx, sqlcdb.SearchCorpusFTSParams{
 		TsQuery: query, Register: string(f.Register), ExcludeNl: exclusions(f.ExcludeNL),
 		BoostPattern: f.BoostPattern, MustPattern: f.MustPattern,
-		PageLimit: int32(f.Limit), PageOffset: int32(f.Offset),
+		PageLimit: infrapersistence.Count(f.Limit), PageOffset: infrapersistence.Count(f.Offset),
 	})
 	if err != nil {
 		return nil, err
@@ -100,7 +101,7 @@ func (r *Repository) SearchCorpusTrigram(ctx context.Context, pattern string, f 
 	rows, err := r.queries.SearchCorpusTrigram(ctx, sqlcdb.SearchCorpusTrigramParams{
 		LikePattern: pattern, Register: string(f.Register), ExcludeNl: exclusions(f.ExcludeNL),
 		BoostPattern: f.BoostPattern, MustPattern: f.MustPattern,
-		PageLimit: int32(f.Limit), PageOffset: int32(f.Offset),
+		PageLimit: infrapersistence.Count(f.Limit), PageOffset: infrapersistence.Count(f.Offset),
 	})
 	if err != nil {
 		return nil, err

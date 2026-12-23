@@ -41,7 +41,7 @@ func TestRespondContextRecordsInternalErrors(t *testing.T) {
 		w := httptest.NewRecorder()
 		interfaceshttpmiddleware.AccessLog(infralogging.New(&out, slog.LevelInfo, "json"))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			RespondContext(r.Context(), w, 200, nil, tc.err)
-		})).ServeHTTP(w, httptest.NewRequest("GET", "/private?query=hidden", nil))
+		})).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/private?query=hidden", nil))
 		var fields struct {
 			Route string `json:"route"`
 			Kind  string `json:"error_kind"`

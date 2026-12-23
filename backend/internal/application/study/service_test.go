@@ -2,6 +2,7 @@ package applicationstudy
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func TestRejectInvalidWritesBeforePersistence(t *testing.T) {
 	_, flags := s.UpdateWordFlags(ctx, 1, 1, domainstudy.WordFlagsPatch{})
 	_, settings := s.UpdateDeckSettings(ctx, 1, 1, domainstudy.DeckSettingsPatch{})
 	for _, err := range []error{graduate, review, rating, flags, settings} {
-		if err != domainstudy.ErrInvalidInput {
+		if !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -177,7 +178,7 @@ func TestDeckScopeAndValidation(t *testing.T) {
 	_, queue := s.ReviewQueue(ctx, 11, &id)
 	_, words := s.ListWords(ctx, 11, "learned", &id, 1, 10)
 	for _, err := range []error{session, queue, words} {
-		if err != domainstudy.ErrNotFound {
+		if !errors.Is(err, domainstudy.ErrNotFound) {
 			t.Fatal(err)
 		}
 	}
@@ -189,7 +190,7 @@ func TestDeckScopeAndValidation(t *testing.T) {
 	_, pack := s.DeckPack(ctx, 10, 0, nil)
 	_, pull := s.PullProgress(ctx, 10, -1, 500)
 	for _, err := range []error{deck, word, pack, pull, s.DeleteDeck(ctx, 10, -1), s.RemoveFromShelf(ctx, 10, 0)} {
-		if err != domainstudy.ErrInvalidInput {
+		if !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -216,7 +217,7 @@ func TestBoosterValidationBeforePersistence(t *testing.T) {
 	_, learn := s.GraduateLearn(ctx, GraduateInput{DurationMS: new(-1)})
 	_, review := s.SubmitReview(ctx, ReviewInput{Rating: domainsrs.RatingGood, DurationMS: new(600001)})
 	for _, err := range []error{prefs, note, missing, notes, examples, example, article, key, score, session, queue, learn, review, s.DeleteFavoriteExample(ctx, 1, 0)} {
-		if err != domainstudy.ErrInvalidInput {
+		if !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}
@@ -252,7 +253,7 @@ func (c *catalogStub) VerbPractice(_ context.Context, uid int64, limit int) ([]d
 func TestVerbPracticeLimits(t *testing.T) {
 	s := New(&catalogStub{}, nil, domainsrs.New(), time.UTC)
 	for _, limit := range []int{0, 51} {
-		if _, err := s.VerbPractice(t.Context(), 7, limit); err != domainstudy.ErrInvalidInput {
+		if _, err := s.VerbPractice(t.Context(), 7, limit); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatalf("limit %d: %v", limit, err)
 		}
 	}
@@ -271,7 +272,7 @@ func (c *catalogStub) SpellingPractice(_ context.Context, uid int64, limit int) 
 func TestSpellingPracticeLimits(t *testing.T) {
 	s := New(&catalogStub{}, nil, domainsrs.New(), time.UTC)
 	for _, limit := range []int{0, 51} {
-		if _, err := s.SpellingPractice(t.Context(), 7, limit); err != domainstudy.ErrInvalidInput {
+		if _, err := s.SpellingPractice(t.Context(), 7, limit); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatalf("limit %d: %v", limit, err)
 		}
 	}

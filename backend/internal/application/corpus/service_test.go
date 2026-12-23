@@ -91,18 +91,18 @@ func TestWordExamples(t *testing.T) {
 func TestValidationAndFailures(t *testing.T) {
 	s := New(nil)
 	for _, in := range []SearchInput{{Query: "a", Limit: -1}, {Query: "a", Limit: 31}, {Query: "a", Offset: -1}, {Query: "a", Offset: 201}, {Query: "a", Register: "bad"}} {
-		if _, err := s.Search(t.Context(), in); err != domaincorpus.ErrInvalidInput {
+		if _, err := s.Search(t.Context(), in); !errors.Is(err, domaincorpus.ErrInvalidInput) {
 			t.Fatal(in, err)
 		}
-		if _, err := s.WordExamples(t.Context(), WordExamplesInput{WordID: 1, Limit: in.Limit, Offset: in.Offset, Register: in.Register}); err != domaincorpus.ErrInvalidInput {
+		if _, err := s.WordExamples(t.Context(), WordExamplesInput{WordID: 1, Limit: in.Limit, Offset: in.Offset, Register: in.Register}); !errors.Is(err, domaincorpus.ErrInvalidInput) {
 			t.Fatal(in, err)
 		}
 	}
-	if _, err := s.WordExamples(t.Context(), WordExamplesInput{}); err != domaincorpus.ErrInvalidInput {
+	if _, err := s.WordExamples(t.Context(), WordExamplesInput{}); !errors.Is(err, domaincorpus.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	r := &fakeRepo{err: context.Canceled}
-	if _, err := New(r).Search(t.Context(), SearchInput{Query: "fiets"}); err != context.Canceled || r.pattern != "" {
+	if _, err := New(r).Search(t.Context(), SearchInput{Query: "fiets"}); !errors.Is(err, context.Canceled) || r.pattern != "" {
 		t.Fatal(err, r)
 	}
 }

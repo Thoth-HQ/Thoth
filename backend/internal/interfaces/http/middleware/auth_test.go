@@ -61,7 +61,7 @@ func TestMiddleware(t *testing.T) {
 		"missing role":   {signed(jwt.SigningMethodHS256, []byte(secret), noRole)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/?user_id=99", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?user_id=99", nil)
 			if _, ok := UserIDFromContext(req.Context()); ok {
 				t.Fatal("unexpected user ID")
 			}
@@ -97,7 +97,7 @@ func TestAuthWithRateLimit(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	call := func(auth string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/api/home", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/home", nil)
 		req.RemoteAddr = "198.51.100.5:1234"
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
@@ -119,7 +119,7 @@ func TestAuthWithRateLimit(t *testing.T) {
 		t.Fatalf("valid token from same IP blocked: got %d", validRec.Code)
 	}
 	mw := httptest.NewRecorder()
-	m.Handler().ServeHTTP(mw, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	m.Handler().ServeHTTP(mw, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(mw.Body.String(), `thoth_auth_rate_limited_total{scope="auth_fail_ip"} 1`+"\n") {
 		t.Fatalf("missing auth_fail_ip metric in:\n%s", mw.Body.String())
 	}

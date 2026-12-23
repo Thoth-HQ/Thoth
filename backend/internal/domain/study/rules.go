@@ -1,8 +1,9 @@
 package domainstudy
 
 import (
+	"crypto/rand"
 	"math"
-	"math/rand/v2"
+	"math/big"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +26,17 @@ func ValidateIdempotencyKey(raw string) (string, error) {
 	return key, nil
 }
 
+func shuffle[T any](items []T) {
+	for n := len(items); n > 1; n-- {
+		index, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+		if err != nil {
+			return
+		}
+		i := index.Int64()
+		items[n-1], items[i] = items[i], items[n-1]
+	}
+}
+
 func SelectChoices(target Choice, synonyms []string, pool []Candidate) []Choice {
 	excluded := make(map[string]bool, len(synonyms))
 	for _, word := range synonyms {
@@ -36,7 +48,11 @@ func SelectChoices(target Choice, synonyms []string, pool []Candidate) []Choice 
 	gloss := func(c Choice) [2]string { return [2]string{normalize(c.POS), normalize(c.EN)} }
 	seen := map[[2]string]bool{gloss(target): true}
 	out := []Choice{target}
-	order := rand.Perm(len(pool))
+	order := make([]int, len(pool))
+	for i := range order {
+		order[i] = i
+	}
+	shuffle(order)
 	// Within each deck tier, prefer a matching part of speech.
 	tiers := []struct{ sameDeck, samePOS bool }{{true, true}, {true, false}, {false, true}, {false, false}}
 	for _, tier := range tiers {
@@ -60,7 +76,7 @@ func SelectChoices(target Choice, synonyms []string, pool []Candidate) []Choice 
 			out = append(out, c.Choice)
 		}
 	}
-	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	shuffle(out)
 	return out
 }
 

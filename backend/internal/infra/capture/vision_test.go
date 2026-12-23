@@ -40,7 +40,7 @@ func captureLogs(t *testing.T) (*bytes.Buffer, context.Context, string) {
 func scrapeMetrics(t *testing.T, m *inframetrics.Metrics) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	return w.Body.String()
 }
 
@@ -108,7 +108,7 @@ func TestVisionAttemptMetrics(t *testing.T) {
 				if err != nil || result.Text != extracted || !strings.Contains(logs.String(), `level=DEBUG msg="vision api response"`) {
 					t.Error("missing analysis or success log")
 				}
-			} else if err != d.Unavailable || !strings.Contains(logs.String(), `level=WARN msg="upstream request failed" provider=vision`) {
+			} else if !errors.Is(err, d.ErrUnavailable) || !strings.Contains(logs.String(), `level=WARN msg="upstream request failed" provider=vision`) {
 				t.Error("missing failure or warning")
 			}
 			if !strings.Contains(logs.String(), "outcome="+tc.outcome+" ") || !strings.Contains(logs.String(), fmt.Sprintf("status=%d ", tc.status)) {
@@ -138,7 +138,7 @@ func TestVisionDisabled(t *testing.T) {
 		t.Fatal("unexpected attempt")
 		return nil, nil
 	})
-	if _, err := v.Analyze(ctx, []byte(rand.Text())); err != d.Unavailable {
+	if _, err := v.Analyze(ctx, []byte(rand.Text())); !errors.Is(err, d.ErrUnavailable) {
 		t.Fatalf("err = %v, want unavailable", err)
 	}
 	if logs.Len() != 0 || !strings.Contains(scrapeMetrics(t, m), `thoth_upstream_duration_seconds_count{provider="vision"} 0`+"\n") {
@@ -164,7 +164,7 @@ func TestVisionSlowRequest(t *testing.T) {
 				v := NewOpenAIVisionClient("https://vision.invalid", key, "test-model").WithMetrics(m)
 				v.client.Transport = visionTransport(func(*http.Request) (*http.Response, error) {
 					time.Sleep(tc.delay)
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(visionResponse(extracted)))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(visionResponse(extracted)))}, nil
 				})
 				if result, err := v.Analyze(ctx, []byte(image)); err != nil || result.Text != extracted {
 					t.Fatal("wrong analysis result")

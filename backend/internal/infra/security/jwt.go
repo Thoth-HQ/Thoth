@@ -34,7 +34,7 @@ func (m JWTManager) WithClock(now func() time.Time) *JWTManager {
 	return &m
 }
 
-func (m *JWTManager) Issue(user domainaccount.User) (string, error) {
+func (m JWTManager) Issue(user domainaccount.User) (string, error) {
 	now := m.now()
 	claims := signedClaims{
 		TokenClaims: TokenClaims{UserID: user.ID, Role: user.Role},
@@ -46,7 +46,7 @@ func (m *JWTManager) Issue(user domainaccount.User) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }
 
-func (m *JWTManager) ParseToken(raw string) (TokenClaims, error) {
+func (m JWTManager) ParseToken(raw string) (TokenClaims, error) {
 	var claims signedClaims
 	token, err := jwt.ParseWithClaims(raw, &claims, func(*jwt.Token) (any, error) { return m.secret, nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithTimeFunc(m.now))

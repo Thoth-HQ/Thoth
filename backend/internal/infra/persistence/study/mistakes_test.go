@@ -3,6 +3,7 @@ package infrastudy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -84,7 +85,7 @@ func TestPracticeTransfersAndPreservesStudy(t *testing.T) {
 	if other.Total != 0 {
 		t.Fatal(other)
 	}
-	if _, err = s.DismissMistake(ctx, b, target, in.Skill); err != domainstudy.ErrNotFound {
+	if _, err = s.DismissMistake(ctx, b, target, in.Skill); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	dismissed, err := s.DismissMistake(ctx, a, target, in.Skill)
@@ -164,7 +165,7 @@ func TestPracticeConcurrentAttempts(t *testing.T) {
 	} {
 		changed := in
 		alter(&changed)
-		if _, err := s.RecordPracticeAttempt(ctx, a, changed, "same"); err != domainstudy.ErrConflict {
+		if _, err := s.RecordPracticeAttempt(ctx, a, changed, "same"); !errors.Is(err, domainstudy.ErrConflict) {
 			t.Fatal(err)
 		}
 	}
@@ -197,12 +198,12 @@ func TestPracticeConcurrentAttempts(t *testing.T) {
 	}
 	bad := in
 	bad.WordID = new(idFor(t, s, "fiets"))
-	if _, err := s.RecordPracticeAttempt(ctx, a, bad, "different-word"); err != domainstudy.ErrInvalidInput {
+	if _, err := s.RecordPracticeAttempt(ctx, a, bad, "different-word"); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	bad.WordID = nil
 	bad.TargetKind = "grammar"
-	if _, err := s.RecordPracticeAttempt(ctx, a, bad, "different-kind"); err != domainstudy.ErrInvalidInput {
+	if _, err := s.RecordPracticeAttempt(ctx, a, bad, "different-kind"); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 }
@@ -322,7 +323,7 @@ func TestPracticeIndexes(t *testing.T) {
 	ctx, uid := t.Context(), user(t, s)
 	tx, err := s.pool.Begin(ctx)
 	check(t, err)
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var missing int
 	check(t, tx.QueryRow(ctx, `SELECT count(*) FROM pg_constraint c
  JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
@@ -387,7 +388,7 @@ func TestPracticeFailureRollsBack(t *testing.T) {
 	ctx, uid := t.Context(), user(t, s)
 	in := domainstudy.PracticeAttemptInput{TargetKey: fmt.Sprintf("grammar:rollback:%d", uid), TargetKind: "grammar",
 		Skill: "word_order", ExerciseType: "token_order", PromptHash: "p", SamplePrompt: []byte(`{"nl":"\u0000"}`)}
-	if _, err := s.RecordPracticeAttempt(ctx, uid, in, "first"); err != domainstudy.ErrInvalidInput {
+	if _, err := s.RecordPracticeAttempt(ctx, uid, in, "first"); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	var empty bool

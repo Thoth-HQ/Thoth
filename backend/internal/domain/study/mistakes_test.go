@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -59,7 +60,7 @@ func TestNormalizePracticeAttemptInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := base
 			change(&in)
-			if _, err := NormalizePracticeAttemptInput(in); err != ErrInvalidInput {
+			if _, err := NormalizePracticeAttemptInput(in); !errors.Is(err, ErrInvalidInput) {
 				t.Fatal(err)
 			}
 		})
@@ -67,7 +68,7 @@ func TestNormalizePracticeAttemptInput(t *testing.T) {
 	for _, raw := range []string{"[]", "null", "1", " ", "{", "{}{}", "{\"x\":\"\xff\"}", `{"x":"` + strings.Repeat("x", 4089) + `"}`} {
 		in := base
 		in.SamplePrompt = []byte(raw)
-		if _, err := NormalizePracticeAttemptInput(in); err != ErrInvalidInput {
+		if _, err := NormalizePracticeAttemptInput(in); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(len(raw), err)
 		}
 	}
@@ -138,7 +139,7 @@ func TestFavoriteTargetForms(t *testing.T) {
 		}
 	}
 	for _, forms := range [][]string{{"a\nb"}, {strings.Repeat("é", 81)}, {"a", "b", "c", "d", "e", "f", "g", "h", "i"}} {
-		if _, err := NormalizeFavoriteExample(FavoriteExampleInput{NL: "x", TargetForms: forms}); err != ErrInvalidInput {
+		if _, err := NormalizeFavoriteExample(FavoriteExampleInput{NL: "x", TargetForms: forms}); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(forms, err)
 		}
 	}
