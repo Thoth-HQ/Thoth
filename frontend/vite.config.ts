@@ -8,8 +8,9 @@ import { serveAudio } from './dev/audio.ts'
 import { servePacks } from './dev/packs.ts'
 
 function configureStaticData(server: ViteDevServer | PreviewServer) {
-  server.middlewares.use('/packs', servePacks(path.resolve(import.meta.dirname, '../data/packs')))
-  server.middlewares.use('/audio', serveAudio(path.resolve(import.meta.dirname, '../data/audio')))
+  const root = process.env.THOTH_STATIC_DIR || path.resolve(import.meta.dirname, '../data')
+  server.middlewares.use('/packs', servePacks(path.join(root, 'packs')))
+  server.middlewares.use('/audio', serveAudio(path.join(root, 'audio')))
 }
 
 export const pwaOptions = {

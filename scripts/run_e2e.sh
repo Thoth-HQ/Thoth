@@ -119,6 +119,7 @@ fi
 echo "Starting Vite preview server..."
 (
   cd "$ROOT_DIR/frontend"
+  THOTH_STATIC_DIR="$TMP_DIR" \
   VITE_API_PROXY_TARGET="$E2E_BACKEND_URL" \
   VITE_PREVIEW_PORT="$E2E_PREVIEW_PORT" \
   exec ./node_modules/.bin/vite preview --host 127.0.0.1 --port "$E2E_PREVIEW_PORT" --strictPort
