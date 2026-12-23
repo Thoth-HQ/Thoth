@@ -128,7 +128,7 @@ it.each(['learn', 'review'])('warms the current and next two %s words and exampl
   click('Show answer')
   click(mode === 'learn' ? 'Next' : 'Good')
   await screen.findByText('eten')
-  expect(audio).toHaveBeenLastCalledWith('/boot.mp3')
+  await waitFor(() => expect(audio).toHaveBeenLastCalledWith('/boot.mp3'))
 })
 
 it('keeps noun and verb grammar together above all four detail tabs', () => {
