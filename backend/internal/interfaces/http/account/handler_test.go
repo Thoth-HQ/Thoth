@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func TestRateLimitLogs(t *testing.T) {
 		for range tc.limit {
 			h.limits.Allow(w, tc.key, tc.limit)
 		}
-		req := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)))
 		req.RemoteAddr = "192.0.2.1:1234"
 		if tc.scope == "register_ip" {
 			h.Register(w, req)

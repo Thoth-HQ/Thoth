@@ -177,7 +177,7 @@ func run(ctx context.Context) error {
 }
 
 func serve(ctx context.Context, api, metrics *http.Server) error {
-	apiListener, err := net.Listen("tcp", api.Addr)
+	apiListener, err := new(net.ListenConfig).Listen(ctx, "tcp", api.Addr)
 	if err != nil {
 		return err
 	}
@@ -186,7 +186,7 @@ func serve(ctx context.Context, api, metrics *http.Server) error {
 	defer cancel()
 	var wg sync.WaitGroup
 	if metrics != nil {
-		listener, err := net.Listen("tcp", metrics.Addr)
+		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", metrics.Addr)
 		if err != nil {
 			slog.ErrorContext(ctx, "metrics server failed to bind", "addr", metrics.Addr)
 			metrics = nil
@@ -211,7 +211,7 @@ func serve(ctx context.Context, api, metrics *http.Server) error {
 	})
 	<-ctx.Done()
 	slog.InfoContext(ctx, "server shutdown started")
-	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer stop()
 	for _, server := range []*http.Server{api, metrics} {
 		if server != nil {

@@ -116,7 +116,7 @@ func TestWordAudio(t *testing.T) {
 		}
 	}
 	for _, lemma := range []string{"lopen", "testwoord1"} {
-		if _, err := repo.FindWordAudio(t.Context(), lemma); err != domaindictionary.ErrNotFound {
+		if _, err := repo.FindWordAudio(t.Context(), lemma); !errors.Is(err, domaindictionary.ErrNotFound) {
 			t.Error("expected missing audio", err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestSearchRankingAndLiterals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, `INSERT INTO words(lemma,senses,examples) VALUES ('zzprefix','[{"en":"curated"}]','[]');
  INSERT INTO dict_entries(lemma,en_meaning) VALUES ('zz','exact'),('zzprefix','other'),('zzother','other'),('zzx','plural of zz'),('zzlong','normal'),('zz%','percent'),('zz_','underscore'),('zz\','slash');
  INSERT INTO dict_forms(form,lemma) VALUES ('ZZ','zzprefix'),('zz','zzother'),('zz','zz')`)
@@ -191,7 +191,7 @@ func TestFavoriteIsolationAndLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	suffix := time.Now().UnixNano()
 	var a, b, wordID int64
 	if err := tx.QueryRow(ctx, `INSERT INTO users(email,password_hash) VALUES($1,'!') RETURNING id`,

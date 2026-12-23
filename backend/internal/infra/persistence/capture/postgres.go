@@ -26,7 +26,7 @@ func New(pool *pgxpool.Pool) *Repository { return &Repository{pool, db.New(pool)
 
 func translate(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return d.Missing
+		return d.ErrMissing
 	}
 	return err
 }
@@ -38,15 +38,15 @@ func (r *Repository) Usage(ctx context.Context, u int64, day time.Time) (int, er
 
 func (r *Repository) SpendCaptureQuota(ctx context.Context, u int64, day time.Time, limit int) error {
 	if limit <= 0 {
-		return d.Quota
+		return d.ErrQuota
 	}
 	return r.transaction(ctx, func(q *db.Queries) error {
-		n, err := q.SpendCaptureQuota(ctx, db.SpendCaptureQuotaParams{UserID: u, UsageDate: pgtype.Date{Time: day, Valid: true}, DailyLimit: int32(limit)})
+		n, err := q.SpendCaptureQuota(ctx, db.SpendCaptureQuotaParams{UserID: u, UsageDate: pgtype.Date{Time: day, Valid: true}, DailyLimit: infrapersistence.Count(limit)})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return d.Quota
+			return d.ErrQuota
 		}
 		return nil
 	})
@@ -57,7 +57,7 @@ func (r *Repository) CountUserCaptures(ctx context.Context, u int64) (int64, err
 }
 
 func (r *Repository) List(ctx context.Context, u int64, f a.Filter) ([]d.Summary, int64, error) {
-	rows, err := r.q.ListCaptures(ctx, db.ListCapturesParams{UserID: u, Category: f.Category, Search: f.Query, PageSize: int32(f.Limit), PageOffset: int32((f.Page - 1) * f.Limit)})
+	rows, err := r.q.ListCaptures(ctx, db.ListCapturesParams{UserID: u, Category: f.Category, Search: f.Query, PageSize: infrapersistence.Count(f.Limit), PageOffset: infrapersistence.Count((f.Page - 1) * f.Limit)})
 	var out []d.Summary
 	var total int64
 	for _, v := range rows {
@@ -116,7 +116,7 @@ func (r *Repository) Save(ctx context.Context, u int64, c a.Change) (result d.Ca
 				return e
 			}
 			if count >= int64(c.MaxPerUser) {
-				return d.StorageFull
+				return d.ErrStorageFull
 			}
 			p := db.CreateCaptureParams{UserID: u, ImagePath: c.Path, Category: *c.Category, ExtractedText: *c.Text, Enhanced: enhance}
 			if enhance {
@@ -130,7 +130,7 @@ func (r *Repository) Save(ctx context.Context, u int64, c a.Change) (result d.Ca
 				return e
 			}
 			if c.ExpectedUpdatedAt != nil && !old.UpdatedAt.Equal(*c.ExpectedUpdatedAt) {
-				return d.Conflict
+				return d.ErrConflict
 			}
 			refresh = refresh || c.Text != nil && *c.Text != old.ExtractedText
 			row, e = q.UpdateCapture(ctx, db.UpdateCaptureParams{UserID: u, ID: c.ID, Category: c.Category, ExtractedText: c.Text, Context: c.Context, Enhance: enhance})
@@ -171,7 +171,7 @@ func (r *Repository) Commit(ctx context.Context, u int64, req a.CommitRequest) (
 			saved, e := q.FindCaptureCommit(ctx, db.FindCaptureCommitParams(key))
 			if e == nil {
 				if saved.RequestHash != hash {
-					return d.Conflict
+					return d.ErrConflict
 				}
 				return json.Unmarshal(saved.Response, &result)
 			}
@@ -219,7 +219,7 @@ func commitWords(ctx context.Context, q *db.Queries, u int64, req a.CommitReques
 		return d.Commit{}, e
 	}
 	if n != int64(len(ids)) {
-		return d.Commit{}, d.Invalid
+		return d.Commit{}, d.ErrInvalid
 	}
 	added, e := q.AddCapturedWords(ctx, db.AddCapturedWordsParams{OwnerUserID: &u, ID: target.ID, CaptureID: id, WordIds: ids})
 	if e != nil {

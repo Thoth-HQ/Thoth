@@ -3,6 +3,7 @@ package interfaceshttpdictionary_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -61,7 +62,7 @@ func TestLookupAudio(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := interfaceshttpdictionary.New(applicationdictionary.New(tc.repo, tc.store, stubTTS{}))
-			req := httptest.NewRequest("GET", "/api/tts/lookup?word="+tc.word, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/tts/lookup?word="+tc.word, nil)
 			result, err := h.LookupAudio(httptest.NewRecorder(), req, 1)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)

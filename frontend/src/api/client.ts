@@ -214,9 +214,8 @@ export const saveSentence = ({ nl, word_id, en, audio_url, source_type, target_f
   }))
 export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')
 export const getArticlePractice = (limit = 20) => request<ArticlePracticeResult>(`/practice/articles?limit=${limit}`)
-export const finishArticleSprint = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
+export const finishPracticeSession = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
   request<SprintFinishResult>('/practice/sprint/finish', 'POST', { total, correct, duration_ms }, idempotencyKey)
-export const finishPracticeSession = finishArticleSprint
 export const getSpellingPractice = (limit = 15) => request<SpellingPracticeResult>(`/practice/spelling?limit=${limit}`)
 export const getVerbPractice = (limit = 15) => request<VerbPracticeResult>(`/practice/verbs?limit=${limit}`)
 

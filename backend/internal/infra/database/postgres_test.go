@@ -363,7 +363,7 @@ func TestDictionarySearchIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
@@ -519,7 +519,7 @@ func TestV01HardeningMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)

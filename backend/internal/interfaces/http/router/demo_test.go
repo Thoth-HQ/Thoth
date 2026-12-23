@@ -222,7 +222,7 @@ func TestRouterDemoSandbox(t *testing.T) {
 
 	// Verify rate limits on /api/demo/reset (10/min) and /api/auth/demo (30/min).
 	doReset := func() int {
-		req := httptest.NewRequest("POST", "/api/demo/reset", strings.NewReader("{}"))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/demo/reset", strings.NewReader("{}"))
 		req.RemoteAddr = "198.51.100.55:1234"
 		req.Header.Set("Authorization", "Bearer "+demo.token)
 		req.Header.Set("Content-Type", "application/json")
@@ -241,7 +241,7 @@ func TestRouterDemoSandbox(t *testing.T) {
 	}
 
 	doDemoLogin := func() int {
-		req := httptest.NewRequest("POST", "/api/auth/demo", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/auth/demo", nil)
 		req.RemoteAddr = "198.51.100.77:1234"
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -258,7 +258,7 @@ func TestRouterDemoSandbox(t *testing.T) {
 
 	// Ensure metrics counters incremented without leaking sensitive labels.
 	mw := httptest.NewRecorder()
-	m.Handler().ServeHTTP(mw, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(mw, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	metricsBody := mw.Body.String()
 	for _, want := range []string{
 		`thoth_auth_rate_limited_total{scope="demo_ip"} 1`,

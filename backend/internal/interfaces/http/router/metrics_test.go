@@ -46,7 +46,7 @@ func TestRouterMetrics(t *testing.T) {
 	request := func(method, path, body string, status int) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body)))
 		if w.Code != status || w.Header().Get("X-Request-Id") == "" {
 			t.Fatalf("%s %s: got %d, want %d with request ID", method, path, w.Code, status)
 		}
@@ -63,7 +63,7 @@ func TestRouterMetrics(t *testing.T) {
 	request("POST", "/api/auth/login", body, 429)
 
 	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	text := w.Body.String()
 	for _, line := range []string{
 		`thoth_http_requests_total{method="GET",route="unmatched",status_class="4xx"} 1`,
@@ -88,7 +88,7 @@ func TestRouterMetrics(t *testing.T) {
 func checkMetrics(t *testing.T, m *inframetrics.Metrics, lines ...string) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	for _, line := range lines {
 		if !strings.Contains(w.Body.String(), "\n"+line+"\n") {
 			t.Errorf("missing %s", line)
@@ -150,11 +150,11 @@ func (audioRepo) FindWordAudio(_ context.Context, lemma string) (string, error) 
 type audioTransport struct{ calls atomic.Int32 }
 
 func (a *audioTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	defer req.Body.Close()
+	defer func() { _ = req.Body.Close() }()
 	a.calls.Add(1)
 	time.Sleep(time.Second)
 	w := httptest.NewRecorder()
-	w.WriteString("audio")
+	_, _ = w.WriteString("audio")
 	return w.Result(), nil
 }
 
@@ -173,7 +173,7 @@ func TestLookupAudioSingleflightMetrics(t *testing.T) {
 		token, err := tokens.Issue(domainaccount.User{ID: 1, Role: "user"})
 		check(t, err)
 		lookup := func(word string, status int) {
-			req := httptest.NewRequest("GET", "/api/tts/lookup?word="+word, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/tts/lookup?word="+word, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
@@ -208,7 +208,7 @@ func TestRouterRateLimits(t *testing.T) {
 	u1 := client{pool: pool, server: server}.register(t, rand.Text()).token
 	u2 := client{pool: pool, server: server}.register(t, rand.Text()).token
 	do := func(path, bearer string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.RemoteAddr = "203.0.113.10:4321"
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)

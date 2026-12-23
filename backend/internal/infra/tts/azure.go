@@ -47,9 +47,15 @@ func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, er
 	}
 	var body strings.Builder
 	body.WriteString(`<speak version="1.0" xml:lang="nl-NL"><voice name="`)
-	xml.EscapeText(&body, []byte(p.voice))
+
+	if err := xml.EscapeText(&body, []byte(p.voice)); err != nil {
+		return nil, err
+	}
 	body.WriteString(`">`)
-	xml.EscapeText(&body, []byte(text))
+
+	if err := xml.EscapeText(&body, []byte(text)); err != nil {
+		return nil, err
+	}
 	body.WriteString("</voice></speak>")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, strings.NewReader(body.String()))
 	if err != nil {
@@ -88,7 +94,7 @@ func (p *AzureProvider) Synthesize(ctx context.Context, text string) ([]byte, er
 		}
 		return nil, errors.New("speech request failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	status = resp.StatusCode
 	if status < 200 || status >= 300 {
 		outcome = "http_error"

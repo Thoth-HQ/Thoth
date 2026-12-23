@@ -3,6 +3,7 @@ package domainsrs
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -43,6 +44,10 @@ func checkCard(t *testing.T, r Result, now time.Time) {
 	var card fsrs.Card
 	if err := json.Unmarshal(r.CardJSON, &card); err != nil {
 		t.Fatal(err)
+	}
+	if card.Reps > math.MaxInt || card.Lapses > math.MaxInt || card.ScheduledDays > math.MaxInt {
+		t.Fatal("card counters out of range")
+		return
 	}
 	if !card.Due.Equal(r.DueAt) || !card.LastReview.Equal(now) || int(card.Reps) != r.Reps ||
 		int(card.Lapses) != r.Lapses || int(card.ScheduledDays) != r.IntervalDays ||

@@ -97,7 +97,6 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['DELETE', '/sentences/9', () => client.deleteSentence(9)],
   ['GET', '/practice/articles?limit=20', client.getArticlePractice],
   ['GET', '/practice/articles?limit=30', () => client.getArticlePractice(30)],
-  ['POST', '/practice/sprint/finish', () => client.finishArticleSprint(sprint), sprint],
   ['GET', '/practice/spelling?limit=15', client.getSpellingPractice],
   ['GET', '/practice/spelling?limit=25', () => client.getSpellingPractice(25)],
   ['GET', '/practice/verbs?limit=15', client.getVerbPractice],
@@ -199,7 +198,6 @@ it('sends the caller’s key unchanged on retries of study submissions', async (
   for (const submit of [
     (key: string) => client.graduateLearn(7, false, key),
     (key: string) => client.submitReview(7, 'again', key),
-    (key: string) => client.finishArticleSprint(sprint, key),
     (key: string) => client.finishPracticeSession(sprint, key),
     (key: string) => client.commitCaptureWords(4, [7], 2, key),
   ]) {

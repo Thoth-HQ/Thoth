@@ -1,6 +1,7 @@
 package domaindictionary
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestNormalizeLookupQuery(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"", " ", "...", "?!", "\xff", "a\x00b", strings.Repeat("é", 101)} {
-		if _, _, err := NormalizeLookupQuery(raw); err != ErrInvalidInput {
+		if _, _, err := NormalizeLookupQuery(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
@@ -27,7 +28,7 @@ func TestNormalizeLookupQuery(t *testing.T) {
 
 func TestAudioLemma(t *testing.T) {
 	for _, raw := range []string{"../etc/passwd", "a/b", "/huis", "huis\\", "..huis", "a\nb", "\twoord", "a\x00b", "\xff", "", "?!", strings.Repeat("é", 101)} {
-		if _, err := NormalizeAudioLemma(raw); err != ErrInvalidInput {
+		if _, err := NormalizeAudioLemma(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
@@ -51,7 +52,7 @@ func TestSearchInput(t *testing.T) {
 		t.Fatal(q, p, err)
 	}
 	for _, raw := range []string{"", "   ", "\u00a0", " !! ", "a\x00", "\xff", "\na", "a\u007f", strings.Repeat("é", 65)} {
-		if _, _, err := NormalizeSearchQuery(raw); err != ErrInvalidInput {
+		if _, _, err := NormalizeSearchQuery(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
@@ -59,7 +60,7 @@ func TestSearchInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{"", "0", "31", "1.5", "-1", "+1", " 1", "1 ", "999999999999999999999"} {
-		if _, err := ValidateSearchLimit(raw); err != ErrInvalidInput {
+		if _, err := ValidateSearchLimit(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Error(raw)
 		}
 	}

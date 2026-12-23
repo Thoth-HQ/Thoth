@@ -12,7 +12,7 @@ import { LoadState, useLoad } from './LoadState'
 import { primary, useShortcuts } from './StudySession'
 import { ArticlePill } from './WordDetail'
 
-export type DrillExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
+type DrillExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
 
 export interface DrillAttempt<TItem = unknown> {
   item: TItem

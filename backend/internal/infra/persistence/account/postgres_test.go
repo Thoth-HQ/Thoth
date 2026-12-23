@@ -3,6 +3,7 @@ package infraaccount
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestSeedAdminAndRegistration(t *testing.T) {
 			email := strings.ToLower(rand.Text()) + "@example.com"
 			input := " " + strings.ToUpper(email) + " "
 			password := rand.Text()
-			if _, err := repo.FindByEmail(ctx, email); err != domainaccount.ErrNotFound {
+			if _, err := repo.FindByEmail(ctx, email); !errors.Is(err, domainaccount.ErrNotFound) {
 				t.Fatal("missing user", err)
 			}
 			name := "Admin"
@@ -90,7 +91,7 @@ func TestSeedAdminAndRegistration(t *testing.T) {
 			if err != nil || claims.UserID != u.ID || claims.Role != role {
 				t.Fatal("incorrect login token")
 			}
-			if _, err := repo.Create(ctx, email, before.PasswordHash, name); err != domainaccount.ErrEmailTaken {
+			if _, err := repo.Create(ctx, email, before.PasswordHash, name); !errors.Is(err, domainaccount.ErrEmailTaken) {
 				t.Fatal("expected duplicate email", err)
 			}
 		})
@@ -101,7 +102,7 @@ func TestAdminUsers(t *testing.T) {
 	ctx := t.Context()
 	repo, tx := testRepository(t)
 	email := strings.ToLower(rand.Text()) + "@example.invalid"
-	if _, err := repo.UpdatePasswordByEmail(ctx, email, rand.Text()); err != domainaccount.ErrNotFound {
+	if _, err := repo.UpdatePasswordByEmail(ctx, email, rand.Text()); !errors.Is(err, domainaccount.ErrNotFound) {
 		t.Fatal(err)
 	}
 	user, err := repo.CreateWithRole(ctx, email, rand.Text(), "Test", domainaccount.RoleAdmin)
@@ -146,7 +147,7 @@ func TestAdminUsers(t *testing.T) {
 	if !found || !foundOther {
 		t.Fatal("missing summary")
 	}
-	if _, err := repo.CreateWithRole(ctx, email, hash, "", domainaccount.RoleUser); err != domainaccount.ErrEmailTaken {
+	if _, err := repo.CreateWithRole(ctx, email, hash, "", domainaccount.RoleUser); !errors.Is(err, domainaccount.ErrEmailTaken) {
 		t.Fatal(err)
 	}
 }

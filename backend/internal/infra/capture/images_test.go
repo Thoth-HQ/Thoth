@@ -3,6 +3,7 @@ package infracapture
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -22,10 +23,13 @@ func TestPrivateImages(t *testing.T) {
 	dir := t.TempDir()
 	s := NewLocalImageStore(dir)
 	var buf bytes.Buffer
-	jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3)), nil)
+
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3)), nil); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := s.Save(ctx, 1, bytes.NewReader(buf.Bytes())); err != context.Canceled {
+	if _, _, err := s.Save(ctx, 1, bytes.NewReader(buf.Bytes())); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	raw := append([]byte("\xff\xd8\xff\xe1\x00\x0bExif\x00\x00GPS"), buf.Bytes()[2:]...)
@@ -49,11 +53,14 @@ func TestPrivateImages(t *testing.T) {
 		t.Fatal("cross user read")
 	}
 	buf.Reset()
-	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4097, 1)))
-	if _, _, err = s.Save(t.Context(), 1, &buf); err != d.Invalid {
+
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4097, 1))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.Save(t.Context(), 1, strings.NewReader(strings.Repeat("a", MaxUpload+1))); err != d.TooLarge {
+	if _, _, err = s.Save(t.Context(), 1, &buf); !errors.Is(err, d.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if _, _, err = s.Save(t.Context(), 1, strings.NewReader(strings.Repeat("a", MaxUpload+1))); !errors.Is(err, d.ErrTooLarge) {
 		t.Fatal(err)
 	}
 }
@@ -83,14 +90,14 @@ func TestImageValidationAndPaths(t *testing.T) {
 	if err := s.Delete(2, strings.Repeat("a", 32)+".jpg"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Save(t.Context(), 2, strings.NewReader("not an image")); err != d.Invalid {
+	if _, _, err := s.Save(t.Context(), 2, strings.NewReader("not an image")); !errors.Is(err, d.ErrInvalid) {
 		t.Fatal(err)
 	}
 	buf.Reset()
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 4097))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Save(t.Context(), 2, bytes.NewReader(buf.Bytes())); err != d.Invalid {
+	if _, _, err := s.Save(t.Context(), 2, bytes.NewReader(buf.Bytes())); !errors.Is(err, d.ErrInvalid) {
 		t.Fatal(err)
 	}
 }
@@ -98,10 +105,12 @@ func TestImageValidationAndPaths(t *testing.T) {
 func TestVision(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		if r.Method != "POST" || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test" || !bytes.Contains(b, []byte("data:image/jpeg;base64,AQI=")) || !bytes.Contains(b, []byte("json_object")) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test" || !bytes.Contains(b, []byte("data:image/jpeg;base64,AQI=")) || !bytes.Contains(b, []byte("json_object")) {
 			t.Error("request")
 		}
-		io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"menu\",\"extracted_text\":\"eten\",\"context\":\"food\",\"lemmas\":[{\"lemma\":\"eten\",\"surface_form\":\"Eten\"}]}"}}]}`)
+		if _, err := io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"menu\",\"extracted_text\":\"eten\",\"context\":\"food\",\"lemmas\":[{\"lemma\":\"eten\",\"surface_form\":\"Eten\"}]}"}}]}`); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	a, err := NewOpenAIVisionClient(server.URL+"/v1/", "test", "model").Analyze(t.Context(), []byte{1, 2})
@@ -118,15 +127,23 @@ func TestVisionValidation(t *testing.T) {
 			http.Redirect(w, r, "/target/chat/completions", http.StatusFound)
 		case strings.HasPrefix(r.URL.Path, "/target/"):
 			hits++
-			io.WriteString(w, `{}`)
+			if _, err := io.WriteString(w, `{}`); err != nil {
+				t.Error(err)
+			}
 		case strings.HasPrefix(r.URL.Path, "/error/"):
 			w.WriteHeader(http.StatusInternalServerError)
 		case strings.HasPrefix(r.URL.Path, "/bad/"):
-			io.WriteString(w, `{"choices":[]}`)
+			if _, err := io.WriteString(w, `{"choices":[]}`); err != nil {
+				t.Error(err)
+			}
 		case strings.HasPrefix(r.URL.Path, "/missing/"):
-			io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"menu\",\"context\":\"x\"}"}}]}`)
+			if _, err := io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"menu\",\"context\":\"x\"}"}}]}`); err != nil {
+				t.Error(err)
+			}
 		case strings.HasPrefix(r.URL.Path, "/category/"):
-			io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"bad\",\"extracted_text\":\"x\",\"context\":\"x\"}"}}]}`)
+			if _, err := io.WriteString(w, `{"choices":[{"message":{"content":"{\"category\":\"bad\",\"extracted_text\":\"x\",\"context\":\"x\"}"}}]}`); err != nil {
+				t.Error(err)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -138,7 +155,7 @@ func TestVisionValidation(t *testing.T) {
 	}
 	for _, path := range []string{"/redirect", "/error", "/bad", "/missing", "/category"} {
 		client := NewOpenAIVisionClient(server.URL+path, "test", "model")
-		if _, err := client.Analyze(t.Context(), []byte{1}); err != d.Unavailable {
+		if _, err := client.Analyze(t.Context(), []byte{1}); !errors.Is(err, d.ErrUnavailable) {
 			t.Fatal(path, err)
 		}
 	}
@@ -150,7 +167,7 @@ func TestVisionValidation(t *testing.T) {
 		if off.Enabled() {
 			t.Fatal("empty key enabled vision")
 		}
-		if _, err := off.Analyze(t.Context(), []byte{1}); err != d.Unavailable {
+		if _, err := off.Analyze(t.Context(), []byte{1}); !errors.Is(err, d.ErrUnavailable) {
 			t.Fatal(err)
 		}
 	}

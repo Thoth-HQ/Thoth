@@ -3,6 +3,7 @@ package infrapersistencecapture
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -62,7 +63,11 @@ func newTestUser(t *testing.T) (*Repository, int64) {
 	if err = pool.QueryRow(ctx, "INSERT INTO users(email,password_hash) VALUES ($1,'') RETURNING id", rand.Text()+"@example.invalid").Scan(&u); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), "DELETE FROM users WHERE id=$1", u) })
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.WithoutCancel(ctx), "DELETE FROM users WHERE id=$1", u); err != nil {
+			t.Error(err)
+		}
+	})
 	return New(pool), u
 }
 
@@ -75,7 +80,7 @@ func TestConcurrentQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.Enhance(ctx, u, c.ID+1); err != d.Missing {
+	if _, err = service.Enhance(ctx, u, c.ID+1); !errors.Is(err, d.ErrMissing) {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}, 2), make(chan struct{})
@@ -98,7 +103,7 @@ func TestConcurrentQuota(t *testing.T) {
 		t.Fatal("second Vision call while the last allowance was reserved")
 	case err := <-ch:
 		close(release)
-		if err != d.Quota {
+		if !errors.Is(err, d.ErrQuota) {
 			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):
@@ -151,10 +156,10 @@ func TestCaptureRepositoryDefaultsAndCommit(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT id FROM words WHERE lemma='leven'").Scan(&levenID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = repo.Commit(ctx, u, a.CommitRequest{CaptureID: capture.ID, WordIDs: []int64{levenID}, DeckID: nil}); err != d.Invalid {
+	if _, err = repo.Commit(ctx, u, a.CommitRequest{CaptureID: capture.ID, WordIDs: []int64{levenID}, DeckID: nil}); !errors.Is(err, d.ErrInvalid) {
 		t.Fatal("word outside capture accepted", err)
 	}
-	if _, err = repo.Commit(ctx, u, a.CommitRequest{CaptureID: capture.ID, WordIDs: []int64{fietsID}, DeckID: &activeDeckID}); err != d.Missing {
+	if _, err = repo.Commit(ctx, u, a.CommitRequest{CaptureID: capture.ID, WordIDs: []int64{fietsID}, DeckID: &activeDeckID}); !errors.Is(err, d.ErrMissing) {
 		t.Fatal("public deck accepted", err)
 	}
 	if _, err := infrastudy.NewProgress(pool).SetDeckWord(ctx, u, first.DeckID, fietsID, nil); err != nil {
@@ -175,27 +180,27 @@ func TestVisionConflictAndFailedCallsSpendQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Create(ctx, u, nil, "", "", true); err != d.StorageFull || v.calls.Load() != 0 {
+	if _, err = s.Create(ctx, u, nil, "", "", true); !errors.Is(err, d.ErrStorageFull) || v.calls.Load() != 0 {
 		t.Fatal(err)
 	}
 	v.analyze = func() (d.Analysis, error) {
 		_, err := s.Patch(ctx, u, c.ID, new("edited"), nil)
 		return d.Analysis{Category: "other", Text: "stale"}, err
 	}
-	if _, err = s.Enhance(ctx, u, c.ID); err != d.Conflict {
+	if _, err = s.Enhance(ctx, u, c.ID); !errors.Is(err, d.ErrConflict) {
 		t.Fatal(err)
 	}
 	got, err := s.Get(ctx, u, c.ID)
 	if err != nil || got.Text != "edited" {
 		t.Fatal(got, err)
 	}
-	for _, upstream := range []error{d.Unavailable, nil} {
+	for _, upstream := range []error{d.ErrUnavailable, nil} {
 		v.analyze = func() (d.Analysis, error) { return d.Analysis{}, upstream }
-		if _, err = s.Enhance(ctx, u, c.ID); err != d.Unavailable {
+		if _, err = s.Enhance(ctx, u, c.ID); !errors.Is(err, d.ErrUnavailable) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = s.Enhance(ctx, u, c.ID); err != d.Quota || v.calls.Load() != 3 {
+	if _, err = s.Enhance(ctx, u, c.ID); !errors.Is(err, d.ErrQuota) || v.calls.Load() != 3 {
 		t.Fatal(err)
 	}
 }
@@ -211,7 +216,7 @@ func TestConcurrentCaptureCapacity(t *testing.T) {
 		}()
 	}
 	x, y := <-ch, <-ch
-	if !(x == nil && y == d.StorageFull || x == d.StorageFull && y == nil) {
+	if (x != nil || !errors.Is(y, d.ErrStorageFull)) && (!errors.Is(x, d.ErrStorageFull) || y != nil) {
 		t.Fatal(x, y)
 	}
 }
@@ -219,7 +224,7 @@ func TestConcurrentCaptureCapacity(t *testing.T) {
 type failingRepository struct{ *Repository }
 
 func (failingRepository) Save(context.Context, int64, a.Change) (d.Capture, error) {
-	return d.Capture{}, d.Conflict
+	return d.Capture{}, d.ErrConflict
 }
 
 func TestRecoverableDeletes(t *testing.T) {
@@ -228,22 +233,26 @@ func TestRecoverableDeletes(t *testing.T) {
 	images := &fakeImages{owner: u, deleteErr: os.ErrPermission}
 	v := &countingVision{}
 	service := a.New(repo, images, v, 1, 5, time.UTC)
-	defer repo.pool.Exec(context.Background(), "DELETE FROM capture_pending_deletes WHERE user_id=$1", u)
+	defer func() {
+		if _, err := repo.pool.Exec(ctx, "DELETE FROM capture_pending_deletes WHERE user_id=$1", u); err != nil {
+			t.Error(err)
+		}
+	}()
 	c, err := service.Create(ctx, u, nil, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = service.Delete(ctx, u, c.ID); err != os.ErrPermission {
+	if err = service.Delete(ctx, u, c.ID); !errors.Is(err, os.ErrPermission) {
 		t.Fatal(err)
 	}
-	if _, err = service.Get(ctx, u, c.ID); err != d.Missing {
+	if _, err = service.Get(ctx, u, c.ID); !errors.Is(err, d.ErrMissing) {
 		t.Fatal(err)
 	}
 	failed := a.New(failingRepository{repo}, images, v, 1, 5, time.UTC)
-	if _, err = failed.Create(ctx, u, nil, "", "", true); err != d.Conflict {
+	if _, err = failed.Create(ctx, u, nil, "", "", true); !errors.Is(err, d.ErrConflict) {
 		t.Fatal(err)
 	}
-	if _, err = service.Create(ctx, u, nil, "", "", true); err != d.Quota {
+	if _, err = service.Create(ctx, u, nil, "", "", true); !errors.Is(err, d.ErrQuota) {
 		t.Fatal(err)
 	}
 	count := func(want int) {
@@ -288,7 +297,7 @@ func TestCaptureCommitPurgedOnDelete(t *testing.T) {
 	if err = repo.pool.QueryRow(ctx, "SELECT count(*) FROM capture_commit_operations WHERE user_id=$1 AND capture_id=$2", u, capture.ID).Scan(&ops); err != nil || ops != 0 {
 		t.Fatal("commit snapshot survived capture delete:", ops, err)
 	}
-	if _, err = service.Commit(ctx, u, req); err != d.Missing {
+	if _, err = service.Commit(ctx, u, req); !errors.Is(err, d.ErrMissing) {
 		t.Fatal("expected Missing after delete, got:", err)
 	}
 }

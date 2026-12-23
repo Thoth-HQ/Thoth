@@ -42,15 +42,17 @@ func TestPracticeHTTPValidation(t *testing.T) {
 		c.key = key
 		c.request(t, "POST", attempt, body, 400, nil)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), "POST", c.server.URL+"/api/"+attempt, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, c.server.URL+"/api/"+attempt, strings.NewReader(body))
 	check(t, err)
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Add("Idempotency-Key", "first")
 	req.Header.Add("Idempotency-Key", "second")
 	res, err := c.server.Client().Do(req)
 	check(t, err)
-	res.Body.Close()
-	if res.StatusCode != 400 {
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	if res.StatusCode != http.StatusBadRequest {
 		t.Fatal(res.StatusCode)
 	}
 	c.key = "attempt"
@@ -128,7 +130,7 @@ func TestPracticeHTTPMistakesAndMetrics(t *testing.T) {
 		t.Fatal(dismissed)
 	}
 	w := httptest.NewRecorder()
-	metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	metrics.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(w.Body.String(), "thoth_study_events_total{event=\"practice_attempt\"} 2\n") {
 		t.Fatal("expected exactly two fresh practice attempts")
 	}

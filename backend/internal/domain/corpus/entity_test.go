@@ -1,6 +1,7 @@
 package domaincorpus
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ func TestNormalizeQuery(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for _, raw := range []string{"", "  ", "a\x00", "\n", "a\tb", "b\x7f", "\xff", strings.Repeat("é", 101)} {
-		if _, err := NormalizeQuery(raw); err != ErrInvalidInput {
+		if _, err := NormalizeQuery(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
@@ -28,7 +29,7 @@ func TestRegisters(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"spoken ", "FORMAL", "other"} {
-		if _, err := ParseRegister(raw); err != ErrInvalidInput {
+		if _, err := ParseRegister(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(raw)
 		}
 	}

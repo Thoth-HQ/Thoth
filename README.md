@@ -52,6 +52,14 @@ docker compose --env-file .env -f deploy/docker-compose.yml ps
 
 The backend applies schema migrations at startup and seeds **Dutch Essentials** when no public deck exists. Once the database and backend are healthy, open your domain over HTTPS or visit `http://localhost` for local HTTP. Audio files are separate. See the [deployment guide](deploy/DEPLOY.md) for volume permissions, HTTPS, and proxy settings.
 
+### Local development
+
+- `make help` lists targets. `make dev` starts the local services without opening a browser.
+- `make check-env` compares key names against `.env.example`. `make lint` includes golangci-lint v2.15 and Knip.
+- `make test` runs Go, frontend and Python tests. `make e2e` runs Playwright.
+- Tests use disposable PostgreSQL by default. Set `DATABASE_URL` only for a dedicated test database, as tests write to it directly.
+- `make bench` writes results to `/tmp/thoth-bench-out` by default.
+
 ## Architecture
 
 ```mermaid

@@ -1,8 +1,10 @@
 package interfaceshttpcapture
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -92,20 +94,20 @@ func bind(success int, fn endpoint) http.HandlerFunc {
 				respond.WriteJSON(w, code, out)
 			}
 			return
-		case errors.Is(err, d.Invalid):
+		case errors.Is(err, d.ErrInvalid):
 			code = 400
-		case errors.Is(err, d.Conflict):
+		case errors.Is(err, d.ErrConflict):
 			code = 409
-		case errors.Is(err, d.Missing):
+		case errors.Is(err, d.ErrMissing):
 			code = 404
-		case errors.As(err, &large), errors.Is(err, d.TooLarge):
+		case errors.As(err, &large), errors.Is(err, d.ErrTooLarge):
 			code = 413
-		case errors.Is(err, d.StorageFull):
+		case errors.Is(err, d.ErrStorageFull):
 			respond.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Capture storage limit reached"})
 			return
-		case errors.Is(err, d.Quota):
+		case errors.Is(err, d.ErrQuota):
 			code = 429
-		case errors.Is(err, d.Unavailable):
+		case errors.Is(err, d.ErrUnavailable):
 			code = 503
 		default:
 			code = 500
@@ -145,41 +147,46 @@ func (h handler) capabilities(_ http.ResponseWriter, r *http.Request, u, _ int64
 
 func (h handler) create(w http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
 	const size = 5 << 20
-	r.Body = http.MaxBytesReader(w, r.Body, size)
 	if r.ContentLength > size {
-		return nil, d.TooLarge
+		return nil, d.ErrTooLarge
 	}
-	if err := r.ParseMultipartForm(size); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, size)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return nil, d.ErrInvalid
+	}
+	f, err := reader.ReadForm(size)
+	if err != nil {
 		var large *http.MaxBytesError
 		if errors.As(err, &large) {
-			return nil, d.TooLarge
+			return nil, d.ErrTooLarge
 		}
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
-	f := r.MultipartForm
-	defer f.RemoveAll()
+	fields := url.Values(f.Value)
+	defer func() { _ = f.RemoveAll() }()
 	if len(f.File) != 1 || len(f.File["image"]) != 1 {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	for key, vs := range f.Value {
 		if len(vs) != 1 || key != "extracted_text" && key != "category" && key != "enhance" {
-			return nil, d.Invalid
+			return nil, d.ErrInvalid
 		}
 	}
 	enhance := false
 	if f.Value["enhance"] != nil {
-		v, err := strconv.ParseBool(r.PostFormValue("enhance"))
+		v, err := strconv.ParseBool(fields.Get("enhance"))
 		if err != nil {
-			return nil, d.Invalid
+			return nil, d.ErrInvalid
 		}
 		enhance = v
 	}
 	file, err := f.File["image"][0].Open()
 	if err != nil {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
-	defer file.Close()
-	capture, err := h.s.Create(r.Context(), u, file, r.PostFormValue("extracted_text"), r.PostFormValue("category"), enhance)
+	defer func() { _ = file.Close() }()
+	capture, err := h.s.Create(r.Context(), u, file, fields.Get("extracted_text"), fields.Get("category"), enhance)
 	if enhance {
 		h.recordVision(err)
 	}
@@ -189,17 +196,17 @@ func (h handler) create(w http.ResponseWriter, r *http.Request, u, _ int64) (any
 func (h handler) list(_ http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	for k, vs := range q {
 		if len(vs) != 1 || k != "category" && k != "q" && k != "page" && k != "limit" {
-			return nil, d.Invalid
+			return nil, d.ErrInvalid
 		}
 	}
 	page, pok := respond.QueryInt(q, "page", 1)
 	limit, lok := respond.QueryInt(q, "limit", 20)
 	if !pok || !lok {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	rows, total, err := h.s.List(r.Context(), u, a.Filter{Category: q.Get("category"), Query: q.Get("q"), Page: page, Limit: limit})
 	items := make([]map[string]any, len(rows))
@@ -223,9 +230,9 @@ func (h handler) recordVision(err error) {
 	switch {
 	case err == nil:
 		h.metrics.IncVision("ok")
-	case errors.Is(err, d.Quota):
+	case errors.Is(err, d.ErrQuota):
 		h.metrics.IncVision("quota_exceeded")
-	case errors.Is(err, d.Unavailable):
+	case errors.Is(err, d.ErrUnavailable):
 		h.metrics.IncVision("unavailable")
 	}
 }
@@ -240,7 +247,7 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request, u, id int64) (any
 		Category *string `json:"category"`
 	}
 	if !respond.DecodeStrict(w, r, &p) {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	return detail(h.s.Patch(r.Context(), u, id, p.Text, p.Category))
 }
@@ -251,11 +258,11 @@ func (h handler) commit(w http.ResponseWriter, r *http.Request, u, id int64) (an
 		Deck *int64  `json:"deck_id"`
 	}
 	if !respond.DecodeStrict(w, r, &p) {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if keys := r.Header.Values("Idempotency-Key"); len(keys) > 0 && (len(keys) != 1 || key == "" || len(key) > 128 || !d.Valid(key, 128)) {
-		return nil, d.Invalid
+		return nil, d.ErrInvalid
 	}
 	c, err := h.s.Commit(r.Context(), u, a.CommitRequest{CaptureID: id, WordIDs: p.IDs, DeckID: p.Deck, OperationKey: key})
 	if err != nil {
@@ -274,7 +281,9 @@ func (h handler) image(w http.ResponseWriter, r *http.Request, u, id int64) (any
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("Vary", "Authorization")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(b)
+	if _, err = io.Copy(w, bytes.NewReader(b)); err != nil {
+		auth.RecordError(r.Context(), err)
+	}
 	return nil, nil
 }
 

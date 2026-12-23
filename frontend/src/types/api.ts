@@ -24,7 +24,7 @@ export interface DemoAuthResult extends AuthResult {
 }
 
 export type DeckLevel = 'a0' | 'a1' | 'a2' | 'b1' | 'b2' | 'c1' | 'c2' | 'a0-a1' | 'b1-b2' | 'c1-c2' | 'mixed'
-export type DeckSourceType = 'anki' | 'csv' | 'curated' | 'user'
+type DeckSourceType = 'anki' | 'csv' | 'curated' | 'user'
 
 export interface ActiveDeck {
   id: number
@@ -61,7 +61,7 @@ export interface DeckWordResult {
   content_version: number
 }
 
-export interface PackInfo {
+interface PackInfo {
   deck_id: number
   slug: string
   name: string
@@ -141,27 +141,27 @@ export interface WordExample {
   audio_url: string | null
 }
 
-export interface Collocation {
+interface Collocation {
   phrase: string
   en: string
 }
 
-export interface Derivative {
+interface Derivative {
   word: string
   pos: string
   en: string
 }
 
-export interface Morphology {
+interface Morphology {
   parts: { piece: string; type: string; meaning: string }[]
   summary: string
 }
 
-export interface Synonym extends Derivative {
+interface Synonym extends Derivative {
   nuance: string
 }
 
-export type WordStatus = 'new' | 'learned' | 'mastered'
+type WordStatus = 'new' | 'learned' | 'mastered'
 
 export interface LexicalWord {
   id: number
@@ -243,7 +243,7 @@ export interface GraduateResult extends ProgressResult {
   already_graduated: boolean
 }
 
-export interface IntervalPreview {
+interface IntervalPreview {
   due_at: string
   interval_seconds: number
   label: string
@@ -253,7 +253,7 @@ export type ReviewRating = 'good' | 'hard' | 'again'
 export type IntervalsPreview = Record<ReviewRating, IntervalPreview>
 export type ReviewIntervals = IntervalsPreview
 
-export interface ReviewQueueItem {
+interface ReviewQueueItem {
   word_id: number
   intervals: IntervalsPreview
 }
@@ -298,7 +298,7 @@ export interface WordNote {
   updated_at: string | null
 }
 
-export interface WordNoteItem extends WordNote {
+interface WordNoteItem extends WordNote {
   lemma: string
   article: string | null
   en: string
@@ -338,7 +338,7 @@ export interface CorpusQueryOptions {
   offset?: number
 }
 
-export type SentenceSourceType = 'word_example' | 'corpus' | 'manual'
+type SentenceSourceType = 'word_example' | 'corpus' | 'manual'
 
 export interface SavedSentence {
   id: number
@@ -414,14 +414,14 @@ export interface WordFlagsResult {
   is_favorite: boolean
 }
 
-export interface Checkin {
+interface Checkin {
   study_seconds?: number
   date: string
   learned_count: number
   reviewed_count: number
 }
 
-export interface Totals {
+interface Totals {
   weak?: number
   notes?: number
   sentences?: number
@@ -440,7 +440,7 @@ export interface StatsResult {
   decks: DeckSummary[]
 }
 
-export interface DictPOSEntry {
+interface DictPOSEntry {
   pos: string
   article: string | null
   ipa: string | null
@@ -525,7 +525,7 @@ export interface ExportWord extends ExportNote {
   consecutive_lapses: number
 }
 
-export type ExportSentence = Omit<SavedSentence, 'audio_url'>
+type ExportSentence = Omit<SavedSentence, 'audio_url'>
 
 export interface ExportResult {
   truncated?: boolean
@@ -595,7 +595,7 @@ export type CaptureCommitResult = {
   capture: CaptureDetail
 }
 
-export type WordPhotoAnchor = {
+type WordPhotoAnchor = {
   capture_id: number
   category: CaptureCategory
   surface_form: string
@@ -608,7 +608,7 @@ export type WordCapturesResult = {
   items: WordPhotoAnchor[]
 }
 
-export type PracticeTargetKind = 'word' | 'form' | 'phrase' | 'grammar'
+type PracticeTargetKind = 'word' | 'form' | 'phrase' | 'grammar'
 export type PracticeSkill = 'article' | 'spelling' | 'conjugation' | 'cloze' | 'word_order' | 'listening'
 export type PracticeExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
 export type MistakeState = 'open' | 'clearing' | 'resolved' | 'dismissed'
@@ -635,7 +635,7 @@ export interface PracticeAttemptResult {
   mistake_state: MistakeState | ''
 }
 
-export interface AlternateExample {
+interface AlternateExample {
   nl: string
   en: string
   target_forms: string[]

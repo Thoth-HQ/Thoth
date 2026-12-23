@@ -1,11 +1,11 @@
 import type { LearnItem, WordExample } from '../types/api'
 import type { LearnCheckpointEntry } from './learnCheckpoint'
 
-export interface LearnEntry extends Omit<LearnCheckpointEntry, 'wordId'> {
+interface LearnEntry extends Omit<LearnCheckpointEntry, 'wordId'> {
   item: LearnItem
 }
 
-export interface LearnAttempt {
+interface LearnAttempt {
   exampleIndex: number
   hintVisible: boolean
   outcome: 'correct' | 'wrong' | 'reveal' | null

@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -76,18 +77,18 @@ func TestIdempotencyKey(t *testing.T) {
 		}
 	}
 	for _, key := range []string{strings.Repeat("a", 129), strings.Repeat("é", 65), "a\nb", "x\x00", "\xff", "\u007f"} {
-		if _, err := ValidateIdempotencyKey(key); err != ErrInvalidInput {
+		if _, err := ValidateIdempotencyKey(key); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("%q: %v", key, err)
 		}
 	}
 }
 
 func TestValidation(t *testing.T) {
-	if ValidateDeckSettingsPatch(DeckSettingsPatch{}) != ErrInvalidInput ||
-		ValidateDeckSettingsPatch(DeckSettingsPatch{DailyNewLimit: new(int(math.MaxInt32) + 1)}) != ErrInvalidInput ||
-		ValidateDeckSettingsPatch(DeckSettingsPatch{DailyReviewLimit: new(0)}) != ErrInvalidInput ||
+	if !errors.Is(ValidateDeckSettingsPatch(DeckSettingsPatch{}), ErrInvalidInput) ||
+		!errors.Is(ValidateDeckSettingsPatch(DeckSettingsPatch{DailyNewLimit: new(int(math.MaxInt32) + 1)}), ErrInvalidInput) ||
+		!errors.Is(ValidateDeckSettingsPatch(DeckSettingsPatch{DailyReviewLimit: new(0)}), ErrInvalidInput) ||
 		ValidateDeckSettingsPatch(DeckSettingsPatch{HideArticleBeforeAnswer: new(false)}) != nil ||
-		ValidateWordFlagsPatch(WordFlagsPatch{}) != ErrInvalidInput ||
+		!errors.Is(ValidateWordFlagsPatch(WordFlagsPatch{}), ErrInvalidInput) ||
 		ValidateWordFlagsPatch(WordFlagsPatch{Mastered: new(false)}) != nil {
 		t.Fatal("incorrect patch validation")
 	}
@@ -100,13 +101,13 @@ func TestValidation(t *testing.T) {
 	}{
 		{"all", 1, 1}, {"learned", math.MaxInt, 2}, {"mastered", 1, 101}, {"favorites", -1, 10}, {"learned", 1, -1},
 	} {
-		if _, _, err := ValidateWordListQuery(tc.filter, tc.page, tc.limit); err != ErrInvalidInput {
+		if _, _, err := ValidateWordListQuery(tc.filter, tc.page, tc.limit); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(tc, err)
 		}
 	}
 	for days, want := range map[int]int{0: 30, 1: 1, 365: 365, -1: 0, 366: 0} {
 		got, err := ValidateStatsDays(days)
-		if got != want || (err == ErrInvalidInput) != (want == 0) {
+		if got != want || (errors.Is(err, ErrInvalidInput)) != (want == 0) {
 			t.Fatal(days, got, err)
 		}
 	}
@@ -123,7 +124,7 @@ func TestPlanGraduation(t *testing.T) {
 	}{
 		{"mastered", ErrWordMastered}, {"learned", domainsrs.ErrInvalidCard}, {"new", ErrDailyLimitReached},
 	} {
-		if _, next, err := PlanGraduation(ProgressSnapshot{Status: tc.status}, 1, 1, now, false, engine); err != tc.want || next != nil {
+		if _, next, err := PlanGraduation(ProgressSnapshot{Status: tc.status}, 1, 1, now, false, engine); !errors.Is(err, tc.want) || next != nil {
 			t.Fatal(tc, next, err)
 		}
 	}
@@ -148,12 +149,12 @@ func TestPlanReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, status := range []string{"new", "mastered"} {
-		if _, next, err := PlanReview(ProgressSnapshot{Status: status}, nil, now, domainsrs.RatingGood, false, engine); err != ErrNotLearned || next != nil {
+		if _, next, err := PlanReview(ProgressSnapshot{Status: status}, nil, now, domainsrs.RatingGood, false, engine); !errors.Is(err, ErrNotLearned) || next != nil {
 			t.Fatal(status, next, err)
 		}
 	}
 	state := ProgressSnapshot{WordID: 7, Status: "learned", DueAt: &card.DueAt, CardJSON: card.CardJSON, Reps: 1}
-	if _, next, err := PlanReview(state, nil, now, domainsrs.RatingGood, false, engine); err != ErrNotDue || next != nil {
+	if _, next, err := PlanReview(state, nil, now, domainsrs.RatingGood, false, engine); !errors.Is(err, ErrNotDue) || next != nil {
 		t.Fatal(next, err)
 	}
 	now = card.DueAt

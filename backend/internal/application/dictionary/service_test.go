@@ -130,18 +130,18 @@ func TestLookupAudioSingleflight(t *testing.T) {
 func TestLookupFailures(t *testing.T) {
 	ctx := t.Context()
 	s := New(nil, nil, nil)
-	if _, err := s.Lookup(ctx, "?!"); err != domaindictionary.ErrInvalidInput {
+	if _, err := s.Lookup(ctx, "?!"); !errors.Is(err, domaindictionary.ErrInvalidInput) {
 		t.Fatal(err)
 	}
-	if _, err := s.LookupAudio(ctx, "../huis"); err != domaindictionary.ErrInvalidInput {
+	if _, err := s.LookupAudio(ctx, "../huis"); !errors.Is(err, domaindictionary.ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	failure := errors.New("failed")
 	s = New(repository{err: failure}, nil, nil)
-	if _, err := s.Lookup(ctx, "liepen."); err != failure {
+	if _, err := s.Lookup(ctx, "liepen."); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
-	if _, err := s.LookupAudio(ctx, "lopen"); err != failure {
+	if _, err := s.LookupAudio(ctx, "lopen"); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 	for _, tts := range []TTSProvider{nil, speechFunc(func(context.Context, string) ([]byte, error) {

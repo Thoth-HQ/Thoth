@@ -2,6 +2,7 @@ package applicationstudy
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestPracticeInputs(t *testing.T) {
 	_, skill := s.DismissMistake(ctx, 1, 1, "other")
 	_, source := s.ListClozePractice(ctx, 1, domainstudy.ClozeQuery{Source: "other"})
 	for _, err := range []error{key, limit, id, skill, source} {
-		if err != domainstudy.ErrInvalidInput {
+		if !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
 	}

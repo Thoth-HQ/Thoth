@@ -8,6 +8,7 @@ import (
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/domain/study"
+	"thoth/backend/internal/infra/persistence"
 )
 
 func activeDeck(row sqlcdb.FindActiveDeckRow) domainstudy.ActiveDeck {
@@ -41,7 +42,7 @@ func optionalInt32(n *int) *int32 {
 	if n == nil {
 		return nil
 	}
-	return new(int32(*n))
+	return new(infrapersistence.Count(*n))
 }
 
 // All word lists have the same projection. Session rows add question or card data.

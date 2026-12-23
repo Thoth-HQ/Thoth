@@ -1,6 +1,9 @@
 package domainstudy
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestExportScope(t *testing.T) {
 	for _, scope := range []string{"all", "favorites", "learned", "weak", "mastered", "notes", "sentences"} {
@@ -12,7 +15,7 @@ func TestExportScope(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for _, scope := range []string{"ALL", " notes", "other"} {
-		if _, err := NormalizeExportScope(scope); err != ErrInvalidInput {
+		if _, err := NormalizeExportScope(scope); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(scope)
 		}
 	}

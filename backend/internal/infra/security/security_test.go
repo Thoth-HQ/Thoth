@@ -3,6 +3,7 @@ package infrasecurity
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +21,14 @@ func TestBcryptHasher(t *testing.T) {
 	if err != nil || h.Compare(t.Context(), hash, password) != nil {
 		t.Fatal("bcrypt round trip failed")
 	}
-	if _, err := h.Hash(t.Context(), password+"x"); err != bcrypt.ErrPasswordTooLong {
+	if _, err := h.Hash(t.Context(), password+"x"); !errors.Is(err, bcrypt.ErrPasswordTooLong) {
 		t.Fatal("accepted overlong password")
 	}
 	for _, encoded := range []string{hash, dummyHash} {
 		if cost, err := bcrypt.Cost([]byte(encoded)); err != nil || cost != bcrypt.DefaultCost {
 			t.Fatal("incorrect bcrypt cost")
 		}
-		if h.Compare(t.Context(), encoded, rand.Text()) != bcrypt.ErrMismatchedHashAndPassword {
+		if !errors.Is(h.Compare(t.Context(), encoded, rand.Text()), bcrypt.ErrMismatchedHashAndPassword) {
 			t.Fatal("invalid bcrypt hash")
 		}
 	}
@@ -58,7 +59,7 @@ func TestJWTManager(t *testing.T) {
 		t.Fatal("incorrect JWT identity")
 	}
 	expired := manager.WithClock(func() time.Time { return now.Add(ttl) })
-	if _, err := expired.ParseToken(raw); err != domainaccount.ErrUnauthorized {
+	if _, err := expired.ParseToken(raw); !errors.Is(err, domainaccount.ErrUnauthorized) {
 		t.Fatal("expired token accepted")
 	}
 	if _, err := manager.ParseToken(raw); err != nil {
@@ -86,7 +87,7 @@ func TestJWTManager(t *testing.T) {
 		"blank role":     signed(jwt.SigningMethodHS256, key, 42, " \t", exp),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, err := manager.ParseToken(invalid); err != domainaccount.ErrUnauthorized || got != (TokenClaims{}) {
+			if got, err := manager.ParseToken(invalid); !errors.Is(err, domainaccount.ErrUnauthorized) || got != (TokenClaims{}) {
 				t.Fatal("expected unauthorized")
 			}
 		})
@@ -97,10 +98,10 @@ func TestBcryptCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	h := BcryptHasher{}
-	if _, err := h.Hash(ctx, ""); err != context.Canceled {
+	if _, err := h.Hash(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := h.Compare(ctx, dummyHash, ""); err != context.Canceled {
+	if err := h.Compare(ctx, dummyHash, ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

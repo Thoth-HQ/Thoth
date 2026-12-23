@@ -50,7 +50,7 @@ func TestVerifyFileRequiresRegularFileInsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err := os.Symlink(filepath.Join(t.TempDir(), "file"), filepath.Join(dir, "external")); err != nil {
 		t.Fatal(err)
 	}

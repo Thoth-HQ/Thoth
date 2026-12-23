@@ -35,7 +35,7 @@ func TestLimitByUser(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	call := func(uid int64) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/api/export", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/export", nil)
 		req = req.WithContext(context.WithValue(req.Context(), userIDKey{}, uid))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -53,7 +53,7 @@ func TestLimitByUser(t *testing.T) {
 		t.Fatalf("other user impacted: got %d", rec.Code)
 	}
 	mw := httptest.NewRecorder()
-	m.Handler().ServeHTTP(mw, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	m.Handler().ServeHTTP(mw, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(mw.Body.String(), `thoth_api_rate_limited_total{scope="user_export"} 1`+"\n") {
 		t.Fatalf("missing user_export metric in:\n%s", mw.Body.String())
 	}

@@ -3,6 +3,7 @@ package interfaceshttpmiddleware
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ var requestIDPattern = regexp.MustCompile("^[0-9a-f]{24}$")
 func TestRequestIDs(t *testing.T) {
 	seen := map[string]bool{}
 	for _, id := range []string{"", "A-1._", "A-1._", strings.Repeat("a", 24), strings.Repeat("X", 64), strings.Repeat("y", 65), "bad id", "/", "x\ny", "é"} {
-		req := httptest.NewRequest("GET", "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		if id != "" {
 			req.Header.Set("X-Request-Id", id)
 		}
@@ -55,18 +56,19 @@ func TestAccessLog(t *testing.T) {
 			}
 			RecordError(r.Context(), nil)
 			RecordError(r.Context(), context.DeadlineExceeded)
+			ctx := r.Context()
 			var group sync.WaitGroup
 			for range 4 {
-				group.Go(func() { RecordUserID(r.Context(), 73); RecordError(r.Context(), errors.New("later")) })
+				group.Go(func() { RecordUserID(ctx, 73); RecordError(ctx, errors.New("later")) })
 			}
 			group.Wait()
 			if status != 200 {
 				w.WriteHeader(status)
 			}
 			_, _ = w.Write([]byte("body"))
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		})
-		req := httptest.NewRequest("GET", "/items/secret?key=private", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/items/secret?key=private", nil)
 		req.Header.Set("X-Request-Id", "forged-trace")
 		req.Header.Set("Authorization", "Bearer hidden-token")
 		w := httptest.NewRecorder()
@@ -93,7 +95,8 @@ func TestAccessLog(t *testing.T) {
 }
 
 func TestServerErrorPrivacy(t *testing.T) {
-	const secret = "postgres://user:secret@host"
+	password := rand.Text()
+	secret := "postgres://user:" + password + "@host"
 	for _, tc := range []struct {
 		err   error
 		kind  string
@@ -112,9 +115,9 @@ func TestServerErrorPrivacy(t *testing.T) {
 		handler := RequestID(AccessLog(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			RecordError(r.Context(), tc.err)
 			RecordUserID(r.Context(), 73)
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 		})))
-		req := httptest.NewRequest("GET", "/?key=private", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?key=private", nil)
 		req.Header.Set("Authorization", "Bearer hidden-token")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -123,7 +126,7 @@ func TestServerErrorPrivacy(t *testing.T) {
 			m["request_id"] != w.Header().Get("X-Request-Id") || m["user_id"] != float64(73) || m["err"] != nil {
 			t.Fatalf("unexpected error metadata for %s", tc.kind)
 		}
-		for _, private := range []string{"secret", "private", "raw-param", "hidden-token"} {
+		for _, private := range []string{password, "secret", "private", "raw-param", "hidden-token"} {
 			if strings.Contains(out.String(), private) {
 				t.Fatal("sensitive error data in log")
 			}
@@ -146,7 +149,7 @@ func TestRecoverer(t *testing.T) {
 			panic("secret-panic-payload")
 		})
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/panic?key=private", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/panic?key=private", nil)
 		req.Header.Set("Authorization", "Bearer hidden-token")
 		r.ServeHTTP(w, req)
 		if committed {
@@ -178,9 +181,9 @@ func TestRecoverer(t *testing.T) {
 
 func TestAbortHandler(t *testing.T) {
 	defer func() {
-		if recover() != http.ErrAbortHandler {
+		if err, ok := recover().(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 			t.Fatal("abort swallowed")
 		}
 	}()
-	Recoverer(slog.Default())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	Recoverer(slog.Default())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 }

@@ -7,6 +7,7 @@ import (
 
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/study"
+	"thoth/backend/internal/infra/persistence"
 )
 
 type CatalogRepository struct {
@@ -38,7 +39,7 @@ func (r *CatalogRepository) DeckAccessible(ctx context.Context, userID, deckID i
 }
 
 func (r *CatalogRepository) NewDeckWords(ctx context.Context, userID, deckID int64, remaining int) ([]domainstudy.LearnQuestion, error) {
-	rows, err := r.queries.ListNewDeckWords(ctx, sqlcdb.ListNewDeckWordsParams{UserID: userID, DeckID: deckID, Remaining: int32(remaining)})
+	rows, err := r.queries.ListNewDeckWords(ctx, sqlcdb.ListNewDeckWordsParams{UserID: userID, DeckID: deckID, Remaining: infrapersistence.Count(remaining)})
 	if err != nil {
 		return nil, err
 	}

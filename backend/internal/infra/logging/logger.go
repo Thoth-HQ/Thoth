@@ -69,10 +69,14 @@ func New(w io.Writer, level slog.Level, format string) *slog.Logger {
 
 type contextHandler struct {
 	slog.Handler
+	contextFields
+}
+
+type contextFields struct {
 	hasRequest, hasUser bool
 }
 
-func (h *contextHandler) observe(a slog.Attr) bool {
+func (h *contextFields) observe(a slog.Attr) bool {
 	switch a.Key {
 	case "request_id":
 		h.hasRequest = true

@@ -41,7 +41,8 @@ func TestServe(t *testing.T) {
 			apiReady, metricsReady := make(chan net.Listener, 1), make(chan net.Listener, 1)
 			newServer := func(ready chan<- net.Listener) *http.Server {
 				return &http.Server{
-					Addr: "127.0.0.1:0",
+					ReadHeaderTimeout: time.Second,
+					Addr:              "127.0.0.1:0",
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 						w.WriteHeader(http.StatusOK)
 					}),
@@ -53,11 +54,11 @@ func TestServe(t *testing.T) {
 			}
 			api, metrics := newServer(apiReady), newServer(metricsReady)
 			if tc.busyMetrics {
-				busy, err := net.Listen("tcp", metrics.Addr)
+				busy, err := new(net.ListenConfig).Listen(t.Context(), "tcp", metrics.Addr)
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer busy.Close()
+				defer func() { _ = busy.Close() }()
 				metrics.Addr = busy.Addr().String()
 			}
 			done := make(chan error, 1)
@@ -109,11 +110,17 @@ func TestServe(t *testing.T) {
 					}
 				}
 				client := &http.Client{Timeout: 2 * time.Second}
-				resp, err := client.Get("http://" + apiListener.Addr().String())
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+apiListener.Addr().String(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				resp.Body.Close()
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := resp.Body.Close(); err != nil {
+					t.Error(err)
+				}
 				if resp.StatusCode != http.StatusOK {
 					t.Fatalf("API returned %s", resp.Status)
 				}
@@ -137,12 +144,12 @@ func TestServe(t *testing.T) {
 }
 
 func TestServeAPIBindFailure(t *testing.T) {
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	busy, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer busy.Close()
-	api := &http.Server{Addr: busy.Addr().String()}
+	defer func() { _ = busy.Close() }()
+	api := &http.Server{ReadHeaderTimeout: time.Second, Addr: busy.Addr().String()}
 	if err := serve(t.Context(), api, nil); err == nil {
 		t.Fatal("expected API bind error")
 	}

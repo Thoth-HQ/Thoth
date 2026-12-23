@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -18,19 +19,19 @@ func TestCustomDeckValidation(t *testing.T) {
 		t.Fatal(d, err)
 	}
 	for _, d := range []CustomDeck{{Name: "  "}, {Name: name + "x"}, {Name: "A", Description: description + "x"}, {Name: "A", Level: "b3"}, {Name: "a\x00b"}} {
-		if _, err := d.Normalize(); err != ErrInvalidInput {
+		if _, err := d.Normalize(); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(d, err)
 		}
 	}
 	if section, err := NormalizeSection(" " + name + " "); err != nil || section != name {
 		t.Fatal(section, err)
 	}
-	if _, err := NormalizeSection(name + "x"); err != ErrInvalidInput {
+	if _, err := NormalizeSection(name + "x"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
 	}
 	for _, owned := range []bool{false, true} {
 		for _, active := range []bool{false, true} {
-			if (ValidateShelfRemoval(owned, active) == ErrInvalidInput) != (owned || active) {
+			if (errors.Is(ValidateShelfRemoval(owned, active), ErrInvalidInput)) != (owned || active) {
 				t.Fatal(owned, active)
 			}
 		}
@@ -39,7 +40,7 @@ func TestCustomDeckValidation(t *testing.T) {
 
 func TestPullLimits(t *testing.T) {
 	for _, n := range []int{-1, 0, 1, 500, 1000, 1001} {
-		if (ValidatePull(0, n) == nil) != (n >= 1 && n <= 1000) || ValidatePull(-1, n) != ErrInvalidInput {
+		if (ValidatePull(0, n) == nil) != (n >= 1 && n <= 1000) || !errors.Is(ValidatePull(-1, n), ErrInvalidInput) {
 			t.Fatal(n)
 		}
 	}

@@ -1,6 +1,7 @@
 package inframetrics
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func exercise(m *Metrics) {
 func scrape(t *testing.T, m *Metrics, want int) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	m.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if w.Code != want {
 		t.Fatalf("metrics status %d, want %d", w.Code, want)
 	}
