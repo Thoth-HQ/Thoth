@@ -97,7 +97,8 @@ func run(ctx context.Context) error {
 	visionEnabled := strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0
 	ttsEnabled := strings.TrimSpace(cfg.AzureSpeechKey) != ""
 	slog.InfoContext(ctx, "server starting", "port", cfg.Port, "app_tz", cfg.AppTZ, "allow_registration", cfg.AllowRegistration,
-		"trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled, "tts_enabled", ttsEnabled, "metrics_enabled", cfg.MetricsAddr != "",
+		"demo_enabled", cfg.DemoUserEmail != "", "trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled,
+		"tts_enabled", ttsEnabled, "metrics_enabled", cfg.MetricsAddr != "",
 		"log_level", cfg.LogLevel.String(), "log_format", cfg.LogFormat)
 	pool, err := infradatabase.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -115,6 +116,14 @@ func run(ctx context.Context) error {
 		return errors.New("seed admin initialization failed")
 	}
 	slog.DebugContext(ctx, "seed admin ensured", "configured", cfg.SeedAdminEmail != "")
+	srsEngine := domainsrs.New()
+	if cfg.DemoUserEmail != "" {
+		accounts = accounts.WithDemo(infraaccount.NewDemo(pool, srsEngine, cfg.Location), cfg.DemoUserEmail, cfg.DemoResetIdle)
+		if err := accounts.EnsureDemoUser(ctx); err != nil {
+			return errors.New("demo user initialization failed")
+		}
+		slog.DebugContext(ctx, "demo user ensured", "enabled", true)
+	}
 	metrics := inframetrics.New()
 	metrics.RegisterDBPool(pool)
 	var tts applicationdictionary.TTSProvider = infratts.NoopProvider{}
@@ -122,7 +131,7 @@ func run(ctx context.Context) error {
 		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice).WithMetrics(metrics)
 	}
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
-	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), domainsrs.New(), cfg.Location)
+	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), srsEngine, cfg.Location)
 	corpus := applicationcorpus.New(infracorpus.New(pool))
 	var vision applicationcapture.Vision = infracapture.NoopVisionClient{}
 	if visionEnabled {

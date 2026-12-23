@@ -251,11 +251,13 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 ---
 
 ## 7. 后端 API 契约（Go `chi`）
-除 `/api/health`、`/api/auth/login`、`/api/auth/register` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，其中 Learn 队列关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度；干扰项候选池不排除已学或标熟词，避免词书末期选项不足）；毕业与复习提交必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
+除 `/api/health`、`/api/auth/login`、`/api/auth/register`、`/api/auth/demo` 外，其余接口均通过 JWT 中间件解析 `user_id` 注入 `context.Context`。Learn 队列与四选一干扰项均通过 `JOIN deck_words` 查询，其中 Learn 队列关联 `user_progress(user_id, word_id)` 过滤已学或标熟词（同一用户跨词书共享进度；干扰项候选池不排除已学或标熟词，避免词书末期选项不足）；毕业与复习提交必须在单一数据库事务内完成状态更新、日志写入、自动打卡计数与幂等/并发保护：
 
-- `GET /api/health` — 返回服务与数据库连接状态及公开配置 `{status, db, allow_registration}`。
+- `GET /api/health` — 返回服务与数据库连接状态及公开配置 `{status, db, allow_registration, demo_enabled}`。
 - `POST /api/auth/login` — 邮箱密码登录，返回 `{token, user}`。
 - `POST /api/auth/register` — 受 `ALLOW_REGISTRATION` 控制，开启时支持新用户注册。
+- `POST /api/auth/demo` — 当 `DEMO_USER_EMAIL` 配置时启用免密演示登录（限流 `30/min/IP`），返回 `{token, user, reset}`（`user.is_demo: true`）；禁止对该邮箱执行密码登录。距上次活动达到 `DEMO_RESET_IDLE_MINUTES`（默认 `15`，范围 `1..1440`）或尚无学习进度时，在单事务内自动重置演示账号至初始演示态。
+- `POST /api/demo/reset` — 仅限演示账号调用（普通账号返回 `403`，限流 `10/min/user`），单事务清除该账号业务数据并重建初始演示态，返回 `{reset: true}`。演示模式拦截 `POST /api/captures`、`POST /api/captures/{id}/enhance`（`403`），`GET /api/captures/capabilities` 返回 `vision_enabled: false`，`GET /api/tts/lookup` 仅返回既有单词音频或本地已缓存音频（未命中时不触发在线合成）。
 - `GET /api/home` — 返回当前用户激活词书、今日待学数、今日待复习数、今日自动签到状态与连续天数。
 - `GET /api/decks` & `PATCH /api/decks/{id}/settings` — 查看可选词书、事务性切换激活词书、修改每日新词/复习限额及 `hide_article_before_answer`。
 - `GET /api/learn/session` — 通过 `JOIN deck_words` 拉取今日 Learn 队列（含每词完整详情及 Stage 0 所需的 3 个干扰项，选项展示词性与简明英文释义）。

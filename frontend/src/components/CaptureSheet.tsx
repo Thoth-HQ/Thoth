@@ -26,6 +26,7 @@ function formatShortDate(iso: string) {
 
 function captureErrorMessage(error: unknown, fallback: string, storageCapFallback = false) {
   if (error instanceof ApiError) {
+    if (error.status === 403) return 'Unavailable in demo mode'
     if (error.status === 413) return 'Photo is too large'
     if (error.status === 409) return 'Capture changed. Reopen to refresh.'
     if (error.status === 429) {

@@ -44,6 +44,7 @@ type Querier interface {
 	DismissUserMistake(ctx context.Context, arg DismissUserMistakeParams) (DismissUserMistakeRow, error)
 	EnqueueCaptureDelete(ctx context.Context, arg EnqueueCaptureDeleteParams) (int64, error)
 	EnsureCaptureSettings(ctx context.Context, arg EnsureCaptureSettingsParams) error
+	EnsureDemoUser(ctx context.Context, arg EnsureDemoUserParams) error
 	EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams) error
 	EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error
 	ExportNotes(ctx context.Context, userID int64) ([]ExportNotesRow, error)

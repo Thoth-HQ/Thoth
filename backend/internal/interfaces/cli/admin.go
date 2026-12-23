@@ -208,7 +208,7 @@ func (o options) changeUser(ctx context.Context, in io.Reader, out io.Writer, sv
 		return json.NewEncoder(out).Encode(struct {
 			userOutput
 			GeneratedPassword string `json:"generated_password,omitempty"`
-		}{userOutput(user), pw})
+		}{userOutput{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName, Role: user.Role, CreatedAt: user.CreatedAt}, pw})
 	}
 	if _, err = fmt.Fprintf(out, "User %d %q (%s)\n", user.ID, user.Email, user.Role); err == nil && pw != "" {
 		_, err = fmt.Fprintln(out, "Generated password:", pw)

@@ -6,6 +6,7 @@ import (
 
 	"thoth/backend/internal/application/dictionary"
 	"thoth/backend/internal/domain/dictionary"
+	"thoth/backend/internal/interfaces/http/middleware"
 )
 
 type Handler struct {
@@ -25,7 +26,13 @@ func (h Handler) Lookup(_ http.ResponseWriter, r *http.Request, uid int64) (any,
 }
 
 func (h Handler) LookupAudio(_ http.ResponseWriter, r *http.Request, _ int64) (any, error) {
-	result, err := h.service.LookupAudio(r.Context(), r.URL.Query().Get("word"))
+	var result applicationdictionary.AudioResult
+	var err error
+	if interfaceshttpmiddleware.IsDemoFromContext(r.Context()) {
+		result, err = h.service.LookupAudioCached(r.Context(), r.URL.Query().Get("word"))
+	} else {
+		result, err = h.service.LookupAudio(r.Context(), r.URL.Query().Get("word"))
+	}
 	return AudioResult(result), err
 }
 

@@ -2,7 +2,7 @@ import type {
   CaptureCapabilities, CaptureCategory, CaptureCommitResult, CaptureDetail, CaptureListResult, WordCapturesResult,
   ClozePracticeResult, ClozeQueryOptions, DictionarySearchResult, DismissMistakeResult, ExportResult, ExportScope,
   ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
-  CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch,
+  CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch, DemoAuthResult,
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
   LookupAudioResult, LookupResult, MistakeListResult, PacksManifest, PracticeAttemptInput, PracticeAttemptResult,
   PracticeSkill, PreferencesPatch, PullResult, ReviewMode,
@@ -76,7 +76,7 @@ async function request<T>(path: string, method = 'GET', body?: object, idempoten
 
   const init: RequestInit = { method, headers, body: JSON.stringify(body) }
   if (signal) init.signal = signal
-  return readJSON<T>(await send('/api' + path, init, path !== '/auth/login'))
+  return readJSON<T>(await send('/api' + path, init, path !== '/auth/login' && path !== '/auth/demo'))
 }
 
 async function send(url: string, init: RequestInit, logoutOnUnauthorized: boolean) {
@@ -130,6 +130,8 @@ export const login = (email: string, password: string) =>
   request<AuthResult>('/auth/login', 'POST', { email, password })
 export const register = (email: string, password: string, displayName = '') =>
   request<AuthResult>('/auth/register', 'POST', { email, password, display_name: displayName })
+export const loginDemo = () => request<DemoAuthResult>('/auth/demo', 'POST')
+export const resetDemo = () => request<{ reset: boolean }>('/demo/reset', 'POST', {})
 export const getHome = () => request<HomeSummary>('/home')
 export const getDecks = () => request<{ decks: DeckSummary[] }>('/decks')
 export const createDeck = (input: CreateDeckInput) => request<DeckSummary>('/decks', 'POST', input)

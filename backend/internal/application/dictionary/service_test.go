@@ -191,3 +191,35 @@ func TestLookupFavoriteIsRequestScoped(t *testing.T) {
 		t.Fatal(entry, err)
 	}
 }
+
+func TestLookupAudioCachedSkipsSynthesis(t *testing.T) {
+	var calls atomic.Int32
+	speech := speechFunc(func(context.Context, string) ([]byte, error) {
+		calls.Add(1)
+		return []byte("audio"), nil
+	})
+	store := &audioStore{}
+	repo := repository{audio: "/audio/words/eten.mp3"}
+	s := New(repo, store, speech)
+
+	// Word audio hits without invoking TTS.
+	got, err := s.LookupAudioCached(t.Context(), "eten")
+	if err != nil || !got.Available || !got.Cached || got.AudioURL != "/audio/words/eten.mp3" || calls.Load() != 0 {
+		t.Fatalf("word audio cached lookup failed: %+v %v calls=%d", got, err, calls.Load())
+	}
+
+	// Cache miss skips synthesis and returns unavailable.
+	got, err = s.LookupAudioCached(t.Context(), "lopen")
+	if err != nil || got.Available || got.AudioURL != "" || calls.Load() != 0 {
+		t.Fatalf("cache miss should skip synthesis: %+v %v calls=%d", got, err, calls.Load())
+	}
+
+	// Pre-cached lookup audio is served without invoking TTS.
+	if err := store.Write("lopen.mp3", []byte("cached")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.LookupAudioCached(t.Context(), "lopen")
+	if err != nil || !got.Available || !got.Cached || got.AudioURL != "/audio/lookup/lopen.mp3" || calls.Load() != 0 {
+		t.Fatalf("pre-cached lookup audio failed: %+v %v calls=%d", got, err, calls.Load())
+	}
+}

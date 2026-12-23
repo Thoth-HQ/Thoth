@@ -9,4 +9,6 @@ var (
 	ErrInvalidInput         = errors.New("invalid input")
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrNotFound             = errors.New("user not found")
+	ErrDemoDisabled         = errors.New("demo disabled")
+	ErrDemoForbidden        = errors.New("unavailable in demo mode")
 )
