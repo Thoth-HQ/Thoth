@@ -33,3 +33,7 @@ __pycache__/
 coverage.out
 
 .idea
+
+# Local agent skills and UI audit configs
+.agents/
+.unslop-anything/
