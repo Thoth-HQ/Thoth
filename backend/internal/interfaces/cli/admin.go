@@ -22,7 +22,8 @@ const usage = `Usage: thoth-server admin <command> [--json]
   user reset-password --email EMAIL [--password-stdin | --generate-password]
   user list
   packs verify [--packs-dir DIR]
-  db status`
+  db status
+  db seed-starter`
 
 type options struct {
 	command, email, name, role, dir string
@@ -63,7 +64,7 @@ func parse(args []string) (options, error) {
 		}
 	case "packs verify":
 		fs.StringVar(&o.dir, "packs-dir", "", "")
-	case "user list", "db status":
+	case "user list", "db status", "db seed-starter":
 	default:
 		return o, domainaccount.ErrInvalidInput
 	}
@@ -132,6 +133,16 @@ func (o options) run(ctx context.Context, in io.Reader, out io.Writer, svc *appl
 			return err
 		}
 		return writeUsers(out, users, o.json)
+	case "db seed-starter":
+		result, err := svc.SeedStarter(ctx)
+		if err != nil {
+			return err
+		}
+		if o.json {
+			return json.NewEncoder(out).Encode(result)
+		}
+		_, err = fmt.Fprintf(out, "%s (deck %d) — %d words inserted, %d links updated, %d dictionary entries, %d forms, %d sentences added\n", result.Slug, result.DeckID, result.WordsInserted, result.DeckWordsLinked, result.DictEntries, result.DictForms, result.CorpusSentences)
+		return err
 	case "db status":
 		status, err := svc.DBStatus(ctx)
 		if err != nil {

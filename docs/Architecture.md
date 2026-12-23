@@ -68,7 +68,13 @@
 
 ---
 
-## 4. 离线 ETL 数据管线（`scripts/`）
+## 4. 内置词书与离线 ETL
+
+`internal/db/starter` 将 `dutch_essentials.json` 嵌入后端。启动时，数据库迁移完成后、账号初始化前，`internal/infra/persistence/admin` 校验数据并在单事务内获取 `thoth.starter_seed` 事务级咨询锁。已有公共词书时跳过。管理命令 `db seed-starter` 使用同一事务逻辑，允许向已有公共词书的库中补充入门内容。
+
+公共词书按 `slug` 更新元数据，遇到同名私有词书则回滚。词条按 `lemma` 复用原 ID 和内容，仅更新有变化的词书顺序与分区。词典、词形和语料按唯一键补缺。全量生成静态词包时，`scripts/build_packs.py` 写入清单后清理过期版本和已下架的词包，按词书生成时不清理。
+
+### 可选离线管线（`scripts/`）
 
 离线管线采用 **Staging 文件隔离**，确保未补全或校验失败的半成品绝对不污染 PostgreSQL 正式表：
 
@@ -119,10 +125,10 @@ data/raw/kaikki.*.jsonl ──▶ build_dict.py ──────────�
 
 | 表名 | 所属域 | 主键 | 核心字段与设计要点 |
 |---|---|---|---|
-| `decks` | 公开或所有者隔离 | `id` (`slug` 唯一) | 6 本公开词书：`dutch-core`、`dutch-general`（默认激活）、`dutch-newspapers`、`dutch-fiction`、`dutch-web`、`dutch-spoken` |
+| `decks` | 公开或所有者隔离 | `id` (`slug` 唯一) | 默认公共词书优先级为 `dutch-essentials`、`dutch-general`、其余公共词书按 ID 升序 |
 | `words` | 公共 | `id` (`lemma` 唯一) | 荷/英双语词条；含 `variants`/`poses`/`is_reflexive`、`article`/`plural`、`conjugations`、`senses`、`examples`（`target_forms[]`）、四模块 `JSONB` 与 `/audio/words/...` |
-| `deck_words` | 随词书隔离 | `(deck_id, word_id)` | 多对多归属；`sort_order` 存对应词书最小 `Rank` |
-| `dict_entries` | 公共 | `lemma` | Kaikki 英文版荷兰语全量词目；`entries JSONB` 聚合多词性释义，避免同形词覆盖 |
+| `deck_words` | 随词书隔离 | `(deck_id, word_id)` | `section` 标记主题，`sort_order` 为入门词书序号或词频词书最小 `Rank` |
+| `dict_entries` | 公共 | `lemma` | 内置词目与可选 Kaikki 词目，`entries JSONB` 聚合多词性释义，避免同形词覆盖 |
 | `dict_forms` | 公共 | `(form, lemma)` | 变位/复数/比较级词形还原映射表 |
 | `users` | 认证 | `id` (`email` 唯一) | 登录、注册与启动种子管理员校验（`role`: `admin \| user`） |
 | `user_deck_settings` | 隔离 | `(user_id, deck_id)` | 每日限额、`hide_article_before_answer`、`is_active` |

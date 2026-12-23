@@ -110,6 +110,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	slog.DebugContext(ctx, "migrations complete")
+	seed, err := infraadmin.New(pool).SeedStarter(ctx, true)
+	if err != nil {
+		return fmt.Errorf("seed starter deck: %w", err)
+	}
+	if seed.Skipped {
+		slog.DebugContext(ctx, "starter deck skipped, public decks exist")
+	} else {
+		slog.InfoContext(ctx, "starter deck seeded", "slug", seed.Slug, "words_inserted", seed.WordsInserted, "deck_words_linked", seed.DeckWordsLinked)
+	}
 	tokens := infrasecurity.NewJWTManager(cfg.JWTSecret, 7*24*time.Hour)
 	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, cfg.AllowRegistration)
 	if err := accounts.EnsureSeedAdmin(ctx, cfg.SeedAdminEmail, cfg.SeedAdminPassword); err != nil {

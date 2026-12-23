@@ -18,7 +18,7 @@ INSERT INTO user_deck_settings (user_id, deck_id, is_active)
 SELECT sqlc.arg(user_id)::bigint, d.id, TRUE
 FROM decks d
 WHERE d.is_public = TRUE
-ORDER BY (d.slug = 'dutch-general') DESC, d.id
+ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id
 LIMIT 1
 ON CONFLICT DO NOTHING;
 
@@ -28,7 +28,7 @@ SET is_active = TRUE, updated_at = now()
 WHERE u.user_id = sqlc.arg(user_id)
   AND u.deck_id = (
       SELECT d.id FROM decks d WHERE d.is_public = TRUE
-      ORDER BY (d.slug = 'dutch-general') DESC, d.id LIMIT 1
+      ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id LIMIT 1
   )
   AND NOT EXISTS (
       SELECT 1 FROM user_deck_settings a WHERE a.user_id = sqlc.arg(user_id) AND a.is_active

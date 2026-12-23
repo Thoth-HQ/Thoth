@@ -138,3 +138,23 @@ func TestDiagnostics(t *testing.T) {
 		t.Fatal("status")
 	}
 }
+
+func (*backend) SeedStarter(_ context.Context, onlyIfEmpty bool) (applicationadmin.StarterSeedResult, error) {
+	return applicationadmin.StarterSeedResult{Slug: "dutch-essentials", DeckID: 7, Skipped: onlyIfEmpty, WordsInserted: 99, DeckWordsLinked: 100, DictEntries: 160, DictForms: 300, CorpusSentences: 50}, nil
+}
+
+func TestSeedStarter(t *testing.T) {
+	b := &backend{}
+	if !AdminNeedsDatabase([]string{"db", "seed-starter"}) {
+		t.Fatal("missing database requirement")
+	}
+	b.run(t, "db seed-starter --unknown", "", 2)
+	out := b.run(t, "db seed-starter", "", 0)
+	if !strings.Contains(out, "dutch-essentials") || !strings.Contains(out, "99 words inserted") {
+		t.Fatal(out)
+	}
+	out = b.run(t, "db seed-starter --json", "", 0)
+	if strings.TrimSpace(out) != `{"deck_id":7,"slug":"dutch-essentials","skipped":false,"words_inserted":99,"deck_words_linked":100,"dict_entries":160,"dict_forms":300,"corpus_sentences":50}` {
+		t.Fatal(out)
+	}
+}
