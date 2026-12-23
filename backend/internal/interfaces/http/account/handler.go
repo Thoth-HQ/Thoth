@@ -65,6 +65,27 @@ func (h Handler) Register(w http.ResponseWriter, r *http.Request) {
 	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusCreated, authResult(result), err)
 }
 
+func (h Handler) DemoLogin(w http.ResponseWriter, r *http.Request) {
+	if !h.limits.Allow(w, "demo:"+interfaceshttpmiddleware.ClientIP(r), 30) {
+		h.rateLimited(w, r, "demo_ip")
+		return
+	}
+	result, reset, err := h.service.LoginDemo(r.Context())
+	if err == nil {
+		h.metrics.IncLogin("ok")
+	}
+	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, DemoAuthResult{
+		Token: result.Token, User: User(result.User), Reset: reset,
+	}, err)
+}
+
+func (h Handler) DemoReset(_ http.ResponseWriter, r *http.Request, userID int64) (any, error) {
+	if err := h.service.ResetDemo(r.Context(), userID); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"reset": true}, nil
+}
+
 func (h Handler) rateLimited(w http.ResponseWriter, r *http.Request, scope string) {
 	h.metrics.IncRateLimited(scope)
 	slog.WarnContext(r.Context(), "rate limit exceeded", "scope", scope, "client_ip", interfaceshttpmiddleware.ClientIP(r), "retry_after", w.Header().Get("Retry-After"))

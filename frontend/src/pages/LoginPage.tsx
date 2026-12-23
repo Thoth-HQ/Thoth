@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ApiError, getHealth, login, register } from '../api/client'
+import { ApiError, getHealth, login, loginDemo, register } from '../api/client'
 import { Backdrop } from '../components/Backdrop'
 import type { AuthResult } from '../types/api'
 
@@ -10,6 +10,8 @@ function message(error: unknown) {
     if (error.status === 401) return 'Incorrect email or password'
     if (error.status === 409) return 'Email is already registered'
     if (error.status === 403) return 'Registration is closed'
+    if (error.status === 404) return 'Demo is unavailable'
+    if (error.status === 429) return 'Too many attempts. Try again shortly.'
     if (error.status === 400) return 'Check your email and password'
   }
   return 'Unable to reach server. Try again later.'
@@ -17,6 +19,7 @@ function message(error: unknown) {
 
 export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }) {
   const [allowed, setAllowed] = useState(false)
+  const [demoEnabled, setDemoEnabled] = useState(false)
   const [joining, setJoining] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -24,10 +27,31 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
   useEffect(() => {
     let current = true
     getHealth().then(health => {
-      if (current) setAllowed(health.allow_registration === true)
-    }).catch(() => { if (current) setAllowed(false) })
+      if (current) {
+        setAllowed(health.allow_registration === true)
+        setDemoEnabled(health.demo_enabled === true)
+      }
+    }).catch(() => {
+      if (current) {
+        setAllowed(false)
+        setDemoEnabled(false)
+      }
+    })
     return () => { current = false }
   }, [])
+
+  async function enterDemo() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      onLogin(await loginDemo())
+    } catch (reason) {
+      setError(message(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -55,7 +79,7 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
       <Backdrop variant="soft" />
       <div className="flex min-h-full flex-col items-center justify-center gap-6 p-5">
         <h1 className="flex items-center gap-3 text-4xl font-semibold">
-          <img src="/icons/thoth-mark.png" alt="" aria-hidden="true" className="size-12 shrink-0" />
+          <img src="/icons/thoth-mark.svg" alt="" aria-hidden="true" className="size-12 shrink-0" />
           Thoth
         </h1>
         <form className="frost flex w-full max-w-sm flex-col gap-4 rounded-lg p-5" onSubmit={submit} aria-busy={busy}>
@@ -76,6 +100,12 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
           <button type="submit" disabled={busy} className="min-h-12 rounded-sm bg-[var(--action-primary)] font-semibold text-white disabled:opacity-70">
             {joining ? 'Create account' : 'Sign in'}
           </button>
+          {demoEnabled && !joining && (
+            <button type="button" disabled={busy} onClick={enterDemo}
+              className="min-h-12 rounded-sm border border-black/15 bg-[var(--surface-glass-strong)] font-semibold text-[var(--ink)] disabled:opacity-70">
+              Try Demo
+            </button>
+          )}
           {allowed && <button type="button" className="disabled:opacity-50" disabled={busy} onClick={() => {
             setJoining(!joining)
             setError('')

@@ -28,7 +28,7 @@ func (r *Repository) EnsureSeedAdmin(ctx context.Context, email, passwordHash st
 
 func (r *Repository) Create(ctx context.Context, email, passwordHash, displayName string) (domainaccount.User, error) {
 	row, err := r.queries.CreateUser(ctx, sqlcdb.CreateUserParams{Email: email, PasswordHash: passwordHash, DisplayName: displayName})
-	return domainaccount.User(row), accountError(err)
+	return domainaccount.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role, CreatedAt: row.CreatedAt}, accountError(err)
 }
 
 func accountError(err error) error {
@@ -56,12 +56,12 @@ func (r *Repository) FindByEmail(ctx context.Context, email string) (domainaccou
 
 func (r *Repository) CreateWithRole(ctx context.Context, email, passwordHash, displayName, role string) (domainaccount.User, error) {
 	row, err := r.queries.CreateUserWithRole(ctx, sqlcdb.CreateUserWithRoleParams{Email: email, PasswordHash: passwordHash, DisplayName: displayName, Role: role})
-	return domainaccount.User(row), accountError(err)
+	return domainaccount.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role, CreatedAt: row.CreatedAt}, accountError(err)
 }
 
 func (r *Repository) UpdatePasswordByEmail(ctx context.Context, email, passwordHash string) (domainaccount.User, error) {
 	row, err := r.queries.UpdateUserPasswordByEmail(ctx, sqlcdb.UpdateUserPasswordByEmailParams{Email: email, PasswordHash: passwordHash})
-	return domainaccount.User(row), accountError(err)
+	return domainaccount.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role, CreatedAt: row.CreatedAt}, accountError(err)
 }
 
 func (r *Repository) ListSummaries(ctx context.Context) ([]domainaccount.UserSummary, error) {

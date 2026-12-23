@@ -54,16 +54,19 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
 		interfaceshttprespond.Failure(w, http.StatusMethodNotAllowed)
 	})
-	r.With(standard).Get("/api/health", interfaceshttphealth.New(db, accounts.AllowRegistration()))
+	r.With(standard).Get("/api/health", interfaceshttphealth.New(db, accounts.AllowRegistration(), accounts.DemoEnabled()))
 	r.With(standard).Post("/api/auth/login", auth.Login)
 	r.With(standard).Post("/api/auth/register", auth.Register)
+	r.With(standard).Post("/api/auth/demo", auth.DemoLogin)
 	r.Group(func(r chi.Router) {
 		authFailLimits := interfaceshttpmiddleware.NewRateLimiter()
 		apiLimits := interfaceshttpmiddleware.NewRateLimiter()
 		r.Use(interfaceshttpmiddleware.AuthWithRateLimit(verifier, authFailLimits, 120, metrics))
+		r.Use(interfaceshttpmiddleware.DemoGuard(accounts.IsDemoUser, accounts.TouchDemoActivity))
 		limitSearch := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_search", 60, metrics)
 		limitExport := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_export", 10, metrics)
 		limitTTS := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_tts", 30, metrics)
+		limitDemoReset := interfaceshttpmiddleware.LimitByUser(apiLimits, "demo_reset", 10, metrics)
 		slow := r.With(middleware.Timeout(40 * time.Second))
 		r = r.With(standard)
 		for _, service := range services {
@@ -115,6 +118,7 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		r.With(limitExport).Get("/api/export", interfaceshttprespond.Protected(learning.Export))
 		r.Get("/api/lookup", interfaceshttprespond.Protected(lookup.Lookup))
 		r.With(limitTTS).Get("/api/tts/lookup", interfaceshttprespond.Protected(lookup.LookupAudio))
+		r.With(limitDemoReset).Post("/api/demo/reset", interfaceshttprespond.Protected(auth.DemoReset))
 	})
 	return r
 }

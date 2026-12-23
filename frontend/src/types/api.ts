@@ -2,6 +2,7 @@ export interface HealthResponse {
   status: string
   db: string
   allow_registration: boolean
+  demo_enabled?: boolean
 }
 
 export interface User {
@@ -10,11 +11,16 @@ export interface User {
   display_name: string
   role: string
   created_at: string
+  is_demo?: boolean
 }
 
 export interface AuthResult {
   token: string
   user: User
+}
+
+export interface DemoAuthResult extends AuthResult {
+  reset: boolean
 }
 
 export type DeckLevel = 'a0' | 'a1' | 'a2' | 'b1' | 'b2' | 'c1' | 'c2' | 'a0-a1' | 'b1-b2' | 'c1-c2' | 'mixed'

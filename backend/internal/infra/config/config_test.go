@@ -5,11 +5,12 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT METRICS_ADDR TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT METRICS_ADDR TRUST_CADDY CAPTURES_DIR VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT CAPTURE_MAX_PER_USER APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD DEMO_USER_EMAIL DEMO_RESET_IDLE_MINUTES AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -22,7 +23,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
+	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" || c.DemoUserEmail != "" || c.DemoResetIdle != 15*time.Minute {
 		t.Fatal("unexpected configuration defaults")
 	}
 }
@@ -174,6 +175,37 @@ func TestMetricsAddr(t *testing.T) {
 		t.Setenv("METRICS_ADDR", addr)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
 			t.Errorf("accepted invalid METRICS_ADDR %q or wrong error: %v", addr, err)
+		}
+	}
+}
+
+func TestDemoConfig(t *testing.T) {
+	setDefaults(t)
+	t.Setenv("DEMO_USER_EMAIL", " Demo@Example.INVALID ")
+	t.Setenv("SEED_ADMIN_EMAIL", "admin@example.invalid")
+	t.Setenv("SEED_ADMIN_PASSWORD", strings.Repeat("y", 8))
+	c, err := Load()
+	if err != nil || c.DemoUserEmail != "demo@example.invalid" || c.DemoResetIdle != 15*time.Minute {
+		t.Fatalf("unexpected demo config: %+v %v", c, err)
+	}
+	t.Setenv("DEMO_USER_EMAIL", "bad-email")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEMO_USER_EMAIL") {
+		t.Fatalf("expected invalid email error, got %v", err)
+	}
+	t.Setenv("DEMO_USER_EMAIL", "ADMIN@example.invalid")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEMO_USER_EMAIL") {
+		t.Fatalf("expected admin collision error, got %v", err)
+	}
+	t.Setenv("DEMO_USER_EMAIL", "demo@example.invalid")
+	for _, v := range []string{"0", "1441", "nan", "1", "1440"} {
+		t.Setenv("DEMO_RESET_IDLE_MINUTES", v)
+		got, err := Load()
+		valid := v == "1" || v == "1440"
+		if (err == nil) != valid {
+			t.Fatalf("DEMO_RESET_IDLE_MINUTES=%q: err=%v, wantValid=%v", v, err, valid)
+		}
+		if valid && got.DemoResetIdle != map[string]time.Duration{"1": time.Minute, "1440": 1440 * time.Minute}[v] {
+			t.Fatalf("DEMO_RESET_IDLE_MINUTES=%q: got %v", v, got.DemoResetIdle)
 		}
 	}
 }

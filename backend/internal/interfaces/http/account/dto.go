@@ -23,11 +23,18 @@ type User struct {
 	DisplayName string    `json:"display_name"`
 	Role        string    `json:"role"`
 	CreatedAt   time.Time `json:"created_at"`
+	IsDemo      bool      `json:"is_demo,omitempty"`
 }
 
 type AuthResult struct {
 	Token string `json:"token"`
 	User  User   `json:"user"`
+}
+
+type DemoAuthResult struct {
+	Token string `json:"token"`
+	User  User   `json:"user"`
+	Reset bool   `json:"reset"`
 }
 
 func authResult(result applicationaccount.AuthResult) AuthResult {

@@ -65,6 +65,8 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['GET', '/words/7/captures', () => client.getWordCaptures(7)],
   ['POST', '/auth/login', () => client.login('a', 'b'), { email: 'a', password: 'b' }],
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
+  ['POST', '/auth/demo', client.loginDemo],
+  ['POST', '/demo/reset', client.resetDemo, {}],
   ['GET', '/home', client.getHome],
   ['GET', '/preferences', client.getPreferences],
   ['PATCH', '/preferences', () => client.updatePreferencesApi({

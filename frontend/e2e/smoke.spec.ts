@@ -481,3 +481,64 @@ test('responsive layouts render without horizontal overflow on mobile and deskto
 
   errors.assertClean()
 })
+
+test('Try Demo one-click login, golden state, responsive layout, and reset', async ({ page }) => {
+  const errors = watchErrors(page)
+  const viewports = [
+    { width: 402, height: 874 },
+    { width: 375, height: 812 },
+    { width: 1280, height: 800 },
+  ]
+
+  const assertNoOverflow = async (label: string) => {
+    const overflow = await page.getByRole('main').evaluate(main => Math.max(
+      document.documentElement.scrollWidth - window.innerWidth,
+      main.scrollWidth - main.clientWidth,
+    ))
+    expect(overflow, label).toBeLessThanOrEqual(0)
+  }
+
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: 'Try Demo' })).toBeVisible()
+    await assertNoOverflow(`/login at ${viewport.width}x${viewport.height}`)
+  }
+
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.goto('/login')
+  const demoAuthPromise = page.waitForResponse(
+    res => res.request().method() === 'POST' && res.url().includes('/api/auth/demo') && res.status() === 200,
+  )
+  await page.getByRole('button', { name: 'Try Demo' }).click()
+  await demoAuthPromise
+  await expect(page.getByRole('heading', { name: 'Check in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Learn\s+[1-9]\d*$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Review\s+[1-9]\d*$/ })).toBeVisible()
+  await assertNoOverflow('/ after Try Demo at 402x874')
+
+  await page.goto('/practice')
+  await expect(page.getByRole('link', { name: /Mistakes/ })).toBeVisible()
+  await assertNoOverflow('/practice at 402x874')
+
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport)
+    await page.goto('/me')
+    await expect(page.getByText('4 day streak')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Reset demo' })).toBeVisible()
+    await assertNoOverflow(`/me at ${viewport.width}x${viewport.height}`)
+  }
+
+  const resetPromise = page.waitForResponse(
+    res => res.request().method() === 'POST' && res.url().includes('/api/demo/reset') && res.status() === 200,
+  )
+  const statsRefreshPromise = page.waitForResponse(
+    res => res.request().method() === 'GET' && res.url().includes('/api/stats') && res.status() === 200,
+  )
+  await page.getByRole('button', { name: 'Reset demo' }).click()
+  await resetPromise
+  await statsRefreshPromise
+  await expect(page.getByRole('button', { name: 'Reset demo' })).toBeEnabled()
+
+  errors.assertClean()
+})

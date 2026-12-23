@@ -78,7 +78,9 @@ func RespondContext(ctx context.Context, w http.ResponseWriter, code int, result
 		Failure(w, 401)
 	case errors.Is(err, domainaccount.ErrRegistrationDisabled):
 		Failure(w, 403)
-	case errors.Is(err, domainstudy.ErrNotFound), errors.Is(err, domaindictionary.ErrNotFound), errors.Is(err, domaincorpus.ErrNotFound):
+	case errors.Is(err, domainaccount.ErrDemoForbidden):
+		WriteJSON(w, http.StatusForbidden, map[string]string{"error": "Unavailable in demo mode"})
+	case errors.Is(err, domainaccount.ErrDemoDisabled), errors.Is(err, domainstudy.ErrNotFound), errors.Is(err, domaindictionary.ErrNotFound), errors.Is(err, domaincorpus.ErrNotFound):
 		Failure(w, 404)
 	case errors.Is(err, domainaccount.ErrEmailTaken), errors.Is(err, domainstudy.ErrWordMastered), errors.Is(err, domainstudy.ErrNotLearned),
 		errors.Is(err, domainstudy.ErrNotDue), errors.Is(err, domainstudy.ErrDailyLimitReached), errors.Is(err, domainstudy.ErrConflict):

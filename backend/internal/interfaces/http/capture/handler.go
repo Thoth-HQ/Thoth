@@ -124,18 +124,21 @@ func Register(r, slow chi.Router, s *a.Service) {
 func RegisterWithMetrics(r, slow chi.Router, s *a.Service, m *inframetrics.Metrics) {
 	h := handler{s: s, metrics: m}
 	r.Get("/api/captures/capabilities", bind(200, h.capabilities))
-	slow.Post("/api/captures", bind(201, h.create))
+	slow.With(auth.BlockDemo).Post("/api/captures", bind(201, h.create))
 	r.Get("/api/captures", bind(200, h.list))
 	r.Get("/api/captures/{id}", bind(200, h.get))
 	r.Patch("/api/captures/{id}", bind(200, h.patch))
 	r.Delete("/api/captures/{id}", bind(200, h.remove))
-	slow.Post("/api/captures/{id}/enhance", bind(200, h.enhance))
+	slow.With(auth.BlockDemo).Post("/api/captures/{id}/enhance", bind(200, h.enhance))
 	r.Post("/api/captures/{id}/commit", bind(200, h.commit))
 	r.Get("/api/captures/{id}/image", bind(200, h.image))
 	r.Get("/api/words/{id}/captures", bind(200, h.anchors))
 }
 
 func (h handler) capabilities(_ http.ResponseWriter, r *http.Request, u, _ int64) (any, error) {
+	if auth.IsDemoFromContext(r.Context()) {
+		return map[string]any{"vision_enabled": false, "daily_limit": 0, "remaining_today": 0}, nil
+	}
 	enabled, limit, left, err := h.s.Capabilities(r.Context(), u)
 	return map[string]any{"vision_enabled": enabled, "daily_limit": limit, "remaining_today": left}, err
 }

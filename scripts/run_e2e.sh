@@ -48,6 +48,7 @@ fi
   DATABASE_URL="$DATABASE_URL" \
   JWT_SECRET="e2e_test_jwt_secret_1234567890" \
   ALLOW_REGISTRATION=true \
+  DEMO_USER_EMAIL="${DEMO_USER_EMAIL:-e2e-demo@example.invalid}" \
   PACKS_DIR="$TMP_DIR/packs" \
   AUDIO_DIR="$TMP_DIR/audio" \
   CAPTURES_DIR="$TMP_DIR/captures" \

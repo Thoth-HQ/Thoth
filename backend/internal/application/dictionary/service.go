@@ -48,6 +48,14 @@ func (s *Service) Lookup(ctx context.Context, rawToken string) (*domaindictionar
 }
 
 func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult, error) {
+	return s.lookupAudio(ctx, rawLemma, true)
+}
+
+func (s *Service) LookupAudioCached(ctx context.Context, rawLemma string) (AudioResult, error) {
+	return s.lookupAudio(ctx, rawLemma, false)
+}
+
+func (s *Service) lookupAudio(ctx context.Context, rawLemma string, allowSynthesize bool) (AudioResult, error) {
 	lemma, err := domaindictionary.NormalizeAudioLemma(rawLemma)
 	if err != nil {
 		return AudioResult{}, err
@@ -73,7 +81,7 @@ func (s *Service) LookupAudio(ctx context.Context, rawLemma string) (AudioResult
 		source = "local_cache"
 		return result, nil
 	}
-	if s.tts == nil {
+	if !allowSynthesize || s.tts == nil {
 		return AudioResult{Lemma: lemma}, nil
 	}
 

@@ -82,6 +82,23 @@ func (q *Queries) CreateUserWithRole(ctx context.Context, arg CreateUserWithRole
 	return i, err
 }
 
+const ensureDemoUser = `-- name: EnsureDemoUser :exec
+INSERT INTO users (email, password_hash, display_name, role)
+VALUES ($1, $2, $3, 'user')
+ON CONFLICT (email) DO NOTHING
+`
+
+type EnsureDemoUserParams struct {
+	Email        string
+	PasswordHash string
+	DisplayName  string
+}
+
+func (q *Queries) EnsureDemoUser(ctx context.Context, arg EnsureDemoUserParams) error {
+	_, err := q.db.Exec(ctx, ensureDemoUser, arg.Email, arg.PasswordHash, arg.DisplayName)
+	return err
+}
+
 const ensureSeedAdmin = `-- name: EnsureSeedAdmin :exec
 INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, 'Admin', 'admin')

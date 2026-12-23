@@ -20,6 +20,7 @@ type User struct {
 	DisplayName string
 	Role        string
 	CreatedAt   time.Time
+	IsDemo      bool
 }
 
 type Credentials struct {

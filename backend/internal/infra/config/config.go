@@ -11,6 +11,7 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
+	"thoth/backend/internal/domain/account"
 	"thoth/backend/internal/infra/logging"
 )
 
@@ -58,6 +59,8 @@ type Config struct {
 	TrustCaddy        bool
 	SeedAdminEmail    string
 	SeedAdminPassword string
+	DemoUserEmail     string
+	DemoResetIdle     time.Duration
 	AudioDir          string
 	PacksDir          string
 	AzureSpeechKey    string
@@ -94,6 +97,7 @@ func Load() (Config, error) {
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
 		SeedAdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
+		DemoUserEmail:     domainaccount.NormalizeEmail(os.Getenv("DEMO_USER_EMAIL")),
 		PacksDir:          base.PacksDir,
 		AudioDir:          env("AUDIO_DIR", "./data/audio"),
 		AzureSpeechKey:    os.Getenv("AZURE_SPEECH_KEY"),
@@ -140,6 +144,19 @@ func Load() (Config, error) {
 	password := strings.TrimSpace(c.SeedAdminPassword)
 	if c.SeedAdminEmail != "" && (password == "changeme" || utf8.RuneCountInString(password) < 8) {
 		return Config{}, errors.New("SEED_ADMIN_PASSWORD requires at least 8 characters and cannot be a placeholder")
+	}
+	demoIdleMinutes, err := strconv.Atoi(env("DEMO_RESET_IDLE_MINUTES", "15"))
+	if err != nil || demoIdleMinutes < 1 || demoIdleMinutes > 1440 {
+		return Config{}, errors.New("DEMO_RESET_IDLE_MINUTES must be between 1 and 1440")
+	}
+	c.DemoResetIdle = time.Duration(demoIdleMinutes) * time.Minute
+	if c.DemoUserEmail != "" {
+		if err := domainaccount.ValidateEmail(c.DemoUserEmail); err != nil {
+			return Config{}, errors.New("DEMO_USER_EMAIL must be a valid email")
+		}
+		if c.SeedAdminEmail != "" && c.DemoUserEmail == domainaccount.NormalizeEmail(c.SeedAdminEmail) {
+			return Config{}, errors.New("DEMO_USER_EMAIL cannot match SEED_ADMIN_EMAIL")
+		}
 	}
 	return c, nil
 }

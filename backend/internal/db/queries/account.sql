@@ -3,6 +3,11 @@ INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, 'Admin', 'admin')
 ON CONFLICT (email) DO NOTHING;
 
+-- name: EnsureDemoUser :exec
+INSERT INTO users (email, password_hash, display_name, role)
+VALUES ($1, $2, $3, 'user')
+ON CONFLICT (email) DO NOTHING;
+
 -- name: CreateUser :one
 INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, $3, 'user')

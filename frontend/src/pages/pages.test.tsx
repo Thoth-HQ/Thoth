@@ -91,6 +91,49 @@ it('offers registration only when allowed and persists the resulting session', a
   expect(localStorage.getItem('thoth.token')).toBe('session')
 })
 
+it('shows Try Demo only when demo_enabled is true and signs in without a password', async () => {
+  reply({ allow_registration: false, demo_enabled: false })
+  open('/login', false)
+  await screen.findByRole('button', { name: 'Sign in' })
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  expect(screen.queryByRole('button', { name: 'Try Demo' })).toBeNull()
+  cleanup()
+  request.mockReset()
+
+  const demoUser = { ...user, id: 42, email: 'demo@example.invalid', display_name: 'Demo Learner', is_demo: true }
+  reply({ allow_registration: false, demo_enabled: true })
+  reply({ token: 'demo-token', user: demoUser, reset: true })
+  reply({ ...home, learn_remaining: 5, review_due: 6 })
+  open('/login', false)
+  fireEvent.click(await screen.findByRole('button', { name: 'Try Demo' }))
+  await screen.findByText('Check in')
+  expect(localStorage.getItem('thoth.user')).toBe(JSON.stringify(demoUser))
+  expect(localStorage.getItem('thoth.token')).toBe('demo-token')
+  expect(request.mock.calls[1][0]).toBe('/api/auth/demo')
+})
+
+it('shows Reset demo on Me only for demo users and reloads stats after reset', async () => {
+  const stats = { checkins: [], streak_days: 4, totals: { learned: 6, mastered: 2, favorites: 3 }, decks: [deck] }
+  reply(stats)
+  open('/me')
+  await screen.findByRole('button', { name: 'Sign out' })
+  expect(screen.queryByRole('button', { name: 'Reset demo' })).toBeNull()
+  cleanup()
+  localStorage.clear()
+  request.mockReset()
+
+  const demoUser = { ...user, id: 42, email: 'demo@example.invalid', display_name: 'Demo Learner', is_demo: true }
+  localStorage.setItem('thoth.user', JSON.stringify(demoUser))
+  localStorage.setItem('thoth.token', 'demo-token')
+  reply(stats)
+  reply({ reset: true })
+  reply(stats)
+  render(<MemoryRouter initialEntries={['/me']}><App /><Location /></MemoryRouter>)
+  const resetButton = await screen.findByRole('button', { name: 'Reset demo' })
+  fireEvent.click(resetButton)
+  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/stats?days=30', '/api/demo/reset', '/api/stats?days=30']))
+})
+
 it.each([['Learn', '/learn'], ['Review', '/review']])('prefetches both sessions and unlocks audio on %s entry', async (label, path) => {
   const calls: string[] = []
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => { calls.push(screen.getByTestId('location').textContent!) })
