@@ -15,7 +15,7 @@ function configureStaticData(server: ViteDevServer | PreviewServer) {
 export const pwaOptions = {
   registerType: 'autoUpdate',
   injectRegister: 'auto',
-  includeAssets: ['icons/apple-touch-icon-180.png', 'icons/thoth-mark.png', 'wallpapers/dutch-dawn.png'],
+  includeAssets: ['icons/apple-touch-icon-180.png', 'icons/favicon.svg', 'icons/thoth-mark.svg', 'wallpapers/dutch-dawn.png'],
   manifest: {
     name: 'Thoth — Dutch Vocabulary',
     short_name: 'Thoth',
