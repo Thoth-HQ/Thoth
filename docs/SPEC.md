@@ -78,7 +78,13 @@
 5. **例句**：至少 2 条贴近 B1–B2 真实语境的荷兰语例句（源词条不足时由离线补全），含英文翻译、目标词多段高亮数组 `target_forms: string[]`（同时兼容短语与分离出现的可分动词，如 `["bel", "op"]`）及 `.mp3` 音频（`nl-NL-ColetteNeural` / `nl-NL-MaartenNeural`）。
 6. **详情页四 Tab（荷/英双语）**：`词组搭配`（`[{phrase, en}]`）、`派生`（`[{word, pos, en}]`）、`词根`（`{parts: [{piece, type, meaning}], summary}`，使用英文说明荷兰语词素与构词推导）、`近义`（`[{word, pos, en, nuance}]`，使用英文说明 B1–B2 语境辨析）。
 
-### 5.2 源数据清洗、离线 Staging 分层、6 本词书与音频分级
+### 5.2 默认词书与可选离线导入
+
+- 默认公共词书 **Dutch Essentials**（`dutch-essentials`，`starter` / `mixed` / `curated`）包含 6 个主题、100 个按顺序学习的词条，附带原创双语例句、基础词典、词形映射和可检索语料。单词音频引用 `/audio/words/<lemma>.mp3`，内置例句的 `audio_url` 为 `null`。
+- 后端启动时仅在没有公共词书时导入内置内容。已有公共词书的实例可执行 `thoth-server admin db seed-starter` 补充内容，保留已有词条、词典释义、语料和用户进度。
+- 用户没有激活词书时，依次选择公开的 `dutch-essentials`、`dutch-general`、ID 最小的公共词书。已有激活设置保持不变。
+
+#### 可选词频词书与音频分级
 - **源数据**：`data/raw/A_Frequency_Dictionary_of_Dutch.apkg`（`collection.anki21` SQLite + 明文 JSON `media`，5,168 条 Note、5,106 个 `.mp3`、固定 8 字段：`Rank`, `Word`, `Part-of-Speech`, `Definition`, `Dutch`, `English`, `Freq`, `Word Audio`）。
 - **离线 Staging 分层管线**：
   1. `scripts/import_anki.py` 执行以下 5 步清洗与合并规则（先结构提取，后剥离标签），将全部 ~5,083 条清洗合并词条、6 本词书统计与各词书 `Rank` 映射写入离线中间产物 **`data/staged/anki_cleaned.jsonl`**：
@@ -91,7 +97,7 @@
   3. **仅将补全且校验合格的完整词条**按 `lemma` 幂等 `UPSERT` 写入 PostgreSQL 正式 `words` 表，并同步写入 6 本 `decks` 及 `deck_words`（解析各自 `Rank` 序号设 `sort_order`，同词书多条合并取 `MIN(sort_order)`），保持正式表 `NOT NULL` 约束干净。
 - **6 本公共词书（按 Note `tags` 映射，通过 `deck_words` 多对多关联）**：
   1. `dutch-core` — 核心基础词 (Core)
-  2. `dutch-general` — 通用主力词 (General)（种子用户默认初始激活词书）
+  2. `dutch-general` — 通用主力词 (General)
   3. `dutch-newspapers` — 新闻报刊词 (Newspapers)
   4. `dutch-fiction` — 文学叙事词 (Fiction)
   5. `dutch-web` — 网络实用词 (Web)
@@ -101,8 +107,8 @@
   - **例句音频**：原牌组例句无音频；所有保留的原例句与 LLM 新补全例句统一由 `edge-tts` 生成 `.mp3` 存至 `data/audio/examples/`。
   - **统一相对 URL 规范**：数据库仅存 `/audio/words/...`、`/audio/examples/...`、`/audio/lookup/...`。
 
-### 5.3 例句点词即查（Kaikki Dutch–English）
-- 词典数据源：`scripts/build_dict.py` 导入官方英文版 Wiktionary Kaikki 荷兰语全量转储（`kaikki.org-dictionary-Dutch.jsonl` / `.jsonl.gz`，存于 `data/raw/`，支持自动下载或本地读取）至 `dict_entries`（含 `entries JSONB` 多词性聚合结构）与 `dict_forms`。
+### 5.3 例句点词即查
+- 内置词典覆盖入门词条和常用词。可选的 `scripts/build_dict.py` 导入官方英文版 Wiktionary Kaikki 荷兰语全量转储（`kaikki.org-dictionary-Dutch.jsonl` / `.jsonl.gz`，存于 `data/raw/`，支持自动下载或本地读取）至 `dict_entries`（含 `entries JSONB` 多词性聚合结构）与 `dict_forms`。
 - 查询链路：例句内所有荷兰语单词分词为可点击元素（标点不可点）-> 调用 `GET /api/lookup?word={token}` -> 经本地 PostgreSQL `dict_forms -> dict_entries` 词形还原为原形，若命中公共 `words` 表则优先关联其精编荷/英释义，并在底部弹出毛玻璃浮层展示原形、`de/het`、IPA、多词性英文释义列表与发音按钮。
 
 ---
@@ -304,5 +310,5 @@ CREATE INDEX idx_dict_forms_lemma ON dict_forms(lemma);
 
 ## 9. Docker Compose 生产拓扑（`deploy/docker-compose.yml`）
 1. `thoth-db`：`postgres:16-alpine`，挂载 `../data/pgdata:/var/lib/postgresql/data`（相对 `deploy/` 目录基准指向仓库根目录 `data/`）。
-2. `thoth-backend`：多阶段纯 Go 静态二进制镜像（Alpine/Distroless），挂载 `../data/audio:/data/audio`，启动时自动执行嵌入式 SQL Migration 并幂等初始化种子账号。
+2. `thoth-backend`：多阶段纯 Go 静态二进制镜像（Alpine/Distroless），挂载 `../data/audio:/data/audio`，启动时依次执行嵌入式迁移、检查并按需导入默认词书、初始化种子账号和可选演示账号。
 3. `thoth-caddy`：Caddy 2，只读挂载 `../data/audio:/data/audio:ro` 并持久化证书卷；自动为 `${DOMAIN}` 签发/续期 HTTPS，分发前端构建产物与 `/audio/*`（音频不存在返回 404，不回落至 SPA），将 `/api/*` 反代至 `thoth-backend:8080`。

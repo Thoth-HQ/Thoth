@@ -33,7 +33,19 @@ type PackReport struct {
 	Issues     []string
 }
 
+type StarterSeedResult struct {
+	DeckID          int64  `json:"deck_id"`
+	Slug            string `json:"slug"`
+	Skipped         bool   `json:"skipped"`
+	WordsInserted   int64  `json:"words_inserted"`
+	DeckWordsLinked int64  `json:"deck_words_linked"`
+	DictEntries     int64  `json:"dict_entries"`
+	DictForms       int64  `json:"dict_forms"`
+	CorpusSentences int64  `json:"corpus_sentences"`
+}
+
 type Store interface {
+	SeedStarter(ctx context.Context, onlyIfEmpty bool) (StarterSeedResult, error)
 	PublicDecks(context.Context) ([]PublicDeck, error)
 	PackIdentity(context.Context) (string, error)
 	DatabaseCounts(context.Context) (Counts, error)
@@ -115,6 +127,10 @@ func (s *Service) VerifyPacks(ctx context.Context, dir string) (PackReport, erro
 		issues = []string{}
 	}
 	return PackReport{OK: len(issues) == 0, TotalDecks: len(decks), Issues: issues}, nil
+}
+
+func (s *Service) SeedStarter(ctx context.Context) (StarterSeedResult, error) {
+	return s.store.SeedStarter(ctx, false)
 }
 
 // Counts are unavailable before the required tables have been migrated.

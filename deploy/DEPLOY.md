@@ -37,7 +37,9 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
 
-`thoth-db` 和 `thoth-backend` 应为 `healthy`。`thoth-caddy` 应为 `running`，其镜像未定义健康检查，以第 4 节的 HTTPS 请求验证。后端启动时自动迁移数据库并初始化种子账号。词库和配套的 `data/audio/` 文件需单独导入。
+`thoth-db` 和 `thoth-backend` 应为 `healthy`。`thoth-caddy` 应为 `running`，其镜像未定义健康检查，以第 4 节的 HTTPS 请求验证。
+
+后端完成迁移后，若库中没有公共词书，自动导入 **Dutch Essentials**（`dutch-essentials`，100 词）、基础词典和语料，再初始化种子账号与可选演示账号。已有公共词书时跳过导入。单词音频需另行部署至 `data/audio/words/<lemma>.mp3`，内置例句不含音频。
 
 ### 3.1 宿主机已有反向代理（共享 80/443）
 
@@ -97,7 +99,10 @@ docker compose --env-file .env -f deploy/docker-compose.yml restart
 | `user reset-password --email EMAIL` | 重置现有账号密码 |
 | `user list` | 列出账号、角色、创建时间与已学词数 |
 | `packs verify [--packs-dir DIR]` | 核对清单标识、公共词书集合、版本、词数、文件大小与 SHA-256。默认目录为 `PACKS_DIR`，容器内为 `/data/packs` |
+| `db seed-starter` | 在已迁移的数据库中补充 Dutch Essentials，保留已有词条 ID、内容与学习进度，输出词书 ID 和各表写入计数 |
 | `db status` | 列出已应用和待应用的迁移及业务表计数。表结构尚未就绪时计数不可用 |
+
+新增或下架公共词书后，按下文的词包生成命令全量重建并运行 `packs verify`。全量重建在清单写入成功后删除过期的 `<slug>.v<版本>.json` 普通文件，跳过符号链接。指定 `--deck-slug` 时保留旧文件。
 
 创建和重置密码默认使用 `--generate-password`，生成 20 位 URL 安全随机密码，仅在成功时输出一次（JSON 字段 `generated_password`）。`--password-stdin` 从标准输入读取至 EOF，去除末尾 CR/LF，保留空格。两种选项互斥，禁止通过命令行传入明文密码。密码至少 8 个字符，最多 72 字节。
 

@@ -135,3 +135,14 @@ func TestVerifyPacks(t *testing.T) {
 		})
 	}
 }
+
+func (store) SeedStarter(_ context.Context, onlyIfEmpty bool) (applicationadmin.StarterSeedResult, error) {
+	return applicationadmin.StarterSeedResult{Skipped: onlyIfEmpty, DeckID: 42}, nil
+}
+
+func TestSeedStarter(t *testing.T) {
+	result, err := applicationadmin.New(nil, nil, store{}, nil).SeedStarter(t.Context())
+	if err != nil || result.Skipped || result.DeckID != 42 {
+		t.Fatal(result, err)
+	}
+}

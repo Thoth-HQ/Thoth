@@ -127,6 +127,12 @@ def build_packs(conn, directory, requested):
     conn.commit()
     generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     write_atomic(manifest, encode({"generated_at": generated_at, "pack_identity": pack_identity, "packs": packs}))
+    if not requested:
+        active = {pack["path"] for pack in packs}
+        for path in directory.iterdir():
+            if (path.name not in active and re.fullmatch(r"[a-z0-9-]+\.v[0-9]+\.json", path.name)
+                    and not path.is_symlink() and path.is_file()):
+                path.unlink()
 
 
 def main():
