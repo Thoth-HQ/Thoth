@@ -1,0 +1,57 @@
+# Testing & Traceability Guide
+
+> **Related**: [AGENTS.md](../AGENTS.md) · [Architecture](./Architecture.md) · [OpenSpec Baseline](../openspec/specs/) · [Makefile](../Makefile)
+
+This document maps each OpenSpec capability to its primary automated test suites and tracks known coverage gaps. It intentionally stays at the **Capability → Test Suite** level rather than maintaining a per-case matrix.
+
+---
+
+## 1. Local & CI Verification Entrypoints
+
+Run verification through the root [Makefile](../Makefile):
+
+| Command | Scope |
+|---|---|
+| `make lint` | Go formatting, `golangci-lint v2.15`, `CGO_ENABLED=0` build, TypeScript `tsc --noEmit`, Knip, shell syntax, Compose config, `git diff --check` |
+| `make test` | `test-backend` (`go test -race` + `goleak` goroutine leak checks, zero skips allowed), `test-frontend` (Vitest), `test-scripts` (Python unittest) |
+| `make e2e` | Full-stack Playwright smoke tests against PostgreSQL 16 (`frontend/e2e/smoke.spec.ts`) |
+| `make check-all` | `lint` + `test` + `e2e` |
+| `openspec validate --all --strict --no-interactive` | Strict OpenSpec 2.4.2 format validation across `openspec/specs/` and `openspec/changes/` |
+
+### Local vs. CI Coverage Differences
+
+- **CI only** ([.github/workflows/ci.yml](../.github/workflows/ci.yml)): `go vet`, `govulncheck`, Docker image builds, non-root `10001` checks, Caddy config validation, Trivy container scanning, Prometheus `promtool` & Grafana alert smoke tests, isolated `restore_drill.sh` smoke test, and pinned `@fission-ai/openspec@2.4.2` validation.
+- **Local `make test-scripts` vs. CI**: `make test-scripts` runs `test_check_env.py`, `test_build_packs.py`, and `test_import_corpus.py`; CI `deploy-check` currently runs `test_check_env.py`.
+- **On-demand benchmarks**: `make bench` runs `benchmarks/run.sh` (k6 load & idempotency storm, PostgreSQL `EXPLAIN` plans, isolated RTO drill, and 14 adversarial security probes in `benchmarks/security_probe.py`).
+
+---
+
+## 2. Capability → Test Suite Traceability
+
+| Capability Spec | Backend Suites (`backend/internal/`) | Frontend / E2E / Script Suites | Static Coverage |
+|---|---|---|---|
+| [account-access](../openspec/specs/account-access/spec.md) | `domain/account/entity_test.go`, `application/account/service_test.go`, `infra/security/security_test.go`, `infra/persistence/account/{postgres,demo}_test.go`, `interfaces/http/account/handler_test.go`, `interfaces/http/middleware/{auth,ratelimit,demo}_test.go`, `interfaces/http/router/demo_test.go` | `frontend/src/api/client.test.ts`, `frontend/src/pages/pages.test.tsx`, `frontend/e2e/smoke.spec.ts`, `benchmarks/security_probe.py` | Strong |
+| [deck-management](../openspec/specs/deck-management/spec.md) | `domain/study/decks_test.go`, `infra/persistence/study/postgres_test.go`, `interfaces/http/router/router_test.go` | `frontend/src/pages/pages.test.tsx` | Strong |
+| [vocabulary-content](../openspec/specs/vocabulary-content/spec.md) | `db/starter/starter_test.go`, `infra/persistence/admin/starter_test.go`, `interfaces/http/router/starter_test.go` | `scripts/test_build_packs.py` | Moderate (ETL scripts lack unit tests) |
+| [word-learning](../openspec/specs/word-learning/spec.md) | `domain/study/rules_test.go`, `application/study/service_test.go`, `infra/persistence/study/postgres_test.go`, `interfaces/http/router/router_test.go` | `frontend/src/session/{learnMachine,learnCheckpoint,localStudy}.test.ts`, `frontend/src/pages/study.test.tsx`, `frontend/e2e/smoke.spec.ts` | Strong |
+| [spaced-review](../openspec/specs/spaced-review/spec.md) | `domain/srs/engine_test.go`, `domain/study/rules_test.go`, `infra/persistence/study/postgres_test.go`, `interfaces/http/router/router_test.go` | `frontend/src/pages/study.test.tsx`, `frontend/e2e/smoke.spec.ts`, `benchmarks/k6/idempotency_storm.js` | Strong |
+| [study-progress](../openspec/specs/study-progress/spec.md) | `domain/study/rules_test.go`, `infra/persistence/study/{postgres,boosters}_test.go`, `interfaces/http/router/{router,boosters}_test.go` | `frontend/src/pages/pages.test.tsx`, `frontend/e2e/smoke.spec.ts` | Strong |
+| [dictionary](../openspec/specs/dictionary/spec.md) | `domain/dictionary/entity_test.go`, `application/dictionary/service_test.go`, `infra/tts/tts_test.go`, `infra/persistence/dictionary/postgres_test.go`, `interfaces/http/dictionary/handler_test.go` | `frontend/src/session/tokenize.test.ts`, `frontend/src/components/lookupExport.test.tsx`, `frontend/e2e/smoke.spec.ts` | Strong |
+| [corpus](../openspec/specs/corpus/spec.md) | `domain/corpus/entity_test.go`, `application/corpus/service_test.go`, `infra/persistence/corpus/postgres_test.go`, `interfaces/http/router/corpus_test.go` | `frontend/src/components/corpus.test.tsx`, `scripts/test_import_corpus.py`, `frontend/e2e/smoke.spec.ts` | Strong |
+| [targeted-practice](../openspec/specs/targeted-practice/spec.md) | `domain/study/{boosters,cloze,mistakes}_test.go`, `application/study/mistakes_test.go`, `infra/persistence/study/{boosters,mistakes}_test.go`, `interfaces/http/router/{boosters,mistakes}_test.go` | `frontend/src/components/{DrillSession,DrillCloze,DrillTokenOrder}.test.tsx`, `frontend/src/pages/{articleSprint,spelling,verbPractice,cloze,grammar,audioWalk,mistakes}.test.tsx`, `frontend/src/session/{articleRules,spelling,verbDrill,cloze,grammar,audioWalk,practice,timer}.test.ts`, `frontend/e2e/smoke.spec.ts` | Strong |
+| [personal-library](../openspec/specs/personal-library/spec.md) | `domain/study/{boosters,export}_test.go`, `application/study/export_test.go`, `infra/persistence/study/{boosters,export}_test.go`, `interfaces/http/router/boosters_test.go` | `frontend/src/session/{extrasStore,exportData}.test.ts`, `frontend/src/components/lookupExport.test.tsx` | Strong |
+| [photo-capture](../openspec/specs/photo-capture/spec.md) | `domain/capture/capture_test.go`, `application/capture/service_test.go`, `infra/capture/{images,vision}_test.go`, `infra/persistence/capture/postgres_test.go` | `frontend/src/session/captureMedia.test.ts`, `frontend/src/components/capture.test.tsx`, `benchmarks/security_probe.py` | Gap (missing HTTP handler & E2E tests) |
+| [content-sync](../openspec/specs/content-sync/spec.md) | `infra/persistence/study/postgres_test.go`, `interfaces/http/router/router_test.go` | `frontend/src/session/{packStore,localStudy,cache}.test.ts`, `frontend/dev/pwa.test.ts`, `scripts/test_build_packs.py` | Moderate (no offline browser E2E) |
+| [study-experience](../openspec/specs/study-experience/spec.md) | `infra/persistence/study/boosters_test.go`, `interfaces/http/router/boosters_test.go` | `frontend/src/features/registry.test.ts`, `frontend/src/audio/player.test.ts`, `frontend/src/session/{preferences,preferencesSync}.test.ts`, `frontend/src/components/ErrorBoundary.test.tsx`, `frontend/dev/{pwa,audio}.test.ts`, `frontend/e2e/smoke.spec.ts` | Moderate (no Safari standalone CI) |
+
+> **Infrastructure & Ops Suites**: `cmd/server/main_test.go`, `application/admin/service_test.go`, `infra/{config,database,logging,metrics}/*_test.go`, `infra/persistence/admin/postgres_test.go`, `interfaces/cli/admin_test.go`, `interfaces/http/router/{logging,metrics}_test.go`, `interfaces/http/middleware/logging_test.go`, 34 package-level `leak_test.go` files (`goleak`), `deploy/monitoring/prometheus/alerts_test.yml`, `deploy/restore_drill.sh`, and `scripts/test_check_env.py`.
+
+---
+
+## 3. Known Coverage Gaps
+
+1. **Photo Capture HTTP & E2E**: `interfaces/http/capture/` lacks dedicated HTTP handler/router integration tests and Playwright E2E coverage (partial coverage via `benchmarks/security_probe.py`).
+2. **Offline & PWA Browser E2E**: `packStore` and `localStudy` are unit-tested in jsdom, but Playwright does not yet test offline network transitions, Service Worker isolation, or cross-account logout cache cleanup.
+3. **iOS Safari Standalone Verification**: Playwright runs Chromium; real iOS Safari standalone viewport (`100dvh`), audio unlock, and storage eviction require manual device testing.
+4. **Offline Python ETL**: `scripts/import_anki.py`, `enrich_words.py`, `build_dict.py`, `generate_tts.py`, and `sync_public.sh` have no automated unit/fixture tests, and CI does not yet run `test_build_packs.py` or `test_import_corpus.py`.
+5. **Phase 5 Regression Priorities**: When implementing Phase 5 OpenSpec Changes, add targeted tests for standalone Demo identity/hourly reset, mandatory `Idempotency-Key` + 7-day TTL, Learn deck-switch session invalidation, Review schedule-version `409` conflicts, sparse distractor degradation, device-local 7-day Capture history, and Dutch TTS fallback.

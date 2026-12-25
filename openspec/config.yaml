@@ -1,0 +1,32 @@
+schema: spec-driven
+skillsScope: project
+
+# OpenSpec CLI baseline: 2.4.2
+context: |
+  Write all OpenSpec artifacts in concise, objective, technical English.
+  Strictly distinguish As-Is system behavior from Planned changes: never write unimplemented capabilities as current SHALL requirements, and never codify suspected bugs as baseline behavior.
+  Respect single-host 2C4G operational constraints: do not introduce external message queues, microservices, in-process event buses, implicit FIRe credit propagation, or YAML course DSLs.
+  Keep artifacts self-contained for public contributors; never link to gitignored local directories or private audit/planning drafts.
+
+rules:
+  proposal:
+    - State the change scope, motivation, and explicit Non-goals.
+    - Reference affected capabilities and relevant ADRs in docs/decisions/.
+  specs:
+    - Organize requirements by user-visible capability using observable Requirement and Scenario blocks.
+    - Cover authorization boundaries, failure/conflict responses, idempotency, and edge cases explicitly.
+  design:
+    - For write paths or schema changes, document transaction boundaries, lock order, idempotency, backward compatibility, and backup/restore impact.
+    - Cite existing ADRs for unchanged boundaries, and note when a new or updated ADR is required.
+  tasks:
+    - Break work into atomic, testable tasks and attach concrete verification commands (e.g., make lint, make test, make e2e).
+
+operations:
+  apply:
+    guidance:
+      - Run the relevant Makefile verification targets and report exact commands, results, and any unverified areas.
+      - Update docs/Architecture.md, docs/testing.md, deploy/DEPLOY.md, or docs/decisions/ when module boundaries, test suites, operations, or architectural decisions change.
+  archive:
+    guidance:
+      - Verify delta specs match main specs and that affected ADR statuses and superseding links are updated.
+      - Once baseline specs exist, run `openspec validate --all --strict --no-interactive` before finalizing the archive.

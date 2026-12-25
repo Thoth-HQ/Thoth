@@ -112,9 +112,11 @@ Reproduce the run from the repository root with `./benchmarks/run.sh --out-dir /
 
 ## Operations & documentation
 
+- [Behavioral specifications](openspec/specs/) define the OpenSpec baseline across 13 product capabilities.
+- [Architecture](docs/Architecture.md) describes module boundaries, data ownership, transactions, and lock orders.
+- [Architecture decision records](docs/decisions/README.md) document long-term technical trade-offs and boundaries.
+- [Testing & traceability](docs/testing.md) maps capabilities to test suites and tracks known coverage gaps.
 - [Deployment and recovery](deploy/DEPLOY.md) covers configuration, backups, restore drills, rollback, and monitoring.
-- [Architecture](docs/Architecture.md) describes module boundaries, transactions, and indexes.
-- [Product and API specification](docs/SPEC.md) defines learning rules, endpoints, and the database schema.
 - [Benchmark results](benchmarks/RESULTS.md) include the dataset, query plans, load tests, and security checks.
 
 ## Content & licensing

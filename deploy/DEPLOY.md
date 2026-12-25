@@ -1,59 +1,59 @@
-# Thoth 生产部署与恢复
+# Thoth Production Deployment & Recovery Guide
 
-## 1. 前置条件
+## 1. Prerequisites
 
-- Ubuntu，2 vCPU、4 GB 内存、50 GB 存储。安装 Docker Engine、Compose v2、Bash、flock、OpenSSL、curl 和 cron。命令工作目录为仓库根目录。
-- `DOMAIN` 的 DNS A 记录指向公网 IPv4，启用 IPv6 时配置可达的 AAAA 记录。防火墙放行入站 TCP 80/443 和 UDP 443。
+- Ubuntu host with 2 vCPU, 4 GB RAM, and 50 GB storage. Install Docker Engine, Compose v2, Bash, `flock`, OpenSSL, `curl`, and `cron`. Run all commands from the repository root.
+- Point the DNS `A` record for `DOMAIN` to the server's public IPv4 address (and configure `AAAA` if IPv6 is enabled). Open inbound TCP `80`/`443` and UDP `443`.
 
-## 2. 环境配置
+## 2. Environment Configuration
 
-首次创建配置文件，保留已有配置。
+Create `.env` on first setup without overwriting an existing file:
 
 ```bash
 cp -n .env.example .env
 chmod 600 .env
 ```
 
-- `POSTGRES_USER`、`POSTGRES_DB` 使用单行字面值，默认均为 `thoth`。替换 `POSTGRES_PASSWORD` 占位值。已有数据目录不会随环境变量变更重置账号或密码。
-- 容器内数据库地址为 `thoth-db:5432`。密码包含 URL 保留字符时，保留原始密码，另设 `DOCKER_DATABASE_URL=postgres://<user>:<encoded-password>@thoth-db:5432/<db>?sslmode=disable`，对密码部分做百分号编码。宿主机的 `DATABASE_URL` 和 `POSTGRES_PORT` 不控制生产容器连接。
-- 用 `openssl rand -hex 32` 生成独立的 `JWT_SECRET`。禁止记录密钥或提交 `.env`。
-- `LOG_LEVEL` 支持 `debug`、`info`（默认）、`warn` 和 `error`。`LOG_FORMAT` 支持 `json`（默认）和 `text`。服务日志写入标准输出。服务端为每次请求生成 24 位十六进制 `request_id`，通过响应头 `X-Request-Id` 返回。5xx 记录 `error_kind` 和可用的 `sqlstate`。401、403、429 和限流事件的 `client_ip` 仅保留在 VPS 日志。成功的健康检查和原始请求错误仅在 `debug` 级别记录。
-- `ALLOW_REGISTRATION=false` 关闭公开注册。`SEED_ADMIN_EMAIL` 和 `SEED_ADMIN_PASSWORD` 设置初始管理员邮箱和强密码，启动时不覆盖已有密码。
-- `DOMAIN` 填写完整域名，不含协议和路径。按需配置 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`，缺少密钥时停用在线语音合成。
-- 拍照增强仅使用 `VISION_API_KEY`，留空时关闭。按需配置 `VISION_BASE_URL`、`VISION_MODEL`。`CAPTURE_DAILY_LIMIT` 默认 20，调用前计费，失败不返还额度。`CAPTURE_MAX_PER_USER` 限制每个账号保存的照片数，默认 500，允许 1 至 10000。
-- Compose 内部后端启用 `TRUST_CADDY`，仅读取 Caddy 覆盖的 `X-Real-IP`。后端端口禁止直接对外开放。独立运行且直接接收客户端请求时保持默认关闭。
+- `POSTGRES_USER` and `POSTGRES_DB` must be single-line literals (default `thoth`). Replace the placeholder `POSTGRES_PASSWORD`. Changing environment variables does not reset credentials in an existing `data/pgdata` directory.
+- Inside Compose, the database address is `thoth-db:5432`. If the password contains URL-reserved characters, keep the raw password in `POSTGRES_PASSWORD` and set `DOCKER_DATABASE_URL=postgres://<user>:<encoded-password>@thoth-db:5432/<db>?sslmode=disable` with a percent-encoded password. Host `DATABASE_URL` and `POSTGRES_PORT` do not control production container connections.
+- Generate an independent `JWT_SECRET` using `openssl rand -hex 32`. Never log secrets or commit `.env`.
+- `LOG_LEVEL` supports `debug`, `info` (default), `warn`, and `error`. `LOG_FORMAT` supports `json` (default) and `text`. Logs write to stdout. Every HTTP request receives a 24-hex-character `request_id` returned via `X-Request-Id`. 5xx errors log `error_kind` and available `sqlstate`. `client_ip` on 401/403/429 and rate-limit events stays in VPS logs only. Successful health checks and raw request errors log at `debug`.
+- Keep `ALLOW_REGISTRATION=false` for closed registration. Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the initial admin account (startup never overwrites an existing password).
+- Set `DOMAIN` to the bare hostname without scheme or path. Optionally configure `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (online lookup TTS is disabled when omitted).
+- Optional cloud Vision enhancement uses `VISION_API_KEY` (disabled when empty), with optional `VISION_BASE_URL` and `VISION_MODEL`. `CAPTURE_DAILY_LIMIT` defaults to 20 (deducted before the upstream call; failed calls are not refunded). `CAPTURE_MAX_PER_USER` caps stored captures per account (default 500, range 1–10000).
+- Inside Compose, the backend sets `TRUST_CADDY=true` to read only the `X-Real-IP` header set by Caddy. Never expose the backend port directly to the public internet. Keep `TRUST_CADDY` disabled when running standalone directly facing clients.
 
-## 3. 首次部署
+## 3. Initial Deployment
 
-`thoth-backend` 以非 root 用户 `10001:10001` 运行，启用 `read_only: true`（仅挂载 `/tmp` tmpfs）、`cap_drop: [ALL]` 与 `no-new-privileges:true`；`thoth-caddy` 启用 `no-new-privileges:true`。首次启动前确保可写卷目录属主为 `10001:10001`（若无宿主机 `sudo`，可用临时容器调整属主）：
+`thoth-backend` runs as non-root `10001:10001` with `read_only: true` (`/tmp` mounted as `tmpfs`), `cap_drop: [ALL]`, and `no-new-privileges:true`; `thoth-caddy` also enforces `no-new-privileges:true`. Ensure writable bind mounts are owned by `10001:10001` before starting (use a temporary container if host `sudo` is unavailable):
 
 ```bash
 mkdir -p data/pgdata data/audio/lookup data/backups data/captures data/packs
 chown -R 10001:10001 data/captures data/audio/lookup && chmod 0700 data/captures && chmod 0755 data/audio/lookup
-# 或通过临时容器设置（免宿主机 sudo）：
+# Or via a temporary container without host sudo:
 # docker run --rm --user 0:0 -v "$PWD/data/captures:/data/captures" -v "$PWD/data/audio:/data/audio" alpine:3.24 \
 #   sh -ec 'mkdir -p /data/audio/lookup && chmod 0700 /data/captures && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/captures /data/audio/lookup'
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
 
-`thoth-db` 和 `thoth-backend` 应为 `healthy`。`thoth-caddy` 应为 `running`，其镜像未定义健康检查，以第 4 节的 HTTPS 请求验证。
+`thoth-db` and `thoth-backend` should report `healthy`, and `thoth-caddy` should be `running` (verify HTTPS via Section 4).
 
-后端完成迁移后，若库中没有公共词书，自动导入 **Dutch Essentials**（`dutch-essentials`，100 词）、基础词典和语料，再初始化种子账号与可选演示账号。已有公共词书时跳过导入。单词音频需另行部署至 `data/audio/words/<lemma>.mp3`，内置例句不含音频。
+After applying embedded migrations, if no public deck exists, the backend automatically seeds **Dutch Essentials** (`dutch-essentials`, 100 words), starter dictionary entries, and curated corpus sentences, then initializes the seed admin and optional demo account. Existing public catalogs skip auto-seeding. Word audio files are deployed separately under `data/audio/words/<lemma>.mp3`; built-in starter examples have no bundled audio.
 
-### 3.1 宿主机已有反向代理（共享 80/443）
+### 3.1 Host Shared Reverse Proxy (Ports 80/443 Already in Use)
 
-当宿主机 `80`/`443` 端口已由现有反向代理占用时（需 Docker Compose v2.24.4 及以上版本），启动命令追加 `-f deploy/docker-compose.proxy.yml`：
+When the host already terminates TLS on ports 80/443 (requires Docker Compose v2.24.4+), append `-f deploy/docker-compose.proxy.yml`:
 
-- 该覆盖文件将 `thoth-caddy` 的 `DOMAIN` 覆盖为 `:80` 并覆盖端口映射，使其仅监听 `127.0.0.1:${THOTH_HTTP_PORT:-8088}:80`（`thoth-db` 与 `thoth-backend` 本身不暴露宿主机端口）。
-- 在 `.env` 中将 `TRUSTED_PROXY_CIDR` 设为容器实际看到的宿主机代理地址（单个 IPv4 地址使用 `/32`），使限流区分真实客户端。不得信任任意来源。直接对外提供 HTTPS 的部署保留默认值。
-- 首次部署与升级均需加载覆盖文件。
+- Overrides `thoth-caddy` `DOMAIN` to `:80` and binds only `127.0.0.1:${THOTH_HTTP_PORT:-8088}:80` (`thoth-db` and `thoth-backend` publish no host ports).
+- Set `TRUSTED_PROXY_CIDR` in `.env` to the exact proxy IP seen by the container (use `/32` for a single IPv4) so rate limits see real client IPs. Never trust arbitrary ranges. Keep the default for direct HTTPS deployments.
+- Include the proxy overlay on both initial deploy and upgrades.
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml up -d --build
 ```
 
-在宿主机 `/etc/caddy/Caddyfile` 中添加站点反代配置（以 `example.com` 为例）：
+Example host `/etc/caddy/Caddyfile` entry:
 
 ```caddy
 example.com {
@@ -61,17 +61,17 @@ example.com {
 }
 ```
 
-确认域名 DNS 解析生效后，校验并重载宿主机 Caddy 配置：
+Validate and reload host Caddy after DNS resolves:
 
 ```bash
 caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 ```
 
-`deploy/backup.sh` 仍直接操作同一 Compose 项目（`deploy`）中的 `thoth-db`，无需额外参数。
+`deploy/backup.sh` continues to target `thoth-db` in the same Compose project (`deploy`) without extra flags.
 
-## 4. 验证清单
+## 4. Verification Checklist
 
-将当前 Shell 的 `DOMAIN` 设为部署域名，`AUDIO_PATH` 设为已存在的 `/audio/words/…mp3` 路径。
+Set `DOMAIN` and an existing `AUDIO_PATH` (e.g., `/audio/words/...mp3`) in your shell:
 
 ```bash
 curl -fsSI "https://$DOMAIN/"
@@ -80,45 +80,45 @@ curl -sS -D - -o /dev/null --range 0-1 "https://$DOMAIN$AUDIO_PATH"
 curl -sS -D - -o /dev/null "https://$DOMAIN/audio/__missing__.mp3"
 ```
 
-- [ ] Caddy 自动签发的 HTTPS 证书可信且域名匹配。首页和 `GET /api/health` 返回 200，服务及数据库状态正常，`allow_registration` 与配置一致。
-- [ ] 音频范围请求返回 206 和 `Content-Range`，缺失文件返回 404。
-- [ ] iOS Safari 和 Android Chrome 添加到主屏幕后，从图标启动进入独立窗口，无浏览器地址栏。
-- [ ] 用测试账号完成一次学习并记录已学词条。执行下列重启命令，服务恢复后重新登录同一账号，核对已学词条和进度，确认 `users` 与 `user_progress` 持久化。
+- [ ] Caddy's automatic HTTPS certificate is trusted and matches `DOMAIN`; `/` and `GET /api/health` return `200` with healthy service/DB status and expected `allow_registration`.
+- [ ] Audio range request returns `206 Partial Content` with `Content-Range`; missing audio returns `404`.
+- [ ] Adding to Home Screen on iOS Safari and Android Chrome launches standalone without browser chrome.
+- [ ] Complete a learning step with a test account, restart containers, sign back in, and confirm `users` and `user_progress` persist:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml restart
 ```
 
-### 4.1 管理命令
+### 4.1 Admin CLI
 
-`thoth-server admin` 仅要求 `DATABASE_URL`，不执行迁移或种子账号初始化。容器内命令前缀为 `docker compose -f deploy/docker-compose.yml exec -T thoth-backend thoth-server admin`。所有命令支持 `--json`，结果写入标准输出，日志和错误写入标准错误。成功退出码为 0，运行或校验失败为 1，参数错误为 2。
+`thoth-server admin` requires only `DATABASE_URL` and does not run migrations or startup seeding. Inside Compose, prefix commands with `docker compose -f deploy/docker-compose.yml exec -T thoth-backend thoth-server admin`. All subcommands support `--json` (stdout for results, stderr for logs/errors; exit codes: `0` success, `1` runtime/validation failure, `2` invalid arguments).
 
-| 子命令 | 行为 |
+| Subcommand | Behavior |
 |---|---|
-| `user create --email EMAIL [--name NAME] [--role ROLE]` | 创建账号，角色支持 `user`（默认）和 `admin` |
-| `user reset-password --email EMAIL` | 重置现有账号密码 |
-| `user list` | 列出账号、角色、创建时间与已学词数 |
-| `packs verify [--packs-dir DIR]` | 核对清单标识、公共词书集合、版本、词数、文件大小与 SHA-256。默认目录为 `PACKS_DIR`，容器内为 `/data/packs` |
-| `db seed-starter` | 在已迁移的数据库中补充 Dutch Essentials，保留已有词条 ID、内容与学习进度，输出词书 ID 和各表写入计数 |
-| `db status` | 列出已应用和待应用的迁移及业务表计数。表结构尚未就绪时计数不可用 |
+| `user create --email EMAIL [--name NAME] [--role ROLE]` | Create an account (`user` default, or `admin`) |
+| `user reset-password --email EMAIL` | Reset an existing account's password |
+| `user list` | List accounts, roles, creation timestamps, and learned word counts |
+| `packs verify [--packs-dir DIR]` | Verify manifest metadata, public deck set, versions, word counts, file sizes, and SHA-256 hashes (default `PACKS_DIR`, `/data/packs` in container) |
+| `db seed-starter` | Add missing Dutch Essentials content to a migrated database while preserving existing `words.id`, definitions, and user progress |
+| `db status` | List applied/pending migrations and table row counts |
 
-新增或下架公共词书后，按下文的词包生成命令全量重建并运行 `packs verify`。全量重建在清单写入成功后删除过期的 `<slug>.v<版本>.json` 普通文件，跳过符号链接。指定 `--deck-slug` 时保留旧文件。
+After adding or removing public decks, rebuild all static packs and run `packs verify`. Full rebuilds delete stale `<slug>.v<version>.json` regular files (skipping symlinks) after updating `manifest.json`; `--deck-slug` keeps older files.
 
-创建和重置密码默认使用 `--generate-password`，生成 20 位 URL 安全随机密码，仅在成功时输出一次（JSON 字段 `generated_password`）。`--password-stdin` 从标准输入读取至 EOF，去除末尾 CR/LF，保留空格。两种选项互斥，禁止通过命令行传入明文密码。密码至少 8 个字符，最多 72 字节。
+`user create` and `user reset-password` default to `--generate-password` (20-char URL-safe random password printed once on success, JSON field `generated_password`). `--password-stdin` reads until EOF, stripping trailing CR/LF while preserving spaces. Both flags are mutually exclusive; plaintext password flags are forbidden. Passwords must be 8 characters to 72 bytes.
 
-## 5. 备份、恢复与定时任务
+## 5. Backup, Restore & Scheduled Jobs
 
-`deploy/backup.sh` 生成权限为 `0600` 的 `data/backups/thoth_YYYYMMDD_HHMMSS.dump`。脚本检查非空和归档目录可读性，原子发布后按 `-mtime +14` 清理旧归档。`KEEP_DAYS` 可设为正整数。可覆盖 `BACKUP_DIR`、`ENV_FILE`、`COMPOSE_FILE`、`SERVICE`，使用自定义 Compose 项目名时设置相同的 `PROJECT_NAME`。
+`deploy/backup.sh` creates `0600` dumps at `data/backups/thoth_YYYYMMDD_HHMMSS.dump`, verifies non-empty archive readability via `pg_restore --list`, publishes atomically, and prunes archives older than `KEEP_DAYS` (default `14`). Override `BACKUP_DIR`, `ENV_FILE`, `COMPOSE_FILE`, `SERVICE`, or `PROJECT_NAME` as needed.
 
-部署账号需有 Docker 权限。以下 crontab 每日按主机时间 03:15 执行，仓库路径示例为 `/opt/thoth`。
+Example daily cron at 03:15 host time (for `/opt/thoth`):
 
 ```cron
 15 3 * * * /opt/thoth/deploy/backup.sh
 ```
 
-当 `data/captures/` 非空时，脚本同时生成同时间戳的 `thoth_captures_YYYYMMDD_HHMMSS.tar.gz`，以 `captures/` 为归档根目录。归档经 `tar -tzf` 验证后原子发布，与数据库备份使用相同保留期。数据库快照与文件打包并非原子操作，严格一致的备份需暂停写入。两份归档、`data/audio/` 和 `.env` 分别加密异地保存，定期在隔离环境试恢复。
+When `data/captures/` is non-empty, the script also creates a matching `thoth_captures_YYYYMMDD_HHMMSS.tar.gz` (root `captures/`), verified via `tar -tzf`, with the same retention window. Database dump and file archiving are not mutually atomic; pause writes for strict cross-store consistency. Store both archives, `data/audio/`, and `.env` encrypted offsite and test restores periodically in isolation.
 
-**恢复会替换目标数据库及对应的照片目录。** 确认目标库、可信归档、配套音频版本及对应软件版本，暂停其他写入，将待恢复归档置于清理目录之外。以下命令在维护窗口内停止后端，另存当前库，在干净的临时库（`${POSTGRES_DB}_restore`）中以单事务完成恢复后再切换库名（避免原地 `--clean` 被旧版本尚未包含的外键表阻塞），并恢复配套照片归档；如需回退到迁移前的历史备份，启动后端前先将后端镜像回退到与该迁移版本匹配的版本。切换失败时保持后端停止，排查并清理临时库后重试。
+**Restoring replaces the target database and captures directory.** Verify the dump, matching software/migration version, and audio assets, pause writes, and place the dump outside pruned directories. The following procedure stops `thoth-backend`, takes a pre-restore backup, restores into a clean `${POSTGRES_DB}_restore` database in a single transaction, swaps database names atomically, and restores captures:
 
 ```bash
 (
@@ -163,88 +163,87 @@ SQL
 )
 ```
 
-**每次恢复数据库后，必须在恢复流量前轮换 `JWT_SECRET`。** 使用新的独立随机值更新部署密钥，重建后端容器，使恢复前签发的令牌全部失效。仅重启既有容器不会重新加载密钥。恢复库含照片记录但缺少对应归档时，保持后端停止，补齐文件后再重建。
+**Rotate `JWT_SECRET` before restoring traffic after every database restore.** Update `.env` with a fresh random secret and force-recreate the backend container so pre-restore tokens are invalidated (a simple restart does not reload `.env`):
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate thoth-backend
 ```
 
-恢复后按第 4 节复核登录、学习进度、照片及音频。验证完成后再删除保留库 `${POSTGRES_DB}_prev`，并按备份保留策略清理 `data/restore.*/previous`（包含历史归档生成的照片文件，必要时以宿主机清理命令或容器权限移除）。
+Re-run Section 4 checks after recovery, then drop `${POSTGRES_DB}_prev` and prune `data/restore.*/previous`.
 
-### 5.1 公共词包
+### 5.1 Public Deck Packs
 
-词包引用数据库中的词书 ID 和词条 ID。使用 `scripts/sync_public.sh --sync-remote` 时，源库与目标库的 ID 或词书版本不一致会跳过词包传输。**恢复、迁移或同步后只要 ID 不一致，必须连接目标数据库重新生成全部词包。** 在可访问目标库且已安装 psycopg 的环境中，通过环境变量注入目标库 `DATABASE_URL`，将产物写入目标部署挂载的目录。
+Static packs reference database `deck_id` and `word_id` values. `scripts/sync_public.sh --sync-remote` skips pack transfer if source and target IDs or versions differ. **After any restore, migration, or sync with differing IDs, rebuild packs directly against the target database:**
 
 ```bash
 python3 scripts/build_packs.py --output-dir data/packs
 ```
 
-核对 `manifest.json` 中的 `deck_id`、`content_version` 与目标库一致。
+Verify `manifest.json` `deck_id` and `content_version` entries match the target database.
 
-### 5.2 异地加密备份（可选）
+### 5.2 Offsite Encrypted Backups (Optional)
 
-`deploy/backup.sh` 默认仅写入本地 `data/backups/`。在 `.env` 或环境变量中设置 `BACKUP_OFFSITE_REMOTE` 后（例如基于 Cloudflare R2 或 Backblaze B2 配置的 `rclone` `crypt` 远端 `thoth-crypt:backups`），本地归档校验完成后会自动上传数据库 `.dump` 与当次生成的照片 `.tar.gz`，并按 `BACKUP_OFFSITE_KEEP_DAYS`（默认同 `KEEP_DAYS`）仅清理匹配 `thoth_*.dump` 与 `thoth_captures_*.tar.gz` 的过期远端文件。可通过 `RCLONE_CONFIG` 指定配置文件路径。
+Setting `BACKUP_OFFSITE_REMOTE` (e.g., an `rclone` `crypt` remote such as `thoth-crypt:backups` backed by Cloudflare R2 or Backblaze B2) uploads verified `.dump` and `.tar.gz` archives automatically and prunes expired remote files matching `thoth_*.dump` / `thoth_captures_*.tar.gz` after `BACKUP_OFFSITE_KEEP_DAYS` (defaults to `KEEP_DAYS`). Set `RCLONE_CONFIG` if using a custom config path. When `METRICS_DIR` is enabled, `thoth_backup.prom` also emits `thoth_backup_offsite_last_success_timestamp_seconds` and `thoth_backup_offsite_duration_seconds`.
 
-启用异地同步且写入 `METRICS_DIR` 时，`thoth_backup.prom` 额外输出 `thoth_backup_offsite_last_success_timestamp_seconds` 与 `thoth_backup_offsite_duration_seconds`。
+### 5.3 Isolated Restore Drill & RTO Verification
 
-### 5.3 隔离恢复演练与 RTO 验证
-
-`deploy/restore_drill.sh` 在 `--network none` 的临时 PostgreSQL 16 容器中验证备份可恢复性与端到端耗时（RTO），不接触宿主机数据库或 `.env`，退出时自动清理容器与临时目录：
+`deploy/restore_drill.sh` verifies dump recoverability and measures end-to-end RTO inside an isolated `--network none` PostgreSQL 16 container without touching the host database or `.env`, cleaning up automatically on exit:
 
 ```bash
 deploy/restore_drill.sh --dump data/backups/thoth_YYYYMMDD_HHMMSS.dump --min-users 1 --min-words 20
 deploy/restore_drill.sh --json --metrics-dir data/metrics
 ```
 
-脚本按顺序执行：`pg_restore --list`、`pg_restore --single-transaction --no-owner --no-privileges`、17 张核心表存在性校验、`NOT convalidated` 约束归零校验、已验证外键计数（≥15）及关键表行数统计；若存在同时间戳 `thoth_captures_*.tar.gz`，则解压并逐条核对 `user_captures` 记录对应的非空文件。数据库存在非空 `image_path` 但缺少照片归档时会失败（可通过 `--allow-missing-captures` 显式放行）。支持 `--captures`、`--postgres-image` 与 `--json`；指定 `--metrics-dir` 时原子写入 `thoth_restore_drill.prom`（`thoth_restore_drill_last_success_timestamp_seconds`、`thoth_restore_drill_rto_seconds`、`thoth_restore_drill_dump_bytes`）。
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (24 business tables + `schema_migrations` across migrations `001`–`009`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 33 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
-## 6. 升级
+## 6. Upgrades
 
-升级前执行 `deploy/backup.sh`，记录当前版本。源码部署和镜像部署均须同步本版本的 `deploy/docker-compose.yml`、`deploy/backup.sh`、`deploy/restore_drill.sh`、`deploy/remote_deploy.sh` 与 `scripts/sync_public.sh`，执行 `mkdir -p data/captures data/audio/lookup data/packs`，确认后端挂载照片目录。首次切换至非 root `10001:10001` 运行前，必须迁移既有 `data/captures` 与 `data/audio/lookup` 属主至 `10001:10001`（自动部署会在 `deploy/remote_deploy.sh` 中执行该预检；手动升级按第 3 节命令执行）。镜像更新不会替换宿主机上的编排文件。更新源码后本地重建。
+Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/captures` and `data/audio/lookup` are owned by `10001:10001`.
+
+Source build upgrade:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 ```
 
-使用 GHCR 预构建镜像时，在 `.env` 中将 `THOTH_BACKEND_IMAGE` 与 `THOTH_WEB_IMAGE` 设为同一版本的完整镜像引用。私有镜像需先完成 GHCR 登录。
+GHCR prebuilt image upgrade (set matching `THOTH_BACKEND_IMAGE` and `THOTH_WEB_IMAGE` tags in `.env`):
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml pull &&
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --no-build
 ```
 
-保留 `data/pgdata/`、`data/audio/`、`data/captures/`、`data/packs/` 和 Caddy 证书卷。宿主机共享反向代理部署时，在上述 `pull` 与 `up` 命令中保留 `-f deploy/docker-compose.proxy.yml`。升级后重复第 4 节验证。
+Preserve `data/pgdata/`, `data/audio/`, `data/captures/`, `data/packs/`, and the Caddy certificate volume. Keep `-f deploy/docker-compose.proxy.yml` when using a shared host proxy. Repeat Section 4 verification after upgrading.
 
-## 7. CI/CD 自动构建与发布
+## 7. CI/CD Build & Automated Deployment
 
-### 7.1 触发条件与镜像
+### 7.1 Workflows & Images
 
-- `.github/workflows/ci.yml` 在面向 `master` 的 PR、推送至 `master` 和手动运行时执行 Go 编译、静态检查、数据库集成与竞态测试、前端类型检查、测试、PWA 构建及 Compose、镜像与 Caddy 配置校验。
-- `.github/workflows/deploy.yml` 仅在 `master` **推送**的 CI 成功后自动构建该次 CI 的提交。PR 和手动运行的 CI 不触发发布。推送 `v*` 标签或手动运行 Deploy 可独立触发发布。
-- 构建产物为 `ghcr.io/<owner>/thoth-backend` 和 `ghcr.io/<owner>/thoth-web`（小写所有者，`linux/amd64`）。默认部署 `sha-<提交 SHA 前 12 位>`。构建 `master` 时同时发布 `latest`，推送版本标签时同时发布同名标签。手动运行时留空 `image_tag` 构建所选提交，填写已有标签时跳过构建和推送。
+- `.github/workflows/ci.yml` runs on PRs to `master`, pushes to `master`, and manual dispatch:
+  - **backend**: `CGO_ENABLED=0 go build`, `go vet`, `golangci-lint v2.15`, `govulncheck`, and `go test -race` with `goleak` leak checks (zero skipped tests allowed).
+  - **frontend**: `tsc --noEmit`, `knip`, Vitest, Vite build, PWA artifact checks, and pinned OpenSpec (`@fission-ai/openspec@2.4.2`) strict validation.
+  - **deploy-check**: Compose hardening & overlay checks, Prometheus `promtool` config/alert rule tests, Grafana alert provisioning smoke test, shell syntax checks, `test_check_env.py`, backend/web image builds, non-root `10001` verification, Caddy config validation, Trivy vulnerability scans, and isolated `restore_drill.sh` smoke test.
+  - **e2e**: Full-stack Playwright Chromium smoke tests against PostgreSQL 16.
+- `.github/workflows/deploy.yml` triggers automatically only after CI succeeds on a `master` push, or manually / on `v*` tags. It publishes `ghcr.io/<owner>/thoth-backend` and `ghcr.io/<owner>/thoth-web` (`linux/amd64`) tagged `sha-<12-char-sha>` (plus `latest` on `master` or the version tag).
 
-### 7.2 部署配置
+### 7.2 GitHub Actions Configuration
 
-VPS 按第 1–3 节完成初始化。部署账号需有 Docker 权限、部署目录写权限及 `.env` 读取权限。Compose 文件由 VPS 保管，变更时需单独更新。仓库的 `GITHUB_TOKEN` 需对两个 GHCR 包有写权限。
+Configure the following under **Settings → Secrets and variables → Actions**:
 
-GitHub 仓库 **Settings → Secrets and variables → Actions** 配置如下。
-
-| 类型 | 名称 | 必填 | 用途或默认值 |
+| Kind | Name | Required | Purpose / Default |
 |---|---|---|---|
-| Secret | `DEPLOY_HOST` | 是 | SSH 主机名，如 `example.com` |
-| Secret | `DEPLOY_USER` | 是 | SSH 部署账号 |
-| Secret | `DEPLOY_SSH_KEY` | 是 | 专用 Ed25519 私钥全文，支持非交互登录 |
-| Secret | `DEPLOY_SSH_KNOWN_HOSTS` | 是 | 已核验的主机公钥记录，需匹配主机名及端口 |
-| Secret | `GHCR_READ_USER` | 否 | 私有镜像拉取账号，与令牌成对配置 |
-| Secret | `GHCR_READ_TOKEN` | 否 | 具有两个包读取权限的令牌（`read:packages`） |
-| Variable | `DEPLOY_PATH` | 是 | VPS 部署根目录绝对路径，如 `/opt/thoth` |
-| Variable | `DEPLOY_HEALTH_URL` | 是 | 从 VPS 可访问的探活地址，如 `https://example.com/api/health` |
-| Variable | `DEPLOY_PORT` | 否 | SSH 端口，范围 1–65535，默认 `22` |
-| Variable | `DEPLOY_COMPOSE_FILES` | 否 | 默认 `-f deploy/docker-compose.yml`，仅接受成对的 `-f` 和相对 YAML 路径 |
+| Secret | `DEPLOY_HOST` | Yes | SSH hostname (e.g., `example.com`) |
+| Secret | `DEPLOY_USER` | Yes | SSH deploy user with Docker access |
+| Secret | `DEPLOY_SSH_KEY` | Yes | Dedicated Ed25519 private key for non-interactive SSH |
+| Secret | `DEPLOY_SSH_KNOWN_HOSTS` | Yes | Verified host public key matching hostname and port |
+| Secret | `GHCR_READ_USER` | No | Registry pull user (paired with token for private packages) |
+| Secret | `GHCR_READ_TOKEN` | No | Token with `read:packages` scope |
+| Variable | `DEPLOY_PATH` | Yes | Absolute deploy root on VPS (e.g., `/opt/thoth`) |
+| Variable | `DEPLOY_HEALTH_URL` | Yes | Health check URL reachable from VPS (e.g., `https://example.com/api/health`) |
+| Variable | `DEPLOY_PORT` | No | SSH port (1–65535, default `22`) |
+| Variable | `DEPLOY_COMPOSE_FILES` | No | Default `-f deploy/docker-compose.yml` (append `-f deploy/docker-compose.proxy.yml` for shared proxy) |
 
-共享反代部署须将 `DEPLOY_COMPOSE_FILES` 设为 `-f deploy/docker-compose.yml -f deploy/docker-compose.proxy.yml`，与第 3.1 节保持一致。
-
-在可信环境生成专用密钥并采集主机公钥，`DEPLOY_PORT` 与仓库变量保持一致。
+Generate a dedicated deploy key and capture the verified host key:
 
 ```bash
 ssh-keygen -t ed25519 -N '' -f ~/.ssh/thoth_deploy
@@ -252,36 +251,36 @@ ssh-keyscan -p "${DEPLOY_PORT:-22}" -t ed25519 example.com > ~/.ssh/thoth_known_
 ssh-keygen -lf ~/.ssh/thoth_known_hosts
 ```
 
-通过 VPS 控制台执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 核对指纹。确认一致后安装部署公钥，将 `~/.ssh/thoth_known_hosts` 内容存入 `DEPLOY_SSH_KNOWN_HOSTS`，将 `~/.ssh/thoth_deploy` 内容存入 `DEPLOY_SSH_KEY`。
+Verify the fingerprint against `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VPS, install the public key, and store the known hosts and private key in GitHub Secrets:
 
 ```bash
 ssh-copy-id -i ~/.ssh/thoth_deploy.pub -p "${DEPLOY_PORT:-22}" \
   -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/thoth_known_hosts" deploy@example.com
 ```
 
-### 7.3 验证与自动回滚
+### 7.3 Automated Verification & Rollback
 
-Deploy 串行执行，通过 `deploy/remote_deploy.sh` 完成远端发布：
+`deploy/remote_deploy.sh` executes serialized remote deployments:
 
-1. 记录并快照当前 `.env` 中的 `THOTH_BACKEND_IMAGE` 与 `THOTH_WEB_IMAGE`。
-2. 仅通过内联环境变量拉取两个目标镜像（不 `export` 到 Shell，避免覆盖回滚时的 `.env`）。拉取失败时保留原配置和容器。
-3. 使用目标后端镜像的临时容器将 `data/captures`（`0700`）与 `data/audio/lookup`（`0755`）属主预检迁移至 `10001:10001`。
-4. 原子更新 `.env` 中的镜像引用，清除环境变量后执行 `up -d --no-build`。
-5. 每 2 秒探活一次，最多 30 次，要求 `status` 和 `db` 均为 `ok`。
+1. Snapshots current `THOTH_BACKEND_IMAGE` and `THOTH_WEB_IMAGE` from `.env`.
+2. Pulls target images via inline environment variables (preserving `.env` if pull fails).
+3. Ensures `data/captures` (`0700`) and `data/audio/lookup` (`0755`) ownership is `10001:10001`.
+4. Atomically updates `.env` image tags and runs `up -d --no-build`.
+5. Polls `DEPLOY_HEALTH_URL` every 2 s (up to 30 attempts) requiring `status == "ok"` and `db == "ok"`.
 
-启动或探活失败时，先输出容器状态和脱敏生命周期日志（有 `jq` 时从后端最近 40 行中提取最多 15 条，完整日志仅通过 SSH 在 VPS 查看）。若快照中存在非空且不同于目标版本的旧镜像引用，脚本会自动将 `.env` 原子恢复至快照，执行 `up -d --no-build thoth-backend thoth-caddy` 并再次探活确认旧版本健康状态；无论自动回滚是否成功，Deploy 工作流均以退出码 `1` 标记本次发布失败。
+On startup or health-check failure, the script prints container status and sanitized lifecycle logs, atomically restores the prior `.env` image snapshot (when distinct and non-empty), brings the previous images back up, re-checks health, and exits `1` so the workflow marks the release failed.
 
-手动回滚或重放仍可用：确认旧版与当前数据库结构兼容后，在 **Actions → Deploy → Run workflow** 选择 `master`，将上次成功部署的两个镜像共有的 `sha-<12 位 SHA>` 标签填入 `image_tag`（仅填写标签）。执行后按第 4 节复核 HTTPS、音频和学习进度。镜像回滚不撤销数据库迁移，不清理 `data/pgdata/` 或 `data/audio/`。
+Manual rollback: verify schema compatibility, then run **Actions → Deploy → Run workflow** on `master` with `image_tag` set to the previous `sha-<12-char-sha>`. Image rollback does not undo database migrations or remove `data/pgdata/` / `data/audio/`.
 
-离线 ETL（`scripts/enrich_words.py`、`scripts/generate_tts.py`）和 Phase 5 公共表及音频同步（`scripts/sync_public.sh`、`rsync`）均为手动操作，排除在 CI/CD 之外。
+Offline ETL (`scripts/enrich_words.py`, `scripts/generate_tts.py`) and public table/audio syncing (`scripts/sync_public.sh`, `rsync`) remain manual host operations outside CI/CD.
 
-## 8. 可选监控
+## 8. Optional Monitoring Stack
 
-独立进程的 `METRICS_ADDR` 为空时关闭指标监听。生产 Compose 对空值和未设置值均使用 `:9090`。仅容器网络可访问 `thoth-backend:9090/metrics`、Prometheus 和两个 exporter。修改监听端口需同步更新 `deploy/monitoring/prometheus/prometheus.yml`。核心服务的内存上限分别为 PostgreSQL 512 MiB、后端 256 MiB、Caddy 128 MiB。各容器的 JSON 日志最多保留 5 个 20 MiB 文件。
+Setting `METRICS_ADDR` empty in standalone mode disables metrics; production Compose defaults to `:9090`. Only the internal Docker network can reach `thoth-backend:9090/metrics`, Prometheus, and both exporters. Core container memory caps are PostgreSQL 512 MiB, backend 256 MiB, and Caddy 128 MiB, with JSON log rotation capped at 5 × 20 MiB per container.
 
-### 8.1 监控账号与启动
+### 8.1 Monitor Role & Startup
 
-在已运行的数据库中创建独立登录角色，仅授予 `pg_monitor`。下列命令使用默认角色名，密码由 psql 交互设置。
+Create a least-privilege PostgreSQL monitoring role with `pg_monitor`:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml exec thoth-db \
@@ -295,14 +294,7 @@ GRANT pg_monitor TO thoth_monitor;
 \q
 ```
 
-监控覆盖文件要求 `.env` 中以下四项均非空，无默认值。缺项时 Compose 配置校验失败。
-
-- `POSTGRES_MONITOR_PASSWORD` 与 `POSTGRES_MONITOR_USER`（默认 `thoth_monitor`）的数据库密码一致。
-- `GRAFANA_ADMIN_PASSWORD` 为独立管理员密码，仅在初始化数据卷时生效。用户名由 `GRAFANA_ADMIN_USER` 指定，默认 `admin`。
-- `TELEGRAM_BOT_TOKEN` 由 Telegram 的 `@BotFather` 通过 `/newbot` 签发。私聊需先向机器人发送 `/start`，群组或频道需授予机器人发消息权限。
-- `TELEGRAM_CHAT_ID` 取自 Bot API `getUpdates` 返回的 `message.chat.id` 或 `channel_post.chat.id`。支持 1–20 位数字、带负号的群组 ID 或公开频道的 `@username`（至少 5 个 ASCII 字母、数字或下划线）。令牌和更新内容不得写入日志。
-
-部署目录须包含完整的 `deploy/monitoring/`，且 `grafana/entrypoint.sh` 可执行。Grafana 11.5.2 会将环境变量插值后的数字转为整数。入口脚本校验 ID，在私有临时副本中将 `chatid` 渲染为带引号的字符串，令牌保留环境变量引用。共享反代部署保留第 3.1 节的 proxy 覆盖文件，自动部署同步更新 `DEPLOY_COMPOSE_FILES`。
+The monitoring overlay requires four non-empty `.env` variables (Compose validation fails if any are missing): `POSTGRES_MONITOR_PASSWORD` (matching `POSTGRES_MONITOR_USER`, default `thoth_monitor`), `GRAFANA_ADMIN_PASSWORD` (used on initial volume creation; user `GRAFANA_ADMIN_USER`, default `admin`), `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` (1–20 digits, negative group ID, or `@username` ≥ 5 chars; never log tokens).
 
 ```bash
 mkdir -p data/metrics
@@ -311,30 +303,21 @@ monitor=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/d
 "${monitor[@]}" ps
 ```
 
-仅停止监控服务，保留应用服务和监控数据卷。
+Stop only monitoring services while keeping the app and monitoring volumes intact:
 
 ```bash
 "${monitor[@]}" stop thoth-grafana thoth-prometheus thoth-node-exporter thoth-postgres-exporter
 ```
 
-### 8.2 采集与通知
+### 8.2 Scraping, Dashboards & Alerting
 
-- Prometheus 每 15 秒抓取一次，每 30 秒评估告警，保留期限为 15 天，容量上限为 1 GB。Grafana 自动加载 Prometheus 数据源和 **Thoth Overview** 仪表盘。
-- **Route & Upstream Breakdown** 展示各路由 P95（排除 `/api/health`）、Vision 与 Azure TTS 的请求结果及 P50/P95、数据库连接池获取速率。TTS 按实际合成请求计数。学习写入按新增变更（`thoth_study_events_total`）与幂等重放或重复提交（`thoth_study_replays_total`）分别计数。
-- `deploy/backup.sh` 成功后原子更新 `data/metrics/thoth_backup.prom`（目录 `0755`，文件 `0644`），由 node_exporter 读取成功时间、耗时和两类归档大小。无照片归档时大小为 0。显式传入 `METRICS_DIR=""` 可关闭写入。指标缺失或备份超过 26 小时触发 `ThothBackupStale`。
-- Grafana 仅绑定 `127.0.0.1:${GRAFANA_HTTP_PORT:-3000}`。默认通过 `ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host` 建立隧道，访问 `http://127.0.0.1:3000`。
-- 指标端口绑定或监听失败时 API 继续运行。`ThothBackendDown` 表示后端指标连续 1 分钟不可达。5xx 告警排除 `/api/health`，要求近 10 分钟至少 20 次请求、至少 3 次 5xx，且错误率超过 5% 的条件持续 2 分钟。
-- `deploy/monitoring/grafana/provisioning/alerting/` 自动加载联系点 `thoth-telegram`、通知策略和 `Thoth Alerts` 下的桥接规则。每 30 秒即时查询 `label_replace(ALERTS{alertstate="firing"}, "source_alert", "$1", "alertname", "(.*)")`，按序列判断值大于 0。`noDataState: OK`，`execErrState: Alerting`。
-- 策略按 `source_alert`、`severity` 分组，首次等待 30 秒，组间隔 5 分钟，重复间隔 4 小时。`critical` 分别为 10 秒、2 分钟、1 小时。恢复通知已启用。Grafana 11.5.2 会用桥接规则标题覆盖 `alertname`，桥接查询通过 `source_alert` 保留原始 Prometheus 告警名，避免多条告警标签碰撞并在通知摘要中显示真实告警名。
+- Prometheus scrapes every 15 s, evaluates alert rules every 30 s, and retains 15 days / 1 GB max. Grafana auto-provisions Prometheus and the **Thoth Overview** dashboard.
+- `deploy/backup.sh` atomically writes `data/metrics/thoth_backup.prom` for `node_exporter` (disable with `METRICS_DIR=""`); missing or > 26 h stale backups trigger `ThothBackupStale`.
+- Grafana binds strictly to `127.0.0.1:${GRAFANA_HTTP_PORT:-3000}`; access via SSH tunnel (`ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@host`).
+- `deploy/monitoring/grafana/provisioning/alerting/` bridges firing Prometheus alerts to `thoth-telegram` via `source_alert` (grouping by `source_alert`, `severity`; `critical` group wait 10 s, repeat 1 h; resolve notifications enabled).
 
-在隔离验收环境验证触发与恢复，使用第 8.1 节的 Compose 参数。
+Verify alerting in an isolated environment by confirming `up{job="thoth-postgres"} == 1`, stopping `thoth-postgres-exporter` for > 1 min until `ThothPostgresDown` fires in Telegram, then restarting it and confirming recovery.
 
-1. 确认 `up{job="thoth-postgres"} == 1`，且 Grafana 联系点测试消息送达。
-2. 执行 `"${monitor[@]}" stop thoth-postgres-exporter`，保留数据库运行。持续 1 分钟后核对 Prometheus 的 `ThothPostgresDown`、Grafana 告警实例和 Telegram 的 `critical` 通知。
-3. 执行 `"${monitor[@]}" start thoth-postgres-exporter`，确认 `up` 和 `pg_up` 恢复为 1，告警消失且 Telegram 收到恢复通知。验证异常时仍须恢复 exporter。
+### 8.3 External Uptime Monitoring
 
-### 8.3 外部独立可用性监控
-
-在 VPS 之外配置 UptimeRobot 或 Better Stack，每 60 秒通过 HTTPS 请求 `https://<DOMAIN>/api/health`。要求 HTTP 200 且 JSON 同时包含 `"status":"ok"` 和 `"db":"ok"`。超时、TLS 错误或响应不符均计为失败，连续失败 3 次后报警，恢复时通知。TLS 证书剩余有效期 ≤ 14 天时预警。
-
-同机监控在 VPS 或网络故障时可能无法发出通知。`docker-compose.proxy.yml` 部署的公网 DNS、TLS 终止和共享代理路由位于容器内采集路径之外，内部指标正常时公网入口仍可能不可用。外部探测和通知应独立于该主机。
+Configure an independent external monitor (e.g., UptimeRobot or Better Stack) to poll `https://<DOMAIN>/api/health` every 60 s, requiring HTTP `200` with `"status":"ok"` and `"db":"ok"`, alerting after 3 consecutive failures and warning when TLS certificate expiry is ≤ 14 days.
