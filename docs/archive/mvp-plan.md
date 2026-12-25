@@ -1,3 +1,5 @@
+> **Historical Record (Non-Authoritative)**: This document archives the signed-off MVP Phase 1–5 delivery plan (completed 2026-12-15, commit `b63f383`). For current system behavior, see [openspec/specs/](../../openspec/specs/) and [docs/Architecture.md](../Architecture.md).
+
 # Plan.md — Thoth 分阶段开发计划与进度追踪
 
 > **当前状态**：**全部阶段（Phase 1–5 含 Phase 4.5）均已签收，Thoth MVP 交付完成**。  

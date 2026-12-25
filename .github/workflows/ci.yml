@@ -92,6 +92,9 @@ jobs:
           test -f dist/manifest.webmanifest
           test -f dist/sw.js
           test -f dist/registerSW.js
+      - name: Validate OpenSpec baseline (2.4.2)
+        working-directory: .
+        run: npx --yes @fission-ai/openspec@2.4.2 validate --all --strict --no-interactive
 
   deploy-check:
     runs-on: ubuntu-latest

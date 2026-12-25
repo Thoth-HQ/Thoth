@@ -34,6 +34,14 @@ coverage.out
 
 .idea
 
-# Local agent skills and UI audit configs
+# Local agent skills, UI audit configs, and private working drafts
 .agents/
+.claude/
+.openidea/
 .unslop-anything/
+docs/audit/
+docs/planning/
+docs/ProposalC/
+docs/LanguageLearningResearch.md
+project_govern.md
+design/
