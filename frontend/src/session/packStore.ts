@@ -19,7 +19,7 @@ type SyncState = { syncSeq: number; syncedOnce: boolean }
 type SyncResult = { packUpdated: boolean; progressChanged: boolean }
 type UserRecord<T> = T & { key: string; userId: number }
 export type ProgressMutation = Pick<ProgressItem, 'word_id'> & Partial<Pick<ProgressItem,
-  'status' | 'is_favorite' | 'due_at' | 'reps' | 'lapses' | 'consecutive_lapses' | 'sync_seq'
+  'status' | 'is_favorite' | 'due_at' | 'reps' | 'lapses' | 'sync_seq'
 >>
 
 let factoryOverride: IDBFactory | null | undefined
@@ -310,7 +310,6 @@ export async function applyLocalProgressMutation(userId: number, mutation: Progr
     due_at: mutation.due_at === undefined ? previous?.due_at ?? null : mutation.due_at,
     reps: mutation.reps ?? previous?.reps ?? 0,
     lapses: mutation.lapses ?? previous?.lapses ?? 0,
-    consecutive_lapses: mutation.consecutive_lapses ?? previous?.consecutive_lapses ?? 0,
     sync_seq: mutation.sync_seq ?? previous?.sync_seq ?? 0,
     updated_at: new Date().toISOString(),
   }

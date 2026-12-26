@@ -93,7 +93,7 @@ func (r *ProgressRepository) UpdateDeckSettings(ctx context.Context, userID, dec
 			}
 		}
 		err = q.UpsertUserDeckSettings(ctx, sqlcdb.UpsertUserDeckSettingsParams{
-			UserID: userID, DeckID: deckID, DailyNewLimit: optionalInt32(p.DailyNewLimit), DailyReviewLimit: optionalInt32(p.DailyReviewLimit),
+			UserID: userID, DeckID: deckID, DailyNewLimit: optionalInt32(p.DailyNewLimit),
 			IsActive: p.IsActive, HideArticleBeforeAnswer: p.HideArticleBeforeAnswer,
 		})
 		if err != nil {
@@ -225,7 +225,7 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 			return nil
 		}
 		updated, err := record(ctx, q, op, *next, "learn", 1, 0)
-		response.SyncSeq = updated.SyncSeq
+		response.SyncSeq = updated
 		return err
 	})
 	return domainstudy.GraduateResult{
@@ -236,7 +236,8 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 
 func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Operation, rating domainsrs.Rating, engine *domainsrs.Engine) (domainstudy.ReviewResult, error) {
 	var response reviewResponse
-	replayed, err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, op.AllowEarly, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
+	// Preserve the request hash layout for retries of pre-010 standard reviews.
+	replayed, err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, false, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		if err := q.LockUserDeckSettings(ctx, op.UserID); err != nil {
 			return err
 		}
@@ -247,7 +248,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if err != nil {
 			return err
 		}
-		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, CardJSON: row.FSRSCard, ConsecutiveLapses: int(row.ConsecutiveLapses), Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
+		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, CardJSON: row.FSRSCard, Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
 		raw, err := q.GetLatestSameDayReviewRating(ctx, sqlcdb.GetLatestSameDayReviewRatingParams{
 			UserID: op.UserID, WordID: op.WordID, DayStart: op.Day.Start, DayEnd: op.Day.End,
 		})
@@ -257,21 +258,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if latest == nil && (!op.AllowEarly || state.ConsecutiveLapses < 2) {
-			deck, e := q.FindActiveDeck(ctx, op.UserID)
-			if e == nil {
-				checkin, e := today(ctx, q, op.UserID, op.Day.Date)
-				if e != nil {
-					return e
-				}
-				if checkin.ReviewedCount >= int(deck.DailyReviewLimit) {
-					return domainstudy.ErrConflict
-				}
-			} else if !errors.Is(e, pgx.ErrNoRows) {
-				return e
-			}
-		}
-		result, next, err := domainstudy.PlanReview(state, latest, op.OccurredAt, rating, op.AllowEarly, engine)
+		result, next, err := domainstudy.PlanReview(state, latest, op.OccurredAt, rating, engine)
 		if err != nil {
 			return err
 		}
@@ -284,8 +271,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 			reviewed = 1
 		}
 		updated, err := record(ctx, q, op, *next, "review", 0, reviewed)
-		response.SyncSeq = updated.SyncSeq
-		response.ConsecutiveLapses = int(updated.ConsecutiveLapses)
+		response.SyncSeq = updated
 		return err
 	})
 	result := response.result()
@@ -293,22 +279,22 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 	return result, err
 }
 
-func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (sqlcdb.UpdateProgressScheduledRow, error) {
+func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (int64, error) {
 	if next.Reps < 0 || next.Reps > math.MaxInt32 || next.Lapses < 0 || next.Lapses > math.MaxInt32 {
-		return sqlcdb.UpdateProgressScheduledRow{}, domainsrs.ErrInvalidCard
+		return 0, domainsrs.ErrInvalidCard
 	}
 	updated, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
 		UserID: op.UserID, WordID: op.WordID, FSRSCard: next.CardJSON, DueAt: next.DueAt,
-		IsLapse: mode == "review" && next.Rating == domainsrs.RatingAgain, Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
+		Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
 	})
 	if err != nil {
-		return sqlcdb.UpdateProgressScheduledRow{}, err
+		return 0, err
 	}
 	err = q.InsertReviewLog(ctx, sqlcdb.InsertReviewLogParams{
 		UserID: op.UserID, WordID: op.WordID, Mode: mode, Rating: string(next.Rating), ReviewedAt: op.OccurredAt, DurationMs: optionalInt32(op.DurationMS),
 	})
 	if err != nil {
-		return sqlcdb.UpdateProgressScheduledRow{}, err
+		return 0, err
 	}
 	return updated, addCheckin(ctx, q, op, learned, reviewed)
 }
@@ -327,26 +313,13 @@ func addCheckin(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation
 }
 
 func (r *ProgressRepository) reviewRows(ctx context.Context, query domainstudy.ReviewQueueQuery) ([]sqlcdb.ListReviewQueueRow, error) {
-	if query.Mode == "weak" {
-		weak, err := r.queries.ListWeakReviewQueue(ctx, sqlcdb.ListWeakReviewQueueParams{
-			UserID: query.UserID, DeckID: query.DeckID, QueueLimit: infrapersistence.Count(query.Limit),
-		})
-		if err != nil {
-			return nil, err
-		}
-		rows := make([]sqlcdb.ListReviewQueueRow, len(weak))
-		for i, row := range weak {
-			rows[i] = sqlcdb.ListReviewQueueRow(row)
-		}
-		return rows, nil
-	}
 	var batch *int32
 	if query.Limit > 0 {
 		batch = new(infrapersistence.Count(query.Limit))
 	}
 	return r.queries.ListReviewQueue(ctx, sqlcdb.ListReviewQueueParams{
 		UserID: query.UserID, DeckID: query.DeckID, DayStart: query.Day.Start, DayEnd: query.Day.End,
-		OccurredAt: query.OccurredAt, BatchLimit: batch, Remaining: infrapersistence.Count(query.Remaining), DailyReviewLimit: infrapersistence.Count(query.DailyReviewLimit),
+		OccurredAt: query.OccurredAt, BatchLimit: batch,
 	})
 }
 
@@ -415,13 +388,6 @@ func (r *ProgressRepository) ListWords(ctx context.Context, userID int64, filter
 		}
 		rows, err := q.ListLearnedWords(ctx, sqlcdb.ListLearnedWordsParams(list))
 		return mapWords(rows, total, err)
-	case "weak":
-		total, err := q.CountWeakWords(ctx, sqlcdb.CountWeakWordsParams(count))
-		if err != nil {
-			return nil, 0, err
-		}
-		rows, err := q.ListWeakWords(ctx, sqlcdb.ListWeakWordsParams(list))
-		return mapWords(rows, total, err)
 	default:
 		return nil, 0, domainstudy.ErrInvalidInput
 	}
@@ -449,9 +415,9 @@ func (r *ProgressRepository) StreakDays(ctx context.Context, userID int64, date 
 	return int(days), err
 }
 
-func (r *ProgressRepository) CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap, reviewCap int) (int, int, error) {
+func (r *ProgressRepository) CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap int) (int, int, error) {
 	row, err := r.queries.CountHomeBounded(ctx, sqlcdb.CountHomeBoundedParams{
-		UserID: userID, DeckID: deckID, OccurredAt: now, LearnCap: infrapersistence.Count(learnCap), ReviewCap: infrapersistence.Count(reviewCap),
+		UserID: userID, DeckID: deckID, OccurredAt: now, LearnCap: infrapersistence.Count(learnCap),
 	})
 	return int(row.LearnRemaining), int(row.ReviewDue), err
 }
@@ -479,7 +445,7 @@ func (r *ProgressRepository) Totals(ctx context.Context, userID int64, date stri
 	}
 	row, err := r.queries.GetProgressTotals(ctx, sqlcdb.GetProgressTotalsParams{UserID: userID, Today: day})
 	return domainstudy.Totals{Learned: int(row.Learned), Mastered: int(row.Mastered), Favorites: int(row.Favorites),
-		Weak: int(row.Weak), Notes: int(row.Notes), Sentences: int(row.Sentences), Mistakes: int(row.Mistakes), TodayStudySeconds: int(row.TodayStudySeconds)}, err
+		Notes: int(row.Notes), Sentences: int(row.Sentences), TodayStudySeconds: int(row.TodayStudySeconds)}, err
 }
 
 func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq int64, limit int) ([]domainstudy.ProgressItem, error) {
@@ -490,7 +456,7 @@ func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq 
 	items := make([]domainstudy.ProgressItem, len(rows))
 	for i, row := range rows {
 		items[i] = domainstudy.ProgressItem{WordID: row.WordID, Status: row.Status, IsFavorite: row.IsFavorite, DueAt: row.DueAt,
-			Reps: int(row.Reps), Lapses: int(row.Lapses), ConsecutiveLapses: int(row.ConsecutiveLapses), SyncSeq: row.SyncSeq, UpdatedAt: row.UpdatedAt}
+			Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq, UpdatedAt: row.UpdatedAt}
 	}
 	return items, nil
 }

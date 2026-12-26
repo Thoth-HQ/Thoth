@@ -11,7 +11,6 @@ type ActiveDeck struct {
 	IsPublic                bool
 	ContentVersion          int
 	DailyNewLimit           int
-	DailyReviewLimit        int
 	HideArticleBeforeAnswer bool
 }
 
@@ -28,7 +27,6 @@ type DeckSummary struct {
 
 type DeckSettingsPatch struct {
 	DailyNewLimit           *int
-	DailyReviewLimit        *int
 	HideArticleBeforeAnswer *bool
 	IsActive                *bool
 }

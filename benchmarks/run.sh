@@ -77,7 +77,7 @@ for ((i=1; i<=30; i++)); do
     sleep 1
 done
 
-echo "==> Applying migrations 001..009, ci_seed.sql, and seed_bench.sql (100k corpus + 100k attempts)"
+echo "==> Applying migrations 001..010, ci_seed.sql, and seed_bench.sql (100k corpus)"
 seed_start=$(date +%s)
 docker exec -i "$DB_CID" psql -v ON_ERROR_STOP=1 -U thoth -d thoth \
     -c 'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' >/dev/null
@@ -95,9 +95,7 @@ echo "Seed completed in ${seed_dur}s"
 
 # Verify 100k row counts.
 corpus_cnt=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT count(*) FROM corpus_sentences")
-att_cnt=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT count(*) FROM practice_attempts")
 (( corpus_cnt >= 100000 )) || { echo "Expected >=100000 corpus_sentences, got $corpus_cnt" >&2; exit 1; }
-(( att_cnt >= 100000 )) || { echo "Expected >=100000 practice_attempts, got $att_cnt" >&2; exit 1; }
 
 JWT_SECRET="$(openssl rand -hex 32)"
 docker run -d --rm --name "$APP_CID" --network "$NET" --network-alias thoth-backend \
@@ -151,12 +149,11 @@ FLOOD_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM 
 VICTIM_DECK_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM decks WHERE slug = 'bench-private-victim'")
 VICTIM_CAPTURE_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM user_captures WHERE user_id = $VICTIM_ID ORDER BY id LIMIT 1")
 FIRST_WORD_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM words ORDER BY id LIMIT 1")
-FIRST_TARGET_KEY=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT target_key FROM learning_targets WHERE word_id = $FIRST_WORD_ID AND kind = 'word' LIMIT 1")
 
 docker exec "$DB_CID" psql -XAt -F $'\t' -U thoth -d thoth \
     -c "SELECT id, email FROM users WHERE email LIKE 'bench%@example.invalid' ORDER BY email" > "$WORK_DIR/users.tsv"
 docker exec "$DB_CID" psql -XAt -F $'\t' -U thoth -d thoth \
-    -c "SELECT w.id, w.lemma, t.target_key FROM words w JOIN learning_targets t ON t.word_id = w.id AND t.kind = 'word' ORDER BY w.id LIMIT 100" > "$WORK_DIR/words.tsv"
+    -c "SELECT id FROM words ORDER BY id LIMIT 100" > "$WORK_DIR/words.tsv"
 
 python3 - "$JWT_SECRET" "$WORK_DIR/users.tsv" "$WORK_DIR/words.tsv" "$USERS_JSON_HOST" <<'PY'
 import base64, hashlib, hmac, json, sys, time
@@ -176,8 +173,7 @@ with open(users_tsv) as f:
 words = []
 with open(words_tsv) as f:
     for line in f:
-        wid, lemma, tkey = line.strip().split("\t")
-        words.append({"word_id": int(wid), "lemma": lemma, "target_key": tkey})
+        words.append({"word_id": int(line)})
 with open(out_path, "w") as f:
     json.dump({"users": users, "learned_words": words}, f)
 PY
@@ -202,7 +198,7 @@ bench_users AS (
   SELECT id FROM users WHERE email LIKE 'bench%@example.invalid'
 ),
 bench_words AS (
-  SELECT w.id FROM words w JOIN learning_targets t ON t.word_id = w.id AND t.kind = 'word' ORDER BY w.id LIMIT 100
+  SELECT id FROM words ORDER BY id LIMIT 100
 )
 INSERT INTO user_progress (user_id, word_id, status, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq)
 SELECT u.id, w.id, 'learned', t.fsrs_card, NOW() - interval '1 hour', 1, 0, NOW() - interval '1 day', nextval('user_progress_sync_seq')
@@ -226,7 +222,7 @@ DUMP_FILE="$WORK_DIR/bench_100k.dump"
 docker exec "$DB_CID" pg_dump -U thoth -d thoth -Fc > "$DUMP_FILE"
 bash "$REPO_ROOT/deploy/restore_drill.sh" --dump "$DUMP_FILE" --allow-missing-captures \
     --min-users 200 --min-words 500 --json > "$OUT_DIR/restore_drill.json"
-jq -e '.status == "PASS" and .invalid_constraints == 0 and .counts.corpus_sentences >= 100000 and .counts.practice_attempts >= 100000' "$OUT_DIR/restore_drill.json" >/dev/null
+jq -e '.status == "PASS" and .invalid_constraints == 0 and .counts.corpus_sentences >= 100000' "$OUT_DIR/restore_drill.json" >/dev/null
 rm -f "$DUMP_FILE"
 
 echo "==> Phase 3: k6 idempotency storm (20 VUs x 10 iterations over 10 shared keys + 409 tamper)"
@@ -241,22 +237,22 @@ docker run --rm --network "$NET" \
 
 storm_rev_logs=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth \
     -c "SELECT count(*) FROM review_logs r JOIN users u ON u.id = r.user_id WHERE u.email ~ '^bench0(0[1-9]|10)@' AND r.mode = 'review'")
-storm_att_rows=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth \
-    -c "SELECT count(*) FROM practice_attempts WHERE operation_key LIKE '${STORM_TAG}-att-%'")
+storm_sprint_rows=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth \
+    -c "SELECT count(*) FROM sprint_sessions WHERE operation_key LIKE '${STORM_TAG}-sprint-%'")
 storm_checkins=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth \
     -c "SELECT coalesce(sum(reviewed_count), 0) FROM daily_checkins d JOIN users u ON u.id = d.user_id WHERE u.email ~ '^bench0(0[1-9]|10)@'")
 tamper_ok=$(jq -r '.metrics.tamper_409_ok.count // 0' "$OUT_DIR/idempotency_summary.json")
 jq -n \
     --arg tag "$STORM_TAG" \
     --argjson review_logs "$storm_rev_logs" \
-    --argjson practice_attempts "$storm_att_rows" \
+    --argjson sprint_sessions "$storm_sprint_rows" \
     --argjson checkin_reviewed_sum "$storm_checkins" \
     --argjson tamper_409_ok "$tamper_ok" \
-    '{storm_tag: $tag, review_logs: $review_logs, practice_attempts: $practice_attempts, checkin_reviewed_sum: $checkin_reviewed_sum, tamper_409_ok: $tamper_409_ok}' \
+    '{storm_tag: $tag, review_logs: $review_logs, sprint_sessions: $sprint_sessions, checkin_reviewed_sum: $checkin_reviewed_sum, tamper_409_ok: $tamper_409_ok}' \
     > "$OUT_DIR/idempotency_db_verify.json"
 echo "Idempotency DB verify: $(cat "$OUT_DIR/idempotency_db_verify.json")"
 test "$storm_rev_logs" -eq 10
-test "$storm_att_rows" -eq 10
+test "$storm_sprint_rows" -eq 10
 test "$storm_checkins" -eq 10
 test "$tamper_ok" -eq 10
 
@@ -317,7 +313,6 @@ python3 "$REPO_ROOT/benchmarks/security_probe.py" \
     --victim-deck-id "$VICTIM_DECK_ID" \
     --victim-capture-id "$VICTIM_CAPTURE_ID" \
     --victim-word-id "$FIRST_WORD_ID" \
-    --victim-target-key "$FIRST_TARGET_KEY" \
     --output-json "$OUT_DIR/security_report.json"
 
 echo "==> Recording final container memory/CPU snapshot"

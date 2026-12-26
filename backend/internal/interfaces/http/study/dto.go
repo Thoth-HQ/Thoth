@@ -20,7 +20,6 @@ type graduateRequest struct {
 
 type reviewRequest struct {
 	DurationMS optional[int]    `json:"duration_ms"`
-	AllowEarly optional[bool]   `json:"allow_early"`
 	WordID     int64            `json:"word_id"`
 	Rating     domainsrs.Rating `json:"rating"`
 }
@@ -38,7 +37,6 @@ type ActiveDeck struct {
 	IsPublic                bool   `json:"is_public"`
 	ContentVersion          int    `json:"content_version"`
 	DailyNewLimit           int    `json:"daily_new_limit"`
-	DailyReviewLimit        int    `json:"daily_review_limit"`
 	HideArticleBeforeAnswer bool   `json:"hide_article_before_answer"`
 }
 
@@ -55,7 +53,6 @@ type DeckSummary struct {
 
 type DeckSettingsPatch struct {
 	DailyNewLimit           *int  `json:"daily_new_limit"`
-	DailyReviewLimit        *int  `json:"daily_review_limit"`
 	HideArticleBeforeAnswer *bool `json:"hide_article_before_answer"`
 	IsActive                *bool `json:"is_active"`
 }
@@ -82,10 +79,8 @@ type Totals struct {
 	Learned           int `json:"learned"`
 	Mastered          int `json:"mastered"`
 	Favorites         int `json:"favorites"`
-	Weak              int `json:"weak"`
 	Notes             int `json:"notes"`
 	Sentences         int `json:"sentences"`
-	Mistakes          int `json:"mistakes"`
 	TodayStudySeconds int `json:"today_study_seconds"`
 }
 
@@ -164,9 +159,8 @@ type ReviewItem struct {
 }
 
 type ReviewSessionResult struct {
-	DailyReviewLimit int          `json:"daily_review_limit"`
-	TodayReviewed    int          `json:"today_reviewed"`
-	Items            []ReviewItem `json:"items"`
+	TodayReviewed int          `json:"today_reviewed"`
+	Items         []ReviewItem `json:"items"`
 }
 
 type WordListResult struct {
@@ -187,15 +181,14 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
-	ConsecutiveLapses int       `json:"consecutive_lapses"`
-	SyncSeq           int64     `json:"sync_seq"`
-	Intervals         *Preview  `json:"intervals,omitempty"`
-	AlreadyReviewed   bool      `json:"already_reviewed"`
-	WordID            int64     `json:"word_id"`
-	Status            string    `json:"status"`
-	DueAt             time.Time `json:"due_at"`
-	Reps              int       `json:"reps"`
-	Lapses            int       `json:"lapses"`
+	SyncSeq         int64     `json:"sync_seq"`
+	Intervals       *Preview  `json:"intervals,omitempty"`
+	AlreadyReviewed bool      `json:"already_reviewed"`
+	WordID          int64     `json:"word_id"`
+	Status          string    `json:"status"`
+	DueAt           time.Time `json:"due_at"`
+	Reps            int       `json:"reps"`
+	Lapses          int       `json:"lapses"`
 }
 
 type WordFlagsPatch struct {
@@ -266,7 +259,7 @@ func preview(p domainsrs.Preview) Preview {
 
 func reviewSession(s applicationstudy.ReviewSessionResult) ReviewSessionResult {
 	return ReviewSessionResult{
-		DailyReviewLimit: s.DailyReviewLimit, TodayReviewed: s.TodayReviewed,
+		TodayReviewed: s.TodayReviewed,
 		Items: mapSlice(s.Items, func(item applicationstudy.ReviewItem) ReviewItem {
 			return ReviewItem{Word: word(item.Word), Intervals: preview(item.Intervals)}
 		}),
@@ -282,7 +275,7 @@ func graduateResult(r domainstudy.GraduateResult) GraduateResult {
 
 func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 	result := ReviewResult{
-		SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
+		SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
 		DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses,
 	}
 	if r.Intervals != nil {
@@ -368,15 +361,14 @@ func deckPack(p domainstudy.DeckPack) DeckPack {
 }
 
 type ProgressItem struct {
-	WordID            int64      `json:"word_id"`
-	Status            string     `json:"status"`
-	IsFavorite        bool       `json:"is_favorite"`
-	DueAt             *time.Time `json:"due_at"`
-	Reps              int        `json:"reps"`
-	Lapses            int        `json:"lapses"`
-	ConsecutiveLapses int        `json:"consecutive_lapses"`
-	SyncSeq           int64      `json:"sync_seq"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	WordID     int64      `json:"word_id"`
+	Status     string     `json:"status"`
+	IsFavorite bool       `json:"is_favorite"`
+	DueAt      *time.Time `json:"due_at"`
+	Reps       int        `json:"reps"`
+	Lapses     int        `json:"lapses"`
+	SyncSeq    int64      `json:"sync_seq"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 type PullResult struct {
@@ -392,9 +384,8 @@ type QueueItem struct {
 }
 
 type ReviewQueueResult struct {
-	DailyReviewLimit int         `json:"daily_review_limit"`
-	TodayReviewed    int         `json:"today_reviewed"`
-	Items            []QueueItem `json:"items"`
+	TodayReviewed int         `json:"today_reviewed"`
+	Items         []QueueItem `json:"items"`
 }
 
 // Omitted fields leave value nil. Explicit null is invalid for a partial update.
@@ -541,22 +532,21 @@ type VerbPracticeResult struct {
 }
 
 type ExportWord struct {
-	WordID            int64     `json:"word_id"`
-	Lemma             string    `json:"lemma"`
-	Article           *string   `json:"article"`
-	Pos               *string   `json:"pos"`
-	Plural            *string   `json:"plural"`
-	EN                string    `json:"en"`
-	NL                string    `json:"nl"`
-	ExampleNL         string    `json:"example_nl"`
-	ExampleEN         string    `json:"example_en"`
-	Status            string    `json:"status"`
-	IsFavorite        bool      `json:"is_favorite"`
-	Reps              int32     `json:"reps"`
-	Lapses            int32     `json:"lapses"`
-	ConsecutiveLapses int32     `json:"consecutive_lapses"`
-	Note              string    `json:"note"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	WordID     int64     `json:"word_id"`
+	Lemma      string    `json:"lemma"`
+	Article    *string   `json:"article"`
+	Pos        *string   `json:"pos"`
+	Plural     *string   `json:"plural"`
+	EN         string    `json:"en"`
+	NL         string    `json:"nl"`
+	ExampleNL  string    `json:"example_nl"`
+	ExampleEN  string    `json:"example_en"`
+	Status     string    `json:"status"`
+	IsFavorite bool      `json:"is_favorite"`
+	Reps       int32     `json:"reps"`
+	Lapses     int32     `json:"lapses"`
+	Note       string    `json:"note"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type ExportNote struct {
@@ -575,78 +565,6 @@ type ExportSentence struct {
 	EN         string    `json:"en"`
 	SourceType string    `json:"source_type"`
 	CreatedAt  time.Time `json:"created_at"`
-}
-
-type practiceAttemptRequest struct {
-	TargetKind   requestText     `json:"target_kind"`
-	TargetKey    requestText     `json:"target_key"`
-	WordID       *int64          `json:"word_id"`
-	Skill        requestText     `json:"skill"`
-	ExerciseType requestText     `json:"exercise_type"`
-	PromptHash   requestText     `json:"prompt_hash"`
-	Correct      *bool           `json:"correct"`
-	HintUsed     optional[bool]  `json:"hint_used"`
-	ErrorCode    requestText     `json:"error_code"`
-	DurationMS   optional[int]   `json:"duration_ms"`
-	SamplePrompt json.RawMessage `json:"sample_prompt"`
-}
-
-type PracticeAttemptResult struct {
-	Recorded        bool   `json:"recorded"`
-	AlreadyRecorded bool   `json:"already_recorded"`
-	TargetID        int64  `json:"target_id"`
-	Skill           string `json:"skill"`
-	MistakeState    string `json:"mistake_state"`
-}
-
-type dismissMistakeRequest struct {
-	TargetID int64       `json:"target_id"`
-	Skill    requestText `json:"skill"`
-}
-
-type DismissMistakeResult struct {
-	TargetID int64  `json:"target_id"`
-	Skill    string `json:"skill"`
-	State    string `json:"state"`
-}
-
-type AlternateExample struct {
-	NL          string   `json:"nl"`
-	EN          string   `json:"en"`
-	TargetForms []string `json:"target_forms"`
-	AudioURL    *string  `json:"audio_url"`
-	PromptHash  string   `json:"prompt_hash"`
-}
-
-type MistakeItem struct {
-	TargetID          int64              `json:"target_id"`
-	TargetKind        string             `json:"target_kind"`
-	TargetKey         string             `json:"target_key"`
-	Skill             string             `json:"skill"`
-	WordID            *int64             `json:"word_id"`
-	Lemma             string             `json:"lemma"`
-	Article           *string            `json:"article"`
-	EN                string             `json:"en"`
-	AudioWordURL      *string            `json:"audio_word_url"`
-	State             string             `json:"state"`
-	LastErrorCode     string             `json:"last_error_code"`
-	LastPromptHash    string             `json:"last_prompt_hash"`
-	SamplePrompt      json.RawMessage    `json:"sample_prompt"`
-	LapseCount        int                `json:"lapse_count"`
-	UpdatedAt         time.Time          `json:"updated_at"`
-	AlternateExamples []AlternateExample `json:"alternate_examples"`
-}
-
-type MistakeListResult struct {
-	Items []MistakeItem `json:"items"`
-	Total int           `json:"total"`
-}
-
-func mistakeItem(m domainstudy.MistakeItem) MistakeItem {
-	return MistakeItem{TargetID: m.TargetID, TargetKind: m.TargetKind, TargetKey: m.TargetKey, Skill: m.Skill, WordID: m.WordID,
-		Lemma: m.Lemma, Article: m.Article, EN: m.EN, AudioWordURL: m.AudioWordURL, State: m.State, LastErrorCode: m.LastErrorCode,
-		LastPromptHash: m.LastPromptHash, SamplePrompt: m.SamplePrompt, LapseCount: m.LapseCount, UpdatedAt: m.UpdatedAt,
-		AlternateExamples: mapSlice(m.AlternateExamples, func(ex domainstudy.AlternateExample) AlternateExample { return AlternateExample(ex) })}
 }
 
 type ClozeBlank struct {

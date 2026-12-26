@@ -51,67 +51,42 @@ export default function () {
     'storm review not 5xx': (r) => r.status < 500,
   });
 
-  // Practice attempt collision group: 20 VUs hammer 10 fixed keys across bench011..bench020.
-  const attUser = data.users[10 + slot];
-  const attKey = `${STORM_TAG}-att-${slot}`;
-  const attRes = http.post(
-    `${BASE_URL}/api/practice/attempts`,
-    JSON.stringify({
-      target_kind: 'word',
-      target_key: word.target_key,
-      word_id: word.word_id,
-      skill: 'article',
-      exercise_type: 'choice',
-      prompt_hash: `${STORM_TAG}-prompt-${slot}`,
-      correct: true,
-      hint_used: false,
-      error_code: '',
-      duration_ms: 750,
-      sample_prompt: { lemma: word.lemma },
-    }),
+  // Sprint finish collision group: 20 VUs hammer 10 fixed keys across bench011..bench020.
+  const sprintUser = data.users[10 + slot];
+  const sprintKey = `${STORM_TAG}-sprint-${slot}`;
+  const sprintRes = http.post(
+    `${BASE_URL}/api/practice/sprint/finish`,
+    JSON.stringify({ total: 10, correct: 8, duration_ms: 750 }),
     {
       headers: {
-        Authorization: `Bearer ${attUser.token}`,
+        Authorization: `Bearer ${sprintUser.token}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': attKey,
+        'Idempotency-Key': sprintKey,
       },
-      tags: { route: 'storm_practice' },
+      tags: { route: 'storm_sprint' },
     }
   );
-  check(attRes, {
-    'storm practice status is 200': (r) => r.status === 200,
-    'storm practice not 5xx': (r) => r.status < 500,
+  check(sprintRes, {
+    'storm sprint status is 200': (r) => r.status === 200,
+    'storm sprint not 5xx': (r) => r.status < 500,
   });
 }
 
 export function teardown() {
   const data = benchData[0];
-  const word = data.learned_words[0];
 
-  // Payload tampering check: replay all 10 committed practice keys with flipped `correct`.
+  // Payload tampering check: replay all 10 committed sprint keys with changed `correct`.
   for (let slot = 0; slot < 10; slot++) {
-    const attUser = data.users[10 + slot];
-    const attKey = `${STORM_TAG}-att-${slot}`;
+    const sprintUser = data.users[10 + slot];
+    const sprintKey = `${STORM_TAG}-sprint-${slot}`;
     const res = http.post(
-      `${BASE_URL}/api/practice/attempts`,
-      JSON.stringify({
-        target_kind: 'word',
-        target_key: word.target_key,
-        word_id: word.word_id,
-        skill: 'article',
-        exercise_type: 'choice',
-        prompt_hash: `${STORM_TAG}-prompt-${slot}`,
-        correct: false,
-        hint_used: false,
-        error_code: 'wrong_article',
-        duration_ms: 750,
-        sample_prompt: { lemma: word.lemma },
-      }),
+      `${BASE_URL}/api/practice/sprint/finish`,
+      JSON.stringify({ total: 10, correct: 7, duration_ms: 750 }),
       {
         headers: {
-          Authorization: `Bearer ${attUser.token}`,
+          Authorization: `Bearer ${sprintUser.token}`,
           'Content-Type': 'application/json',
-          'Idempotency-Key': attKey,
+          'Idempotency-Key': sprintKey,
         },
         tags: { route: 'storm_tamper' },
       }

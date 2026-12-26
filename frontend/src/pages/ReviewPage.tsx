@@ -13,7 +13,7 @@ import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { isPackStoreSupported } from '../session/packStore'
 import { usePreferences } from '../session/preferences'
 import { createStudyTimer } from '../session/timer'
-import type { CorpusSentence, ReviewIntervals, ReviewItem, ReviewMode, ReviewRating, Word, WordExample } from '../types/api'
+import type { CorpusSentence, ReviewIntervals, ReviewItem, ReviewRating, Word, WordExample } from '../types/api'
 
 const ratings = [['good', 'Good'], ['hard', 'Hard'], ['again', 'Again']] as const
 
@@ -22,20 +22,19 @@ export function ReviewPage({ userId }: { userId?: number } = {}) {
   const { reviewBatchSize } = usePreferences()
   const id = Number(params.get('deck_id'))
   const deckId = Number.isSafeInteger(id) && id > 0 ? id : undefined
-  const mode: ReviewMode | undefined = params.get('mode') === 'weak' ? 'weak' : undefined
   const rawLimit = Number(params.get('limit'))
   const limit = Number.isSafeInteger(rawLimit) && rawLimit > 0
     ? rawLimit
     : reviewBatchSize > 0
       ? reviewBatchSize
       : undefined
-  return <ReviewSession key={`${deckId ?? ''}:${mode ?? ''}:${limit ?? ''}`} deckId={deckId} mode={mode} limit={limit} userId={userId} />
+  return <ReviewSession key={`${deckId ?? ''}:${limit ?? ''}`} deckId={deckId} limit={limit} userId={userId} />
 }
 
-function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?: ReviewMode; limit?: number; userId?: number }) {
+function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: number; userId?: number }) {
   const sessionOptions = useMemo<ReviewRequestOptions | undefined>(() => (
-    deckId !== undefined || mode !== undefined || limit !== undefined ? { deckId, mode, limit } : undefined
-  ), [deckId, mode, limit])
+    deckId !== undefined || limit !== undefined ? { deckId, limit } : undefined
+  ), [deckId, limit])
   const load = useCallback(async () => {
     try {
       return await getReviewSessionCached(sessionOptions)
@@ -105,12 +104,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
         pending.current = { rating, key: newIdempotencyKey(), durationMs: timerRef.current?.readMs() ?? 0 }
       }
       const { key, durationMs } = pending.current
-      const submitOptions = durationMs > 0 || mode === 'weak'
-        ? {
-            ...(durationMs > 0 ? { durationMs } : {}),
-            ...(mode === 'weak' ? { allowEarly: true } : {}),
-          }
-        : undefined
+      const submitOptions = durationMs > 0 ? { durationMs } : undefined
       const res = submitOptions
         ? await submitReview(item.word.id, rating, key, submitOptions)
         : await submitReview(item.word.id, rating, key)
@@ -120,7 +114,6 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
         due_at: res.due_at ?? null,
         reps: res.reps,
         lapses: res.lapses,
-        consecutive_lapses: res.consecutive_lapses,
         sync_seq: res.sync_seq,
       })
       if (res.already_reviewed) return skipReviewed()
@@ -143,7 +136,7 @@ function ReviewSession({ deckId, mode, limit, userId }: { deckId?: number; mode?
     <h1 className="text-xl font-semibold">Deck not found</h1>
     <Link to="/library?view=decks" className="inline-flex items-center underline">Back to Decks</Link>
   </section>
-  if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && (mode === 'weak' ? 'weak' : 'review')} /></>
+  if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && 'review'} /></>
 
   return (
     <>

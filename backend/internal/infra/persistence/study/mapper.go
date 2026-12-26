@@ -15,7 +15,7 @@ func activeDeck(row sqlcdb.FindActiveDeckRow) domainstudy.ActiveDeck {
 	return domainstudy.ActiveDeck{
 		ID: row.ID, Slug: row.Slug, Name: row.Name, Series: row.Series, Level: row.Level,
 		IsPublic: row.IsPublic, ContentVersion: int(row.ContentVersion), DailyNewLimit: int(row.DailyNewLimit),
-		DailyReviewLimit: int(row.DailyReviewLimit), HideArticleBeforeAnswer: row.HideArticleBeforeAnswer,
+		HideArticleBeforeAnswer: row.HideArticleBeforeAnswer,
 	}
 }
 
@@ -24,7 +24,7 @@ func deckSummary(row sqlcdb.ListDecksRow) domainstudy.DeckSummary {
 		ActiveDeck: domainstudy.ActiveDeck{
 			ID: row.ID, Slug: row.Slug, Name: row.Name, Series: row.Series, Level: row.Level,
 			IsPublic: row.IsPublic, ContentVersion: int(row.ContentVersion), DailyNewLimit: int(row.DailyNewLimit),
-			DailyReviewLimit: int(row.DailyReviewLimit), HideArticleBeforeAnswer: row.HideArticleBeforeAnswer,
+			HideArticleBeforeAnswer: row.HideArticleBeforeAnswer,
 		},
 		Description: row.Description, InShelf: row.InShelf, SourceType: row.SourceType, TotalWords: int(row.TotalWords), LearnedWords: int(row.LearnedWords),
 		MasteredWords: int(row.MasteredWords), IsActive: row.IsActive,
@@ -121,19 +121,18 @@ type previewResponse struct {
 }
 
 type reviewResponse struct {
-	ConsecutiveLapses int              `json:"consecutive_lapses"`
-	SyncSeq           int64            `json:"sync_seq"`
-	WordID            int64            `json:"word_id"`
-	Status            string           `json:"status"`
-	DueAt             time.Time        `json:"due_at"`
-	Reps              int              `json:"reps"`
-	Lapses            int              `json:"lapses"`
-	AlreadyReviewed   bool             `json:"already_reviewed"`
-	Intervals         *previewResponse `json:"intervals,omitempty"`
+	SyncSeq         int64            `json:"sync_seq"`
+	WordID          int64            `json:"word_id"`
+	Status          string           `json:"status"`
+	DueAt           time.Time        `json:"due_at"`
+	Reps            int              `json:"reps"`
+	Lapses          int              `json:"lapses"`
+	AlreadyReviewed bool             `json:"already_reviewed"`
+	Intervals       *previewResponse `json:"intervals,omitempty"`
 }
 
 func storedReview(r domainstudy.ReviewResult) reviewResponse {
-	saved := reviewResponse{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed}
+	saved := reviewResponse{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		saved.Intervals = &previewResponse{Good: intervalResponse(p.Good), Hard: intervalResponse(p.Hard), Again: intervalResponse(p.Again)}
 	}
@@ -141,14 +140,14 @@ func storedReview(r domainstudy.ReviewResult) reviewResponse {
 }
 
 func (r reviewResponse) result() domainstudy.ReviewResult {
-	result := domainstudy.ReviewResult{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, ConsecutiveLapses: r.ConsecutiveLapses, AlreadyReviewed: r.AlreadyReviewed}
+	result := domainstudy.ReviewResult{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		result.Intervals = &domainsrs.Preview{Good: domainsrs.IntervalPreview(p.Good), Hard: domainsrs.IntervalPreview(p.Hard), Again: domainsrs.IntervalPreview(p.Again)}
 	}
 	return result
 }
 
-func mapWords[T sqlcdb.ListFavoriteWordsRow | sqlcdb.ListMasteredWordsRow | sqlcdb.ListLearnedWordsRow | sqlcdb.ListWeakWordsRow](rows []T, total int64, err error) ([]domainstudy.Word, int, error) {
+func mapWords[T sqlcdb.ListFavoriteWordsRow | sqlcdb.ListMasteredWordsRow | sqlcdb.ListLearnedWordsRow](rows []T, total int64, err error) ([]domainstudy.Word, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}

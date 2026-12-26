@@ -9,7 +9,7 @@ const note = { word_id: 1, lemma: 'huis', article: 'het', en: 'house', note: 'a|
 const data: ExportResult = {
   scope: 'all', exported_at: date,
   words: [{ ...note, pos: 'common noun', plural: 'huizen', nl: 'woning', example_nl: 'Mijn\thuis',
-    example_en: 'My house', status: 'learned', is_favorite: true, reps: 4, lapses: 2, consecutive_lapses: 2 }],
+    example_en: 'My house', status: 'learned', is_favorite: true, reps: 4, lapses: 2 }],
   notes: [note, { ...note, word_id: 2, lemma: 'boek', en: 'book', note: 'read' }],
   sentences: [{ id: 8, word_id: null, nl: 'Ik\nlees.', en: 'I\tread.', source_type: 'manual', created_at: date }],
 }
@@ -38,7 +38,7 @@ it('emits scoped CSV headers and quotes commas, newlines and double quotes', () 
   const csv = formatExportCsv({ ...data, scope: 'notes', notes: [{ ...note, note: 'a,"b"\r\nc' }] })
   expect(csv).toBe('\uFEFFlemma,article,en,note,updated_at\r\nhuis,het,house,"a,""b""\r\nc",' + date + '\r\n')
   expect(formatExportCsv({ ...data, scope: 'sentences' })).toMatch(/^\uFEFFnl,en,source_type,created_at\r\n/)
-  expect(formatExportCsv({ ...data, scope: 'weak' }).split('\r\n')[0]).toBe(
+  expect(formatExportCsv({ ...data, scope: 'learned' }).split('\r\n')[0]).toBe(
     '\uFEFFlemma,article,pos,plural,en,nl,example_nl,example_en,status,is_favorite,reps,lapses,note,updated_at')
   const all = formatExportCsv(data)
   expect(all.startsWith('\uFEFFtype,lemma,')).toBe(true)
@@ -55,7 +55,7 @@ it('keeps Anki records on one line with five fields and sanitized tags', () => {
   const lines = formatExportAnkiTsv(data).split('\n')
   expect(lines.slice(0, 3)).toEqual(['#separator:tab', '#html:false', '#columns:Front\tBack\tExample\tNote\tTags'])
   expect(lines.slice(3).map(line => line.split('\t'))).toEqual([
-    ['het huis', 'house', 'Mijn huis — My house', 'a|b c', 'thoth learned favorite weak common_noun'],
+    ['het huis', 'house', 'Mijn huis — My house', 'a|b c', 'thoth learned favorite common_noun'],
     ['het boek', 'book', '', 'read', 'thoth note'],
     ['Ik lees.', 'I read.', '', '', 'thoth sentence manual'],
   ])

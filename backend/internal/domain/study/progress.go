@@ -7,14 +7,13 @@ import (
 )
 
 type ProgressSnapshot struct {
-	SyncSeq           int64
-	WordID            int64
-	Status            string
-	DueAt             *time.Time
-	Reps              int
-	Lapses            int
-	ConsecutiveLapses int
-	CardJSON          []byte
+	SyncSeq  int64
+	WordID   int64
+	Status   string
+	DueAt    *time.Time
+	Reps     int
+	Lapses   int
+	CardJSON []byte
 }
 
 type WordFlagsPatch struct {
@@ -41,26 +40,25 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
-	Replayed          bool
-	ConsecutiveLapses int
-	SyncSeq           int64
-	Intervals         *domainsrs.Preview
-	AlreadyReviewed   bool
-	WordID            int64
-	Status            string
-	DueAt             time.Time
-	Reps              int
-	Lapses            int
+	Replayed        bool
+	SyncSeq         int64
+	Intervals       *domainsrs.Preview
+	AlreadyReviewed bool
+	WordID          int64
+	Status          string
+	DueAt           time.Time
+	Reps            int
+	Lapses          int
 }
 
 type ProgressItem struct {
-	WordID                          int64
-	Status                          string
-	IsFavorite                      bool
-	DueAt                           *time.Time
-	Reps, Lapses, ConsecutiveLapses int
-	SyncSeq                         int64
-	UpdatedAt                       time.Time
+	WordID       int64
+	Status       string
+	IsFavorite   bool
+	DueAt        *time.Time
+	Reps, Lapses int
+	SyncSeq      int64
+	UpdatedAt    time.Time
 }
 
 func ValidatePull(sinceSeq int64, limit int) error {

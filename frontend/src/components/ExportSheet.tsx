@@ -8,7 +8,6 @@ const scopes: readonly [ExportScope, string][] = [
   ['all', 'All'],
   ['favorites', 'Favorites'],
   ['learned', 'Learned'],
-  ['weak', 'Weak'],
   ['mastered', 'Mastered'],
   ['notes', 'Notes'],
   ['sentences', 'Sentences'],

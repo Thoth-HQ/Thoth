@@ -108,21 +108,17 @@ export function useShortcuts(blocked: boolean, actions: Record<string, (() => vo
 }
 
 export function SessionState({ failed, retry, complete }: {
-  failed: boolean; retry: () => void; complete?: 'learn' | 'review' | 'weak'
+  failed: boolean; retry: () => void; complete?: 'learn' | 'review'
 }) {
   const title = complete === 'learn'
     ? 'All new words done for today'
-    : complete === 'weak'
-      ? 'All weak words reviewed'
-      : 'All due reviews done for today'
+    : 'All due reviews done for today'
   return (
     <section className="my-auto flex flex-col items-center gap-3">
       {complete ? <>
         <h1 className="text-xl font-semibold">{title}</h1>
         {complete === 'learn' && <Link to="/review" onClick={audioPlayer.unlock}
           className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Go to Review</Link>}
-        {complete === 'weak' && <Link to="/practice"
-          className="frost frost-strong flex items-center rounded-md px-5 font-semibold">Back to Practice</Link>}
       </> : <LoadState failed={failed} retry={retry} />}
       <Link to="/" className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">Back to Home</Link>
     </section>

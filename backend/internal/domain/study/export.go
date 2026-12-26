@@ -6,7 +6,7 @@ func NormalizeExportScope(scope string) (string, error) {
 	switch scope {
 	case "":
 		return "all", nil
-	case "all", "favorites", "learned", "weak", "mastered", "notes", "sentences":
+	case "all", "favorites", "learned", "mastered", "notes", "sentences":
 		return scope, nil
 	default:
 		return "", ErrInvalidInput
@@ -21,22 +21,21 @@ type ExportSnapshot struct {
 }
 
 type ExportWord struct {
-	WordID            int64
-	Lemma             string
-	Article           *string
-	Pos               *string
-	Plural            *string
-	EN                string
-	NL                string
-	ExampleNL         string
-	ExampleEN         string
-	Status            string
-	IsFavorite        bool
-	Reps              int32
-	Lapses            int32
-	ConsecutiveLapses int32
-	Note              string
-	UpdatedAt         time.Time
+	WordID     int64
+	Lemma      string
+	Article    *string
+	Pos        *string
+	Plural     *string
+	EN         string
+	NL         string
+	ExampleNL  string
+	ExampleEN  string
+	Status     string
+	IsFavorite bool
+	Reps       int32
+	Lapses     int32
+	Note       string
+	UpdatedAt  time.Time
 }
 
 type ExportNote struct {

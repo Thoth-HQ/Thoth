@@ -62,12 +62,12 @@ function memoryIDB() {
 
 const deck: ActiveDeck = {
   id: 1, slug: 'core', name: 'Core', is_public: true, content_version: 1,
-  daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false,
+  daily_new_limit: 20, hide_article_before_answer: false,
 }
 const personal = { ...deck, id: 2, is_public: false }
 const progress = (word_id: number, sync_seq: number): ProgressItem => ({
   word_id, status: 'learned', is_favorite: true, due_at: '2026-03-01', reps: 2, lapses: 1,
-  consecutive_lapses: 1, sync_seq, updated_at: '2026-02-01',
+  sync_seq, updated_at: '2026-02-01',
 })
 const makePack = (id: number, ids: number[], version = 1) => ({
   deck_id: id, slug: 'deck-' + id, content_version: version, schema_version: 1, sections: {},
@@ -161,7 +161,7 @@ it('persists paged progress and merges newer mutations without skipping interven
   setPackStoreUser(1)
   await hydratePackStore(1)
   expect(getCachedProgress(1, 1)).toMatchObject({
-    sync_seq: 20, status: 'mastered', due_at: null, is_favorite: false, consecutive_lapses: 1, reps: 2,
+    sync_seq: 20, status: 'mastered', due_at: null, is_favorite: false, reps: 2,
   })
   expect(getCachedProgress(1, 2)).toEqual(progress(2, 9))
   expect(getCachedProgress(1, 3)).toMatchObject({ status: 'new', reps: 0, is_favorite: true, sync_seq: 0 })
@@ -258,12 +258,12 @@ it('returns every cached word once, with the active deck first and only for the 
   expect(getAllCachedWords(2, 2)).toEqual([])
 })
 
-it('applies consecutive lapses, preserves omitted counts and accepts an explicit reset', async () => {
-  await applyLocalProgressMutation(1, { word_id: 1, consecutive_lapses: 3 })
+it('applies FSRS lapses, preserves omitted counts and accepts an explicit reset', async () => {
+  await applyLocalProgressMutation(1, { word_id: 1, lapses: 3 })
   await applyLocalProgressMutation(1, { word_id: 1, is_favorite: true })
-  expect(getCachedProgress(1, 1)?.consecutive_lapses).toBe(3)
-  await applyLocalProgressMutation(1, { word_id: 1, consecutive_lapses: 0 })
-  expect(getCachedProgress(1, 1)?.consecutive_lapses).toBe(0)
+  expect(getCachedProgress(1, 1)?.lapses).toBe(3)
+  await applyLocalProgressMutation(1, { word_id: 1, lapses: 0 })
+  expect(getCachedProgress(1, 1)?.lapses).toBe(0)
 })
 
 it('uses unique distractors with separate limits and excludes the active deck overflow', async () => {

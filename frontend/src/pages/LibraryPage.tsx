@@ -30,7 +30,6 @@ const saved = [
 const tabs = [
   ['favorites', 'Favorites'],
   ['learned', 'Learned'],
-  ['weak', 'Weak'],
   ['mastered', 'Mastered'],
 ] as const
 const limit = 20
@@ -38,7 +37,6 @@ const limit = 20
 const emptyMessages: Record<WordListFilter, string> = {
   favorites: 'No favorite words yet',
   learned: 'No learned words yet',
-  weak: 'No weak words yet',
   mastered: 'No mastered words yet',
 }
 
@@ -364,13 +362,6 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
 
   return (
     <>
-      {filter === 'weak' && items.length > 0 && (
-        <Link to="/review?mode=weak" onClick={audioPlayer.unlock}
-          className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--accent-terracotta)]">
-          <span>Review weak</span>
-          <span className="tabular-nums">{total}</span>
-        </Link>
-      )}
       <section className="paper-card rounded-md px-4">
       {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update word. Try again.</p>}
       {!items.length && (
@@ -404,7 +395,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
                 aria-label={'Add ' + word.lemma + ' to deck'} onClick={() => setDeckSheetWord(word)}>
                 <Icon name="plus" size={20} />
               </button>
-              {filter === 'learned' || filter === 'weak' ? (
+              {filter === 'learned' ? (
                 <button type="button" aria-label={word.is_favorite ? 'Remove favorite' : 'Add favorite'}
                   aria-pressed={word.is_favorite} disabled={busy} onClick={() => void toggleFavorite(word)}
                   className={'grid place-items-center disabled:opacity-50 ' +

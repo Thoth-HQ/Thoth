@@ -35,7 +35,6 @@ export interface ActiveDeck {
   is_public?: boolean
   content_version?: number
   daily_new_limit: number
-  daily_review_limit: number
   hide_article_before_answer: boolean
 }
 
@@ -90,11 +89,10 @@ export interface DeckPack {
 }
 
 export type DeckSettingsPatch = Partial<Pick<DeckSummary,
-  'daily_new_limit' | 'daily_review_limit' | 'hide_article_before_answer' | 'is_active'
+  'daily_new_limit' | 'hide_article_before_answer' | 'is_active'
 >>
 
 export type ReviewBatchSize = 0 | 10 | 20 | 50
-export type ReviewMode = 'due' | 'weak'
 
 export interface ServerPreferences {
   auto_play: 'all' | 'off'
@@ -227,7 +225,6 @@ export interface ProgressItem {
   due_at: string | null
   reps: number
   lapses: number
-  consecutive_lapses: number
   sync_seq: number
   updated_at: string
 }
@@ -259,7 +256,6 @@ interface ReviewQueueItem {
 }
 
 export interface ReviewQueueResult {
-  daily_review_limit: number
   today_reviewed: number
   items: ReviewQueueItem[]
 }
@@ -270,18 +266,16 @@ export interface ReviewItem {
 }
 
 export interface ReviewSessionResult {
-  daily_review_limit: number
   today_reviewed: number
   items: ReviewItem[]
 }
 
 export interface ReviewResult extends ProgressResult {
-  consecutive_lapses?: number
   already_reviewed: boolean
   intervals?: ReviewIntervals
 }
 
-export type WordListFilter = 'favorites' | 'mastered' | 'learned' | 'weak'
+export type WordListFilter = 'favorites' | 'mastered' | 'learned'
 
 interface Page<T> {
   items: T[]
@@ -422,10 +416,8 @@ interface Checkin {
 }
 
 interface Totals {
-  weak?: number
   notes?: number
   sentences?: number
-  mistakes?: number
   today_study_seconds?: number
   learned: number
   mastered: number
@@ -500,7 +492,7 @@ export interface DictionarySearchResult {
   items: DictionarySearchItem[]
 }
 
-export type ExportScope = 'all' | 'favorites' | 'learned' | 'weak' | 'mastered' | 'notes' | 'sentences'
+export type ExportScope = 'all' | 'favorites' | 'learned' | 'mastered' | 'notes' | 'sentences'
 export type ExportFormat = 'markdown' | 'csv' | 'anki-tsv'
 
 export interface ExportNote {
@@ -522,7 +514,6 @@ export interface ExportWord extends ExportNote {
   is_favorite: boolean
   reps: number
   lapses: number
-  consecutive_lapses: number
 }
 
 type ExportSentence = Omit<SavedSentence, 'audio_url'>
@@ -608,71 +599,7 @@ export type WordCapturesResult = {
   items: WordPhotoAnchor[]
 }
 
-type PracticeTargetKind = 'word' | 'form' | 'phrase' | 'grammar'
-export type PracticeSkill = 'article' | 'spelling' | 'conjugation' | 'cloze' | 'word_order' | 'listening'
-export type PracticeExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
-export type MistakeState = 'open' | 'clearing' | 'resolved' | 'dismissed'
-
-export interface PracticeAttemptInput {
-  target_kind: PracticeTargetKind
-  target_key: string
-  word_id?: number | null
-  skill: PracticeSkill
-  exercise_type: PracticeExerciseType
-  prompt_hash: string
-  correct: boolean
-  hint_used?: boolean
-  error_code?: string
-  duration_ms?: number
-  sample_prompt?: Record<string, unknown>
-}
-
-export interface PracticeAttemptResult {
-  recorded: boolean
-  already_recorded: boolean
-  target_id: number
-  skill: PracticeSkill
-  mistake_state: MistakeState | ''
-}
-
-interface AlternateExample {
-  nl: string
-  en: string
-  target_forms: string[]
-  audio_url: string | null
-  prompt_hash: string
-}
-
-export interface MistakeItem {
-  target_id: number
-  target_kind: PracticeTargetKind
-  target_key: string
-  skill: PracticeSkill
-  word_id: number | null
-  lemma: string
-  article: string | null
-  en: string
-  audio_word_url: string | null
-  state: 'open' | 'clearing'
-  last_error_code: string
-  last_prompt_hash: string
-  sample_prompt: Record<string, unknown>
-  lapse_count: number
-  updated_at: string
-  alternate_examples: AlternateExample[]
-}
-
-export interface MistakeListResult {
-  items: MistakeItem[]
-  total: number
-}
-
-export interface DismissMistakeResult {
-  target_id: number
-  skill: PracticeSkill
-  state: 'dismissed'
-}
-
+type PracticeTargetKind = 'word' | 'phrase'
 export interface ClozeBlank {
   start: number
   end: number

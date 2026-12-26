@@ -26,24 +26,18 @@ type Operation struct {
 	OperationKey   string
 	DurationMS     *int
 	StudySeconds   int
-	AllowEarly     bool
 }
 
 type ReviewQueueQuery struct {
-	Compact                     bool
-	Mode                        string
-	Limit                       int
-	UserID                      int64
-	DeckID                      *int64
-	OccurredAt                  time.Time
-	Day                         DayWindow
-	Remaining, DailyReviewLimit int
+	Compact    bool
+	Limit      int
+	UserID     int64
+	DeckID     *int64
+	OccurredAt time.Time
+	Day        DayWindow
 }
 
 type ProgressRepository interface {
-	RecordPracticeAttempt(ctx context.Context, userID int64, in PracticeAttemptInput, occurredAt time.Time) (PracticeAttemptResult, error)
-	ListActiveMistakes(ctx context.Context, userID int64, limit int) (MistakeListResult, error)
-	DismissMistake(ctx context.Context, userID, targetID int64, skill string, occurredAt time.Time) (DismissMistakeResult, error)
 	ListClozeItems(ctx context.Context, userID int64, query ClozeQuery) ([]ClozeItem, error)
 	ExportSnapshot(ctx context.Context, userID int64, scope string) (ExportSnapshot, error)
 	CreateDeck(ctx context.Context, userID int64, deck CustomDeck) (DeckSummary, error)
@@ -60,7 +54,7 @@ type ProgressRepository interface {
 	ListWords(ctx context.Context, userID int64, filter string, deckID *int64, page, limit int) ([]Word, int, error)
 	Today(ctx context.Context, userID int64, date string) (Checkin, error)
 	StreakDays(ctx context.Context, userID int64, date string) (int, error)
-	CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap, reviewCap int) (learnRemaining, reviewDue int, err error)
+	CountHomeBounded(ctx context.Context, userID, deckID int64, now time.Time, learnCap int) (learnRemaining, reviewDue int, err error)
 	Checkins(ctx context.Context, userID int64, date string, days int) ([]Checkin, error)
 	Totals(ctx context.Context, userID int64, date string) (Totals, error)
 	Preferences(ctx context.Context, userID int64) (Preferences, error)

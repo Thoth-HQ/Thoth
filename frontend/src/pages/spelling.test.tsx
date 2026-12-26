@@ -49,15 +49,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates accents, reports attempts, and logs session idempotently', async () => {
-  const attempts: { key: string | null; body: Record<string, unknown> }[] = []
+it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates accents, and logs session idempotently', async () => {
   let finishCalls = 0
   request.mockImplementation(async (url, init) => {
     if (url === '/api/practice/spelling?limit=15') return Response.json({ items })
-    if (url === '/api/practice/attempts') {
-      attempts.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: JSON.parse(String(init?.body)) })
-      return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'spelling', mistake_state: 'open' })
-    }
     if (url === '/api/words/12/flags') return Response.json({ word_id: 12, status: 'learned', is_favorite: true })
     if (url === '/api/practice/sprint/finish') {
       finishCalls++
@@ -140,12 +135,6 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
   expect(retryKey).toBe(firstKey)
   expect(JSON.parse(String(finishList()[1][1]?.body))).toMatchObject({ total: 4, correct: 2 })
 
-  expect(attempts).toHaveLength(4)
-  expect(attempts[2].key).toBeTruthy()
-  expect(attempts[2].body).toMatchObject({
-    target_kind: 'word', target_key: 'word:uitspraak', word_id: 12,
-    skill: 'spelling', exercise_type: 'typing', correct: false, hint_used: true, error_code: 'wrong_spelling',
-  })
 
   fireEvent.click(screen.getByRole('button', { name: 'Practice 2 again' }))
   expect(screen.getByText('1 / 2')).toBeVisible()
@@ -195,7 +184,7 @@ it('samples spelling locally from IndexedDB pack without requesting /api/practic
   setCacheUser(1)
   const deck = {
     id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1,
-    daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false,
+    daily_new_limit: 20, hide_article_before_answer: false,
   }
   const packWords = Array.from({ length: 6 }, (_, idx) => ({
     id: idx + 1,
@@ -249,7 +238,6 @@ it('preserves duration_ms on retry and surfaces star failure errors in SpellingP
   let finishCalls = 0
   request.mockImplementation(async url => {
     if (url === '/api/practice/spelling?limit=15') return Response.json({ items: [items[0]] })
-    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'spelling', mistake_state: 'open' })
     if (url === '/api/words/10/flags') return Response.json({}, { status: 500 })
     finishCalls++
     if (finishCalls === 1) return Response.json({}, { status: 503 })

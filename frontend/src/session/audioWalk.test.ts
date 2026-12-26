@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.mocked(getAllCachedWords).mockReturnValue(words.map(word => ({ word, sameDeck: true })))
   vi.mocked(getCachedProgress).mockImplementation((_, id) => ({
     status: id === 4 ? 'new' : 'learned', is_favorite: id % 2 === 0,
-    consecutive_lapses: id === 1 ? 4 : 2, updated_at: '2026-01-0' + id,
+    updated_at: '2026-01-0' + id,
   } as ProgressItem))
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -45,7 +45,7 @@ it('requires word audio and selects the first voiced example', () => {
 })
 
 it.each([
-  ['learned', [3, 2, 1]], ['favorites', [4, 2]], ['weak', [1, 3, 2]],
+  ['learned', [3, 2, 1]], ['favorites', [4, 2]],
 ] as const)('requires synced progress and orders %s', (source, ids) => {
   expect(sampleLocalAudioWalkTracks(9, source)).toBeNull()
   vi.mocked(isUserProgressSynced).mockReturnValue(true)
@@ -83,7 +83,7 @@ it('falls back to the learn session when sync fails', async () => {
   expect(await loadAudioWalkTracks(9, 'deck')).toEqual([buildAudioWalkTrack(word(2), true)])
 })
 
-it.each(['weak', 'learned', 'favorites'] as const)('loads remote %s only on cache miss', async source => {
+it.each(['learned', 'favorites'] as const)('loads remote %s only on cache miss', async source => {
   vi.mocked(listWords).mockResolvedValue({ items: words } as WordListResult)
   expect(await loadAudioWalkTracks(9, source, 2)).toHaveLength(2)
   expect(listWords).toHaveBeenCalledWith(source, { page: 1, limit: 2 })

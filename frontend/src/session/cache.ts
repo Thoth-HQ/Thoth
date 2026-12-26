@@ -63,8 +63,8 @@ const learn = slot(getLearnSession, () => {
 const reviews = new Map<string, ReturnType<typeof slot<ReviewSessionResult>>>()
 
 function reviewKey(options?: number | ReviewRequestOptions) {
-  const { deckId, mode, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
-  return `${deckId ?? 'all'}:${mode ?? 'due'}:${limit ?? 0}`
+  const { deckId, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
+  return `${deckId ?? 'all'}:${limit ?? 0}`
 }
 
 export const getHomeCached = home.get

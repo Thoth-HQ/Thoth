@@ -16,14 +16,12 @@ import { recordStudyMutation, warmAudio } from '../session/cache'
 const sources: readonly [AudioWalkSource, string][] = [
   ['learned', 'Learned'],
   ['favorites', 'Favorites'],
-  ['weak', 'Weak'],
   ['deck', 'Deck'],
 ]
 
 const emptyMessages: Record<AudioWalkSource, string> = {
   learned: 'No learned words yet',
   favorites: 'No favorites yet',
-  weak: 'No weak words yet',
   deck: 'No audio words yet',
 }
 

@@ -10,12 +10,17 @@ Defines cross-deck spaced repetition review (`Review`), inter-day `go-fsrs/v4` s
 
 ### Requirement: Cross-deck due review session and queue
 
-`GET /api/review/session` and `GET /api/review/queue` SHALL return the authenticated user's due learned words (`status = 'learned' AND due_at <= NOW()`) across all decks (optionally filtered by `?deck_id=`), accompanied by `go-fsrs/v4` preview intervals for `good`, `hard`, and `again`. In As-Is, regular due queues are bounded by remaining `daily_review_limit` (while `mode=weak` queries words with `consecutive_lapses >= 2`).
+`GET /api/review/session` and `GET /api/review/queue` SHALL return all due learned words (`status = 'learned' AND due_at <= NOW()`) for the authenticated user across all decks (optionally filtered by `?deck_id=`), accompanied by `go-fsrs/v4` preview intervals for `good`, `hard`, and `again`. Due queues MUST NOT be capped by a daily review limit, while supporting batch pagination. Weak-word mode (`mode=weak`) MUST NOT be exposed.
 
 #### Scenario: Due words surface across all decks
 
 - **WHEN** a user switches active decks and requests `GET /api/review/session` without `deck_id`
 - **THEN** due learned words from previously studied decks are still included in the review queue
+
+#### Scenario: All due learned words remain reviewable without a daily review cap
+
+- **WHEN** a user has 150 due learned words across their decks and requests `GET /api/review/session`
+- **THEN** all due words are eligible for review across paginated batches without hitting a daily review cap
 
 #### Scenario: Optional deck filter narrows review queue
 
@@ -33,12 +38,12 @@ The scheduling engine SHALL use `go-fsrs/v4` with `EnableShortTerm = false` so s
 
 ### Requirement: Atomic review submission and rating semantics
 
-`POST /api/review/submit` SHALL accept `{word_id, rating: "good"|"hard"|"again", allow_early?, duration_ms?}` with an optional `Idempotency-Key` (As-Is). In one DB transaction, it SHALL verify the word is `learned` and eligible (due, same-day retest, or As-Is weak card with `allow_early`), update `user_progress`, insert `review_logs`, count `daily_checkins.reviewed_count` once per unique word/day, and store keyed responses.
+`POST /api/review/submit` SHALL accept `{word_id, rating: "good"|"hard"|"again", duration_ms?}` with an optional `Idempotency-Key` (until mandatory idempotency is introduced). In one DB transaction, it SHALL verify the word is `learned` and eligible (currently due or a same-day retest of a word already reviewed today), update `user_progress`, insert `review_logs`, count `daily_checkins.reviewed_count` once per unique word/day, and store keyed responses.
 
 #### Scenario: Good or Hard rating advances FSRS schedule
 
 - **WHEN** a user submits `rating: "good"` or `"hard"` for a due learned word
-- **THEN** the system updates `fsrs_card` and `due_at`, resets `consecutive_lapses` to 0, increments `reps`, and returns the updated state
+- **THEN** the system updates `fsrs_card`, `due_at`, and `reps`, and returns the updated state
 
 #### Scenario: Again rating increments lapses and triggers in-session retest
 
@@ -52,7 +57,7 @@ The scheduling engine SHALL use `go-fsrs/v4` with `EnableShortTerm = false` so s
 
 #### Scenario: Reviewing a non-learned or non-due regular word is rejected
 
-- **WHEN** a client submits `POST /api/review/submit` for a word with `status != 'learned'` or a non-due regular word
+- **WHEN** a client submits `POST /api/review/submit` for a word with `status != 'learned'` or a non-due word not reviewed earlier today
 - **THEN** the system returns HTTP `409 Conflict` without modifying progress
 
 #### Scenario: Conflicting Idempotency-Key payload returns 409

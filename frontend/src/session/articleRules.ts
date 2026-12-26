@@ -25,12 +25,11 @@ export function getArticleHint(lemma: string, article: 'de' | 'het'): string | n
 
 export function sampleLocalArticleSprint(userId: number, limit = 30): ArticlePracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
-  const tiers: ArticlePracticeItem[][] = [[], [], [], []]
+  const tiers: ArticlePracticeItem[][] = [[], [], []]
   for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     if (word.article !== 'de' && word.article !== 'het') continue
     const progress = getCachedProgress(userId, word.id)
-    const weak = progress?.status === 'learned' && progress.consecutive_lapses >= 2
-    const tier = tiers[weak ? 0 : progress ? 1 : sameDeck ? 2 : 3]
+    const tier = tiers[progress ? 0 : sameDeck ? 1 : 2]
     tier.push({
       word_id: word.id, lemma: word.lemma, syllables: word.syllables, article: word.article,
       en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url,

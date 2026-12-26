@@ -11,8 +11,6 @@ interface AnswerProps<T> {
   heading: ReactNode
   gloss?: string
   children: ReactNode
-  extraFeedback?: ReactNode
-  secondaryAction?: ReactNode
 }
 
 interface TypingProps<T> extends AnswerProps<T> {
@@ -27,7 +25,7 @@ interface TypingProps<T> extends AnswerProps<T> {
 }
 
 export function DrillTypingForm<T>(props: TypingProps<T>) {
-  const { session, target, inputLabel, placeholder, expectedLabel, errorCode, classifyError, check, children, paradigm, extraFeedback, secondaryAction } = props
+  const { session, target, inputLabel, placeholder, expectedLabel, errorCode, classifyError, check, children, paradigm } = props
   const formId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [input, setInput] = useState('')
@@ -46,15 +44,13 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
     const correct = !revealed && checked.correct
     const code = correct ? undefined : (classifyError ? classifyError(input, session.item, revealed) : errorCode)
     setResult({ ...checked, correct, revealed, errorCode: code })
-    session.answer({
-      correct, hintUsed: hintLevel > 0, revealed, errorCode: code,
-    })
+    session.answer(correct)
   }
 
   if (result) {
     return (
       <DrillPanel>
-        <DrillAnswerHeader session={session} word={props.word} result={result} heading={props.heading} gloss={props.gloss} extraFeedback={extraFeedback}>
+        <DrillAnswerHeader session={session} word={props.word} result={result} heading={props.heading} gloss={props.gloss}>
           {!result.correct && !result.revealed && (
             <DrillSpellingDiff diff={result.diff} expectedLabel={expectedLabel} />
           )}
@@ -87,7 +83,6 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
             <Icon name="bulb" size={16} /> Hint
           </button>
           <div className="flex items-center gap-2">
-            {secondaryAction}
             <button type="button" onClick={() => submit(true)}
               className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
               Show answer
@@ -99,7 +94,7 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
   )
 }
 
-function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children, extraFeedback }:
+function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children }:
   AnswerProps<T> & { result: SpellingCheckResult & { revealed?: boolean; errorCode?: string } }) {
   const diagnostic = !result.correct && !result.revealed ? formatErrorDiagnostic(result.errorCode) : null
   return (
@@ -110,7 +105,6 @@ function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children,
             (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
             {result.correct ? 'Correct' : 'Missed'}
           </span>
-          {extraFeedback}
         </div>
         {session.starButton}
       </div>

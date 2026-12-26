@@ -77,23 +77,21 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var dueCount, weakCount, masteredCount, favCount, mistakeCount, sentCount, noteCount, customDeckCount, checkinCount int
+	var dueCount, masteredCount, favCount, sentCount, noteCount, customDeckCount, checkinCount int
 	if err := pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM user_progress WHERE user_id = $1 AND status = 'learned' AND due_at <= $2),
-		(SELECT count(*) FROM user_progress WHERE user_id = $1 AND status = 'learned' AND consecutive_lapses >= 2),
 		(SELECT count(*) FROM user_progress WHERE user_id = $1 AND status = 'mastered'),
 		(SELECT count(*) FROM user_progress WHERE user_id = $1 AND is_favorite = TRUE),
-		(SELECT count(*) FROM user_mistakes WHERE user_id = $1 AND state IN ('open', 'clearing')),
 		(SELECT count(*) FROM user_favorite_examples WHERE user_id = $1),
 		(SELECT count(*) FROM user_word_notes WHERE user_id = $1),
 		(SELECT count(*) FROM decks WHERE owner_user_id = $1 AND is_public = FALSE),
 		(SELECT count(*) FROM daily_checkins WHERE user_id = $1)`, demoUser.ID, now).
-		Scan(&dueCount, &weakCount, &masteredCount, &favCount, &mistakeCount, &sentCount, &noteCount, &customDeckCount, &checkinCount); err != nil {
+		Scan(&dueCount, &masteredCount, &favCount, &sentCount, &noteCount, &customDeckCount, &checkinCount); err != nil {
 		t.Fatal(err)
 	}
-	if dueCount == 0 || weakCount == 0 || masteredCount == 0 || favCount == 0 || mistakeCount == 0 || sentCount == 0 || noteCount == 0 || customDeckCount != 0 || checkinCount != 9 {
-		t.Fatalf("unexpected golden state: due=%d weak=%d mastered=%d fav=%d mistakes=%d sents=%d notes=%d customDecks=%d checkins=%d",
-			dueCount, weakCount, masteredCount, favCount, mistakeCount, sentCount, noteCount, customDeckCount, checkinCount)
+	if dueCount == 0 || masteredCount == 0 || favCount == 0 || sentCount == 0 || noteCount == 0 || customDeckCount != 0 || checkinCount != 9 {
+		t.Fatalf("unexpected golden state: due=%d mastered=%d fav=%d sents=%d notes=%d customDecks=%d checkins=%d",
+			dueCount, masteredCount, favCount, sentCount, noteCount, customDeckCount, checkinCount)
 	}
 
 	// Ensure active deck still has at least one unlearned word.
@@ -116,10 +114,6 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		)) +
 		(SELECT count(*) FROM user_word_notes n WHERE n.user_id = $1 AND NOT EXISTS (
 			SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id WHERE dw.word_id = n.word_id AND d.is_public = TRUE
-		)) +
-		(SELECT count(*) FROM user_mistakes m JOIN learning_targets t ON t.id = m.target_id
-		 WHERE m.user_id = $1 AND t.word_id IS NOT NULL AND NOT EXISTS (
-			SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id WHERE dw.word_id = t.word_id AND d.is_public = TRUE
 		))`, demoUser.ID).Scan(&nonPublicRefs); err != nil {
 		t.Fatal(err)
 	}

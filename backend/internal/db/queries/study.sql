@@ -54,17 +54,15 @@ WHERE user_id = $1 AND is_active AND deck_id <> $2;
 
 -- name: UpsertUserDeckSettings :exec
 INSERT INTO user_deck_settings AS u (
-    user_id, deck_id, daily_new_limit, daily_review_limit, hide_article_before_answer, is_active
+    user_id, deck_id, daily_new_limit, hide_article_before_answer, is_active
 ) VALUES (
     sqlc.arg(user_id), sqlc.arg(deck_id),
     COALESCE(sqlc.narg(daily_new_limit)::int, 20),
-    COALESCE(sqlc.narg(daily_review_limit)::int, 100),
     COALESCE(sqlc.narg(hide_article_before_answer)::boolean, FALSE),
     COALESCE(sqlc.narg(is_active)::boolean, FALSE)
 )
 ON CONFLICT (user_id, deck_id) DO UPDATE SET
     daily_new_limit = COALESCE(sqlc.narg(daily_new_limit), u.daily_new_limit),
-    daily_review_limit = COALESCE(sqlc.narg(daily_review_limit), u.daily_review_limit),
     hide_article_before_answer = COALESCE(sqlc.narg(hide_article_before_answer), u.hide_article_before_answer),
     is_active = COALESCE(sqlc.narg(is_active), u.is_active),
     updated_at = now()
@@ -82,7 +80,7 @@ WHERE user_id = $1 AND word_id = $2
 FOR UPDATE;
 
 -- name: LockUserProgressForReview :one
-SELECT status, fsrs_card, due_at, reps, lapses, consecutive_lapses, sync_seq
+SELECT status, fsrs_card, due_at, reps, lapses, sync_seq
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE;
@@ -119,11 +117,8 @@ SELECT
         WHERE dw.deck_id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND COALESCE(up.status, 'new') = 'new'
         LIMIT sqlc.arg(learn_cap)
     ) n) AS learn_remaining,
-    (SELECT count(*) FROM (
-        SELECT 1 FROM user_progress p
-        WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned' AND p.due_at <= sqlc.arg(occurred_at)::timestamptz
-        LIMIT sqlc.arg(review_cap)
-    ) r) AS review_due;
+    (SELECT count(*) FROM user_progress p
+     WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned' AND p.due_at <= sqlc.arg(occurred_at)::timestamptz) AS review_due;
 
 -- name: ListCheckinsWindow :many
 SELECT to_char(checkin_date, 'YYYY-MM-DD') AS date, learned_count, reviewed_count, study_seconds
@@ -137,10 +132,8 @@ ORDER BY checkin_date;
 SELECT count(*) FILTER (WHERE status = 'learned') AS learned,
        count(*) FILTER (WHERE status = 'mastered') AS mastered,
        count(*) FILTER (WHERE is_favorite) AS favorites,
-       count(*) FILTER (WHERE status = 'learned' AND consecutive_lapses >= 2) AS weak,
        (SELECT count(*) FROM user_word_notes n WHERE n.user_id = sqlc.arg(user_id)) AS notes,
        (SELECT count(*) FROM user_favorite_examples f WHERE f.user_id = sqlc.arg(user_id)) AS sentences,
-       (SELECT count(*) FROM user_mistakes m WHERE m.user_id = sqlc.arg(user_id) AND m.state IN ('open', 'clearing')) AS mistakes,
        COALESCE((SELECT c.study_seconds FROM daily_checkins c
                  WHERE c.user_id = sqlc.arg(user_id) AND c.checkin_date = sqlc.arg(today)), 0)::int AS today_study_seconds
 FROM user_progress p
@@ -153,25 +146,17 @@ WITH latest AS (
     WHERE l.user_id = sqlc.arg(user_id) AND l.mode = 'review'
       AND l.reviewed_at >= sqlc.arg(day_start) AND l.reviewed_at < sqlc.arg(day_end)
     ORDER BY l.word_id, l.reviewed_at DESC, l.id DESC
-), eligible AS (
-    SELECT p.word_id, p.due_at, COALESCE(l.rating = 'again', FALSE) AS retest
-    FROM user_progress p LEFT JOIN latest l ON l.word_id = p.word_id
-    WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned'
-      AND (p.due_at <= sqlc.arg(occurred_at)::timestamptz OR l.rating = 'again')
-      AND (sqlc.narg(deck_id)::bigint IS NULL OR EXISTS (
-          SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
-          WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND dw.word_id = p.word_id AND dw.deck_id = sqlc.narg(deck_id)
-      ))
-), queue AS (
-    (SELECT word_id FROM eligible WHERE NOT retest ORDER BY due_at, word_id
-     LIMIT LEAST(sqlc.arg(remaining)::int, sqlc.narg(batch_limit)::int))
-    UNION ALL
-    SELECT word_id FROM eligible WHERE retest
 )
 SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
-FROM queue q JOIN user_progress p ON p.user_id = sqlc.arg(user_id) AND p.word_id = q.word_id
+FROM user_progress p LEFT JOIN latest l ON l.word_id = p.word_id
+WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned'
+  AND (p.due_at <= sqlc.arg(occurred_at)::timestamptz OR l.rating = 'again')
+  AND (sqlc.narg(deck_id)::bigint IS NULL OR EXISTS (
+      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+      WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND dw.word_id = p.word_id AND dw.deck_id = sqlc.narg(deck_id)
+  ))
 ORDER BY p.due_at, p.word_id
-LIMIT COALESCE(sqlc.narg(batch_limit)::int, sqlc.arg(daily_review_limit)::int);
+LIMIT sqlc.narg(batch_limit)::int;
 
 -- name: GetLatestSameDayReviewRating :one
 SELECT rating FROM review_logs
@@ -191,11 +176,10 @@ SELECT EXISTS (
 UPDATE user_progress
 SET status = 'learned', fsrs_card = sqlc.arg(fsrs_card), due_at = sqlc.arg(due_at)::timestamptz,
     reps = sqlc.arg(reps), lapses = sqlc.arg(lapses),
-    consecutive_lapses = CASE WHEN sqlc.arg(is_lapse)::boolean THEN consecutive_lapses + 1 ELSE 0 END,
     sync_seq = nextval('user_progress_sync_seq'),
     last_review_at = sqlc.arg(occurred_at)::timestamptz, updated_at = sqlc.arg(occurred_at)
 WHERE user_id = sqlc.arg(user_id) AND word_id = sqlc.arg(word_id)
-RETURNING sync_seq, consecutive_lapses;
+RETURNING sync_seq;
 
 -- name: InsertReviewLog :exec
 INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
@@ -299,7 +283,7 @@ ORDER BY p.updated_at DESC, w.id
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: PullProgress :many
-SELECT word_id, status, is_favorite, due_at, reps, lapses, consecutive_lapses, sync_seq, updated_at
+SELECT word_id, status, is_favorite, due_at, reps, lapses, sync_seq, updated_at
 FROM user_progress
 WHERE user_id = sqlc.arg(user_id) AND sync_seq > 0 AND sync_seq > sqlc.arg(since_seq)
 ORDER BY sync_seq
@@ -338,44 +322,6 @@ DELETE FROM deck_words WHERE deck_id = $1 AND word_id = $2 RETURNING word_id;
 UPDATE decks SET content_version = content_version + 1
 WHERE id = sqlc.arg(deck_id) AND owner_user_id = sqlc.arg(user_id)::bigint
 RETURNING content_version;
-
--- name: CountWeakWords :one
-SELECT count(*)
-FROM user_progress p JOIN words w ON w.id = p.word_id
-WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned' AND p.consecutive_lapses >= 2
-  AND (sqlc.narg(deck_id)::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
-      WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND dw.word_id = w.id AND dw.deck_id = sqlc.narg(deck_id)
-  ));
-
--- name: ListWeakWords :many
-SELECT w.id, w.lemma, w.syllables,
-       COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
-       w.is_reflexive, w.ipa, COALESCE(w.pos, '') AS pos,
-       COALESCE(NULLIF(w.poses, 'null'::jsonb), '[]'::jsonb)::jsonb AS poses,
-       w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations,
-       w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
-       COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
-       p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses
-FROM user_progress p JOIN words w ON w.id = p.word_id
-WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned' AND p.consecutive_lapses >= 2
-  AND (sqlc.narg(deck_id)::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
-      WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND dw.word_id = w.id AND dw.deck_id = sqlc.narg(deck_id)
-  ))
-ORDER BY p.consecutive_lapses DESC, p.updated_at DESC, w.id
-LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
-
--- name: ListWeakReviewQueue :many
-SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
-FROM user_progress p
-WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned' AND p.consecutive_lapses >= 2
-  AND (sqlc.narg(deck_id)::bigint IS NULL OR EXISTS (
-      SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
-      WHERE (d.is_public OR d.owner_user_id = sqlc.arg(user_id)) AND dw.word_id = p.word_id AND dw.deck_id = sqlc.narg(deck_id)
-  ))
-ORDER BY p.consecutive_lapses DESC, p.updated_at DESC, p.word_id
-LIMIT sqlc.arg(queue_limit);
 
 -- name: GetUserPreferences :one
 SELECT auto_play, article_colors, syllable_breaks, review_batch_size
@@ -478,7 +424,7 @@ SELECT up.word_id, w.lemma, w.article, w.pos, w.plural,
        COALESCE(w.senses->0->>'nl','')::text AS nl,
        COALESCE(w.examples->0->>'nl','')::text AS example_nl,
        COALESCE(w.examples->0->>'en','')::text AS example_en,
-       up.status, up.is_favorite, up.reps, up.lapses, up.consecutive_lapses,
+       up.status, up.is_favorite, up.reps, up.lapses,
        COALESCE(n.note,'')::text AS note, up.updated_at
 FROM user_progress up
 JOIN words w ON w.id = up.word_id
@@ -488,7 +434,6 @@ WHERE up.user_id = sqlc.arg(user_id) AND CASE sqlc.arg(scope)::text
     WHEN 'favorites' THEN up.is_favorite
     WHEN 'learned' THEN up.status = 'learned'
     WHEN 'mastered' THEN up.status = 'mastered'
-    WHEN 'weak' THEN up.status = 'learned' AND up.consecutive_lapses >= 2
     ELSE false END
 ORDER BY up.updated_at DESC, up.word_id LIMIT 10001;
 
@@ -502,51 +447,6 @@ ORDER BY n.updated_at DESC, n.word_id LIMIT 10001;
 SELECT id, word_id, nl, en, source_type, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT 10001;
-
--- name: FindPracticeAttempt :one
-SELECT request_hash, response FROM practice_attempts WHERE user_id = $1 AND operation_key = $2;
-
--- name: InsertPracticeAttempt :exec
-INSERT INTO practice_attempts (user_id, operation_key, request_hash, target_id, skill, exercise_type,
-    prompt_hash, correct, hint_used, error_code, duration_ms, occurred_at, response)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.narg(duration_ms)::int, $11, $12);
-
--- name: UpsertLearningTarget :one
-INSERT INTO learning_targets (kind, word_id, target_key)
-VALUES ($1, sqlc.narg(word_id)::bigint, $2)
-ON CONFLICT (target_key) DO UPDATE SET target_key = learning_targets.target_key
-RETURNING id, kind, word_id;
-
--- name: GetUserMistakeForUpdate :one
-SELECT user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at
-FROM user_mistakes WHERE user_id = $1 AND target_id = $2 AND skill = $3 FOR UPDATE;
-
--- name: UpsertUserMistake :exec
-INSERT INTO user_mistakes (user_id, target_id, skill, state, last_error_code, last_prompt_hash, sample_prompt, lapse_count, updated_at)
-VALUES (sqlc.arg(user_id), sqlc.arg(target_id), sqlc.arg(skill), sqlc.arg(state), sqlc.arg(last_error_code),
-        sqlc.arg(last_prompt_hash), sqlc.arg(sample_prompt), sqlc.arg(lapse_count), sqlc.arg(updated_at))
-ON CONFLICT (user_id, target_id, skill) DO UPDATE SET
-    state = excluded.state, last_error_code = excluded.last_error_code, last_prompt_hash = excluded.last_prompt_hash,
-    sample_prompt = excluded.sample_prompt, lapse_count = excluded.lapse_count, updated_at = excluded.updated_at
-WHERE user_mistakes.user_id = sqlc.arg(user_id);
-
--- name: CountActiveMistakes :one
-SELECT count(*) FROM user_mistakes WHERE user_id = $1 AND state IN ('open', 'clearing');
-
--- name: ListActiveMistakes :many
-SELECT m.target_id, m.skill, m.state, m.last_error_code, m.last_prompt_hash, m.sample_prompt, m.lapse_count, m.updated_at,
-       t.kind AS target_kind, t.target_key, t.word_id, COALESCE(w.lemma, '')::text AS lemma, w.article,
-       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
-FROM user_mistakes m JOIN learning_targets t ON t.id = m.target_id LEFT JOIN words w ON w.id = t.word_id
-WHERE m.user_id = $1 AND m.state IN ('open', 'clearing')
-ORDER BY m.updated_at DESC, m.target_id, m.skill LIMIT $2;
-
--- name: DismissUserMistake :one
-UPDATE user_mistakes SET state = 'dismissed', updated_at = $4
-WHERE user_id = $1 AND target_id = $2 AND skill = $3 RETURNING target_id, skill, state;
-
--- name: ListWordExamplesForMistakes :many
-SELECT id, examples FROM words WHERE id = ANY(sqlc.arg(word_ids)::bigint[]);
 
 -- name: ListClozeSentenceCandidates :many
 SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.audio_url, f.target_forms,

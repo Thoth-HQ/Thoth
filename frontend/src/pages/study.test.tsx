@@ -490,7 +490,7 @@ it('renders warm local Learn synchronously from IndexedDB pack without requestin
     },
   } as unknown as IDBFactory)
   setCacheUser(1)
-  const deck = { id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1, daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false }
+  const deck = { id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1, daily_new_limit: 20, hide_article_before_answer: false }
   const packWords = [
     word,
     ...[2, 3, 4].map(id => ({ ...word, id, lemma: 'woord' + id, syllables: null, senses: [{ pos: 'noun', en: 'sense' + id, nl: 'uitleg' + id }] })),
@@ -563,21 +563,20 @@ it('bookmarks example sentences and saves or clears personal word notes in WordD
   expect(screen.getByRole('button', { name: 'Add note' })).toBeVisible()
 })
 
-it('runs weak review mode with allow_early, explicit limit, batch preference, and duration tracking', async () => {
+it('honors an explicit review limit before the batch preference', async () => {
   updatePreferences({ reviewBatchSize: 20 })
   reply({ items: [{ word, intervals }] })
   reply({ already_reviewed: false })
   reply({ items: [{ word, intervals }] })
   reply({ already_reviewed: false })
 
-  const { unmount } = render(<MemoryRouter initialEntries={['/review?mode=weak&limit=10']}><ReviewPage /></MemoryRouter>)
+  const { unmount } = render(<MemoryRouter initialEntries={['/review?limit=10']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('Show answer')
-  expect(request.mock.calls[0][0]).toBe('/api/review/session?mode=weak&limit=10')
+  expect(request.mock.calls[0][0]).toBe('/api/review/session?limit=10')
   key(' ')
   click('Good')
-  await screen.findByText('All weak words reviewed')
-  expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
-  expect(body(1)).toMatchObject({ word_id: 1, rating: 'good', allow_early: true })
+  await screen.findByText('All due reviews done for today')
+  expect(body(1)).toMatchObject({ word_id: 1, rating: 'good' })
   unmount()
 
   render(<MemoryRouter initialEntries={['/review']}><ReviewPage /></MemoryRouter>)
@@ -657,7 +656,7 @@ it('hides syllable breaks on prompt cards and shows them only inside WordDetail'
   expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
 })
 
-it('loops cleanly between a single static example and corpus examples, and forwards consecutive_lapses', async () => {
+it('loops cleanly between a single static example and corpus examples', async () => {
   const singleExampleWord = { ...word, examples: [word.examples[0]] }
   reply({ items: [{ word: singleExampleWord, intervals }] })
   reply({
@@ -669,7 +668,7 @@ it('loops cleanly between a single static example and corpus examples, and forwa
       { id: 302, nl: 'We wagen nog een kans.', en: 'We take another chance.', register: 'spoken', word_count: 5, highlights: ['wagen'] },
     ],
   })
-  reply({ word_id: 1, status: 'learned', due_at: '2026-12-19T12:00:00Z', reps: 2, lapses: 1, consecutive_lapses: 2, sync_seq: 11 })
+  reply({ word_id: 1, status: 'learned', due_at: '2026-12-19T12:00:00Z', reps: 2, lapses: 1, sync_seq: 11 })
 
   render(<MemoryRouter initialEntries={['/review']}><ReviewPage userId={1} /></MemoryRouter>)
   await screen.findByText('Show answer')

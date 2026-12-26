@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import {
   checkTokenOrder, deterministicShuffleTokens, formatGrammarSentence, longestValidPrefixLength,
   type GrammarTokenOrderItem,
@@ -10,9 +10,7 @@ import { primary } from './StudySession'
 
 interface TokenOrderFormProps {
   item: GrammarTokenOrderItem
-  extraFeedback?: ReactNode
-  secondaryAction?: ReactNode
-  onSubmit: (result: { correct: boolean; hintUsed: boolean; revealed: boolean; errorCode?: string }) => void
+  onSubmit: (correct: boolean) => void
 }
 
 type TokenOrderResult = {
@@ -22,13 +20,12 @@ type TokenOrderResult = {
   submittedTokens: string[]
 }
 
-export function DrillTokenOrderForm({ item, extraFeedback, secondaryAction, onSubmit }: TokenOrderFormProps) {
+export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
   const bankOrder = useMemo(
     () => deterministicShuffleTokens(item.tokens, item.id),
     [item.id, item.tokens],
   )
   const [selectedIndices, setSelectedIndices] = useState<number[]>([])
-  const [hintUsed, setHintUsed] = useState(false)
   const [result, setResult] = useState<TokenOrderResult | null>(null)
 
   const placedSet = useMemo(() => new Set(selectedIndices), [selectedIndices])
@@ -53,7 +50,6 @@ export function DrillTokenOrderForm({ item, extraFeedback, secondaryAction, onSu
     const neededToken = target[prefixLength]
     const nextIndex = bankOrder.find(i => !used.has(i) && item.tokens[i] === neededToken)
     if (nextIndex === undefined) return
-    setHintUsed(true)
     setSelectedIndices([...nextPrefix, nextIndex])
   }
 
@@ -62,7 +58,7 @@ export function DrillTokenOrderForm({ item, extraFeedback, secondaryAction, onSu
     const submittedTokens = revealed ? [] : selectedIndices.map(i => item.tokens[i])
     const checked = revealed ? { correct: false, errorCode: item.error_code } : checkTokenOrder(submittedTokens, item)
     setResult({ ...checked, revealed, submittedTokens })
-    onSubmit({ correct: checked.correct, hintUsed, revealed, errorCode: checked.errorCode })
+    onSubmit(checked.correct)
   }
 
   if (result) {
@@ -79,7 +75,6 @@ export function DrillTokenOrderForm({ item, extraFeedback, secondaryAction, onSu
               (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
               {result.correct ? 'Correct' : 'Missed'}
             </span>
-            {extraFeedback}
           </div>
           {diagnostic && (
             <p className="text-sm font-semibold text-[var(--accent-terracotta)]">{diagnostic}</p>
@@ -158,7 +153,6 @@ export function DrillTokenOrderForm({ item, extraFeedback, secondaryAction, onSu
           )}
         </div>
         <div className="flex items-center gap-2">
-          {secondaryAction}
           <button type="button" onClick={() => submit(true)}
             className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
             Show answer

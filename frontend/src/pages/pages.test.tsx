@@ -9,7 +9,7 @@ import { getPreferences, setPreferencesUser } from '../session/preferences'
 
 const user = { id: 1, email: 'learner@example.org', display_name: 'Eva', role: 'user', created_at: '' }
 const deck = {
-  id: 1, name: 'General Dutch', is_active: true, daily_new_limit: 20, daily_review_limit: 100,
+  id: 1, name: 'General Dutch', is_active: true, daily_new_limit: 20,
   hide_article_before_answer: false, learned_words: 3, mastered_words: 2, total_words: 20,
 }
 const second = { ...deck, id: 2, name: 'Core Vocabulary', is_active: false }
@@ -255,11 +255,11 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
   expect(screen.getByRole('heading', { name: 'Preferences' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Back to Me' })).toHaveAttribute('href', '/me')
   fireEvent.click(screen.getByLabelText('Increase Daily new'))
-  await waitFor(() => expect(screen.getByLabelText('Decrease Daily review')).toBeEnabled())
+  await waitFor(() => expect(screen.getByLabelText('Decrease Daily new')).toBeEnabled())
   expect(screen.getByLabelText('Daily new')).toHaveTextContent('25')
-  fireEvent.click(screen.getByLabelText('Decrease Daily review'))
+  fireEvent.click(screen.getByLabelText('Decrease Daily new'))
   await screen.findByRole('alert')
-  expect(screen.getByLabelText('Daily review')).toHaveTextContent('100')
+  expect(screen.getByLabelText('Daily new')).toHaveTextContent('25')
 
   const hideSwitch = screen.getByRole('switch', { name: 'Hide de/het' })
   fireEvent.click(hideSwitch)
@@ -282,7 +282,7 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
     .map(([url, options]) => [url, options?.method, JSON.parse(String(options?.body))])).toEqual([
     ['/api/decks/2/settings', 'PATCH', { is_active: true }],
     ['/api/decks/2/settings', 'PATCH', { daily_new_limit: 25 }],
-    ['/api/decks/2/settings', 'PATCH', { daily_review_limit: 90 }],
+    ['/api/decks/2/settings', 'PATCH', { daily_new_limit: 20 }],
     ['/api/decks/2/settings', 'PATCH', { hide_article_before_answer: true }],
     ['/api/preferences', 'PATCH', { auto_play: 'off' }],
     ['/api/preferences', 'PATCH', { article_colors: false }],
@@ -294,7 +294,7 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
 it.each([
   ['/decks', '/library', 'Library'],
   ['/decks?view=captures&page=2', '/library?view=captures&page=2', 'Captures'],
-  ['/decks?tab=weak', '/library?tab=weak', 'Words'],
+  ['/decks?tab=learned', '/library?tab=learned', 'Words'],
   ['/decks?tab=plan', '/me', 'Me'],
   ['/stats', '/me', 'Me'],
   ['/stats?tab=preferences', '/me?tab=preferences', 'Preferences'],
@@ -506,12 +506,12 @@ it('shows study time and hydrates server preferences in Me without drills or inl
     preferences: { auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 50 },
     checkins: [],
     streak_days: 3,
-    totals: { learned: 4, mastered: 1, favorites: 2, weak: 4, today_study_seconds: 725 },
+    totals: { learned: 4, mastered: 1, favorites: 2, today_study_seconds: 725 },
     decks: [deck],
   })
   open('/me')
   expect(await screen.findByText('Today 12 min')).toBeVisible()
-  expect(screen.queryByRole('link', { name: /Sprint|Spelling|Verbs|Audio Walk|Weak words/ })).toBeNull()
+  expect(screen.queryByRole('link', { name: /Sprint|Spelling|Verbs|Audio Walk/ })).toBeNull()
   expect(screen.queryByRole('tablist')).toBeNull()
   expect(screen.getByRole('link', { name: 'Change deck' })).toHaveAttribute('href', '/library?view=decks')
   await waitFor(() => expect(getPreferences()).toEqual({
@@ -519,9 +519,8 @@ it('shows study time and hydrates server preferences in Me without drills or inl
   }))
 })
 
-it('links the Practice drills, unlocks audio and shows the weak count when available', async () => {
+it('links the Practice drills and unlocks audio without fetching stats', async () => {
   const unlock = vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => {})
-  reply({ totals: { weak: 4 } })
   open('/practice')
   const sprint = await screen.findByRole('link', { name: 'de/het Sprint' })
   expect(sprint).toHaveAttribute('href', '/practice/articles')
@@ -531,43 +530,19 @@ it('links the Practice drills, unlocks audio and shows the weak count when avail
   expect(verbs).toHaveAttribute('href', '/practice/verbs')
   const audioWalk = screen.getByRole('link', { name: 'Audio Walk' })
   expect(audioWalk).toHaveAttribute('href', '/practice/audio')
-  const weakLink = await screen.findByRole('link', { name: /Weak words/ })
-  expect(weakLink).toHaveAttribute('href', '/review?mode=weak')
-  expect(weakLink).toHaveTextContent('4')
+  expect(request).not.toHaveBeenCalled()
   expect(screen.getByRole('heading', { name: 'Grammar' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Word order' })).toHaveAttribute('href', '/practice/grammar/v2')
   expect(screen.getByRole('link', { name: 'Separable verbs' })).toHaveAttribute('href', '/practice/grammar/separable')
   expect(screen.queryByRole('searchbox')).toBeNull()
   reply({ items: [] })
-  fireEvent.click(weakLink)
+  fireEvent.click(screen.getByRole('link', { name: 'Sentence Cloze' }))
   expect(unlock).toHaveBeenCalledOnce()
-  expect(screen.getByTestId('location').textContent).toBe('/review?mode=weak')
+  expect(screen.getByTestId('location').textContent).toBe('/practice/cloze')
   await screen.findByRole('link', { name: 'Back to Practice' })
 })
 
-it.each([200, 503])('keeps Practice usable while stats are pending and after a %s response with no weak words', async status => {
-  let finish!: (value: Response) => void
-  request.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-  open('/practice')
-  await screen.findByRole('link', { name: 'Spelling' })
-  expect(screen.queryByText('Weak words')).toBeNull()
-  expect(screen.queryByText('Mistakes')).toBeNull()
-  await act(async () => finish(Response.json({ totals: { weak: 0, mistakes: 0 } }, { status })))
-  expect(screen.getByRole('link', { name: 'Audio Walk' })).toBeVisible()
-  expect(screen.queryByText('Weak words')).toBeNull()
-  expect(screen.queryByText('Mistakes')).toBeNull()
-  expect(screen.queryByRole('alert')).toBeNull()
-})
-
-it('shows the Mistakes card on Practice when totals.mistakes is positive', async () => {
-  reply({ totals: { weak: 0, mistakes: 3 } })
-  open('/practice')
-  const card = await screen.findByRole('link', { name: /Mistakes\s*3\s*Start/i })
-  expect(card).toHaveAttribute('href', '/practice/mistakes')
-  expect(screen.getByRole('link', { name: 'Sentence Cloze' })).toHaveAttribute('href', '/practice/cloze')
-})
-
-it('manages Weak words, saved Sentences, and word Notes inside Library', async () => {
+it('manages learned words, saved Sentences, and word Notes inside Library', async () => {
   const play = vi.spyOn(audioPlayer, 'play').mockResolvedValue()
   reply({ items: [word], total: 1 })
   reply({ is_favorite: true })
@@ -582,9 +557,8 @@ it('manages Weak words, saved Sentences, and word Notes inside Library', async (
   })
   reply({ word_id: 3, note: '', updated_at: null })
 
-  open('/library?tab=weak')
+  open('/library?tab=learned')
   await screen.findByText('house')
-  expect(screen.getByRole('link', { name: /Review weak/ })).toHaveAttribute('href', '/review?mode=weak')
   fireEvent.click(screen.getByRole('button', { name: 'Add favorite' }))
   await waitFor(() => expect(request.mock.calls[1]).toEqual(['/api/words/3/flags', expect.objectContaining({ method: 'PATCH' })]))
 

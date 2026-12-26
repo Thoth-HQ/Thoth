@@ -99,12 +99,11 @@ export function buildSpellingHint(lemma: string, revealCount: number): string {
 
 export function sampleLocalSpelling(userId: number, limit = 15): SpellingPracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
-  const tiers: SpellingPracticeItem[][] = [[], [], [], []]
+  const tiers: SpellingPracticeItem[][] = [[], [], []]
   for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     if (!word.audio_word_url?.trim()) continue
     const progress = getCachedProgress(userId, word.id)
-    const weak = progress?.status === 'learned' && progress.consecutive_lapses >= 2
-    const tier = tiers[weak ? 0 : progress ? 1 : sameDeck ? 2 : 3]
+    const tier = tiers[progress ? 0 : sameDeck ? 1 : 2]
     tier.push({
       word_id: word.id, lemma: word.lemma, variants: word.variants ?? [],
       syllables: word.syllables ?? null, article: word.article ?? null, pos: word.pos ?? '',

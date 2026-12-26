@@ -152,7 +152,7 @@ func (h Handler) review(r *http.Request, uid int64, compact bool) (applicationst
 
 func (h Handler) ReviewQueue(_ http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 	result, err := h.review(r, uid, true)
-	return ReviewQueueResult{TodayReviewed: result.TodayReviewed, DailyReviewLimit: result.DailyReviewLimit,
+	return ReviewQueueResult{TodayReviewed: result.TodayReviewed,
 		Items: mapSlice(result.Items, func(item applicationstudy.ReviewItem) QueueItem {
 			return QueueItem{WordID: item.Word.ID, Intervals: preview(item.Intervals)}
 		})}, err

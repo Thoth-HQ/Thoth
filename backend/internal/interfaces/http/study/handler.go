@@ -86,7 +86,6 @@ func (h Handler) SubmitReview(w http.ResponseWriter, r *http.Request, uid int64)
 	}
 	result, err := h.service.SubmitReview(r.Context(), applicationstudy.ReviewInput{
 		UserID: uid, WordID: in.WordID, Rating: in.Rating, DurationMS: in.DurationMS.value,
-		AllowEarly: in.AllowEarly.value != nil && *in.AllowEarly.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {

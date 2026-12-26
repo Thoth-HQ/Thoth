@@ -49,15 +49,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows morphological rule hints on mistakes, logs sprint idempotently, reports attempts, and stars missed words', async () => {
-  const attempts: { key: string | null; body: Record<string, unknown> }[] = []
+it('shows morphological rule hints on mistakes, logs sprint idempotently, and stars missed words', async () => {
   let sprintCalls = 0
   request.mockImplementation(async (url, init) => {
     const path = String(url)
-    if (path === '/api/practice/attempts') {
-      attempts.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: JSON.parse(String(init?.body)) })
-      return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: 'open' })
-    }
     if (path === '/api/practice/articles?limit=30') return Response.json({ items })
     if (path === '/api/practice/sprint/finish') {
       sprintCalls++
@@ -90,11 +85,6 @@ it('shows morphological rule hints on mistakes, logs sprint idempotently, report
   const finishHeaders = new Headers(finishCall[1]?.headers)
   expect(finishHeaders.get('Idempotency-Key')).toBeTruthy()
   expect(JSON.parse(String(finishCall[1]?.body))).toMatchObject({ total: 2, correct: 1 })
-
-  expect(attempts).toHaveLength(2)
-  expect(attempts[0].key).toBeTruthy()
-  expect(attempts[0].body).toMatchObject({ target_kind: 'word', target_key: 'word:huis', word_id: 10, skill: 'article', exercise_type: 'choice', correct: true })
-  expect(attempts[1].body).toMatchObject({ target_kind: 'word', target_key: 'word:beweging', word_id: 11, skill: 'article', exercise_type: 'choice', correct: false, error_code: 'wrong_article' })
 
   fireEvent.click(screen.getByLabelText('Star beweging'))
   await waitFor(() => expect(screen.getByLabelText('Unstar beweging')).toHaveAttribute('aria-pressed', 'true'))
@@ -130,7 +120,7 @@ it('samples sprint synchronously from local IndexedDB pack without calling /api/
   setCacheUser(1)
   const deck = {
     id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1,
-    daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false,
+    daily_new_limit: 20, hide_article_before_answer: false,
   }
   const packWords = Array.from({ length: 12 }, (_, idx) => ({
     id: idx + 1,
@@ -183,7 +173,6 @@ it('ends the round automatically after the 30 second countdown', async () => {
   vi.useFakeTimers()
   request.mockImplementation(async url => {
     if (url === '/api/practice/articles?limit=30') return Response.json({ items })
-    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: '' })
     return Response.json({ recorded: true, study_seconds: 30, already_recorded: false })
   })
 
@@ -209,7 +198,6 @@ it('preserves duration_ms on retry and shows an alert when starring a missed spr
   let finishAttempt = 0
   request.mockImplementation(async url => {
     if (url === '/api/practice/articles?limit=30') return Response.json({ items })
-    if (url === '/api/practice/attempts') return Response.json({ recorded: true, already_recorded: false, target_id: 1, skill: 'article', mistake_state: 'open' })
     if (url === '/api/words/10/flags') return Response.json({}, { status: 500 })
     finishAttempt++
     if (finishAttempt === 1) return Response.json({}, { status: 503 })

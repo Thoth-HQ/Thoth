@@ -3,7 +3,6 @@
 --   * 500 words linked into dutch-general
 --   * 200 synthetic learner accounts (bench001..bench200@example.invalid)
 --   * 100,000 unique Dutch corpus_sentences across spoken/neutral/formal registers
---   * 200 learning_targets, 100,000 practice_attempts, 10,000 user_mistakes (95% resolved/dismissed, 5% active)
 --   * Cross-tenant IDOR fixtures owned by bench001 (private deck, capture, word note, favorite sentence)
 BEGIN;
 
@@ -60,14 +59,14 @@ SELECT
 FROM generate_series(1, 200) AS n
 ON CONFLICT (email) DO NOTHING;
 
--- Activate dutch-general with generous limits so load tests measure throughput rather than 409 quota stops.
-INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, daily_review_limit, is_active, hide_article_before_answer)
-SELECT u.id, d.id, 500, 5000, TRUE, FALSE
+-- Activate dutch-general for all benchmark users.
+INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, is_active, hide_article_before_answer)
+SELECT u.id, d.id, 500, TRUE, FALSE
 FROM users u
 JOIN decks d ON d.slug = 'dutch-general'
 WHERE u.email LIKE 'bench%@example.invalid'
 ON CONFLICT (user_id, deck_id) DO UPDATE
-SET is_active = TRUE, daily_new_limit = 500, daily_review_limit = 5000;
+SET is_active = TRUE, daily_new_limit = 500;
 
 -- 3. Generate 100,000 unique realistic Dutch corpus sentences across registers.
 -- Uses 4x10x5x5x100 = 100,000 deterministic unique combinations (word_count <= 20).
@@ -128,86 +127,7 @@ FROM (
 ) s
 ON CONFLICT (nl) DO NOTHING;
 
--- 4. Seed 200 learning_targets (word targets for the first 200 words).
-INSERT INTO learning_targets (kind, word_id, target_key)
-SELECT 'word', w.id, 'word:' || w.lemma
-FROM (SELECT id, lemma FROM words ORDER BY id LIMIT 200) w
-ON CONFLICT (target_key) DO NOTHING;
-
--- 5. Seed 100,000 practice_attempts (500 per user across 200 bench users).
-WITH bench_users AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn
-  FROM users
-  WHERE email LIKE 'bench%@example.invalid'
-),
-bench_targets AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn
-  FROM learning_targets
-  WHERE kind = 'word'
-  ORDER BY id
-  LIMIT 200
-)
-INSERT INTO practice_attempts (
-  user_id, operation_key, request_hash, target_id, skill, exercise_type,
-  prompt_hash, correct, hint_used, error_code, duration_ms, occurred_at, response
-)
-SELECT
-  u.id,
-  'seed-att-' || u.rn || '-' || k,
-  md5('seed-att-' || u.rn || '-' || k),
-  t.id,
-  (ARRAY['article', 'spelling', 'conjugation', 'cloze'])[1 + (k % 4)],
-  (ARRAY['choice', 'typing', 'cloze', 'choice'])[1 + (k % 4)],
-  md5('prompt-' || t.id || '-' || (k % 5)),
-  (k % 4 <> 0),
-  FALSE,
-  CASE WHEN k % 4 = 0 THEN 'wrong_article' ELSE '' END,
-  800 + (k % 2500),
-  NOW() - ((k * 7) || ' minutes')::interval,
-  '{}'::jsonb
-FROM bench_users u
-CROSS JOIN generate_series(1, 500) AS k
-JOIN bench_targets t ON t.rn = 1 + ((u.rn * 7 + k) % 200)
-ON CONFLICT (user_id, operation_key) DO NOTHING;
-
--- 6. Seed 10,000 user_mistakes (50 per user: 95% resolved/dismissed, 5% active open/clearing).
-WITH bench_users AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn
-  FROM users
-  WHERE email LIKE 'bench%@example.invalid'
-),
-bench_targets AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn
-  FROM learning_targets
-  WHERE kind = 'word'
-  ORDER BY id
-  LIMIT 200
-)
-INSERT INTO user_mistakes (
-  user_id, target_id, skill, state, last_error_code, last_prompt_hash,
-  sample_prompt, lapse_count, updated_at
-)
-SELECT
-  u.id,
-  t.id,
-  'article',
-  CASE
-    WHEN m <= 2 THEN 'open'
-    WHEN m = 3 THEN 'clearing'
-    WHEN m % 5 = 0 THEN 'dismissed'
-    ELSE 'resolved'
-  END,
-  CASE WHEN m <= 3 THEN 'wrong_article' ELSE '' END,
-  md5('mistake-prompt-' || u.rn || '-' || m),
-  jsonb_build_object('lemma', 'bench'),
-  1 + (m % 4),
-  NOW() - ((m * 13) || ' minutes')::interval
-FROM bench_users u
-CROSS JOIN generate_series(1, 50) AS m
-JOIN bench_targets t ON t.rn = m
-ON CONFLICT (user_id, target_id, skill) DO NOTHING;
-
--- 7. Seed cross-tenant IDOR fixture objects owned by bench001.
+-- 4. Seed cross-tenant IDOR fixture objects owned by bench001.
 DO $$
 DECLARE
   victim_id BIGINT;
@@ -222,8 +142,8 @@ BEGIN
   ON CONFLICT (slug) DO NOTHING;
   SELECT id INTO priv_deck_id FROM decks WHERE slug = 'bench-private-victim';
 
-  INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, daily_review_limit, is_active)
-  VALUES (victim_id, priv_deck_id, 20, 100, FALSE)
+  INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, is_active)
+  VALUES (victim_id, priv_deck_id, 20, FALSE)
   ON CONFLICT (user_id, deck_id) DO NOTHING;
 
   INSERT INTO deck_words (deck_id, word_id, sort_order)

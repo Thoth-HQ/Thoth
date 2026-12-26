@@ -29,10 +29,8 @@ type Totals struct {
 	Learned           int
 	Mastered          int
 	Favorites         int
-	Weak              int
 	Notes             int
 	Sentences         int
-	Mistakes          int
 	TodayStudySeconds int
 }
 

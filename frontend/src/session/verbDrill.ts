@@ -103,13 +103,12 @@ export function checkVerbAnswer(input: string, card: VerbDrillCard): SpellingChe
 
 export function sampleLocalVerbPractice(userId: number, limit = 15): VerbPracticeItem[] | null {
   const deckId = getCachedActiveDeckId(userId) ?? 0
-  const tiers: VerbPracticeItem[][] = [[], [], [], []]
+  const tiers: VerbPracticeItem[][] = [[], [], []]
   for (const { word, sameDeck } of getAllCachedWords(userId, deckId)) {
     const c = word.conjugations
     if (!c?.present_sg?.trim() || !c.past_sg?.trim() || !c.past_pl?.trim() || !c.past_participle?.trim()) continue
     const progress = getCachedProgress(userId, word.id)
-    const weak = progress?.status === 'learned' && progress.consecutive_lapses >= 2
-    const tier = tiers[weak ? 0 : progress ? 1 : sameDeck ? 2 : 3]
+    const tier = tiers[progress ? 0 : sameDeck ? 1 : 2]
     tier.push({
       word_id: word.id, lemma: word.lemma, syllables: word.syllables, is_reflexive: word.is_reflexive,
       en: word.senses.find(s => s.pos === 'verb' && s.en)?.en ?? word.senses[0]?.en ?? '',

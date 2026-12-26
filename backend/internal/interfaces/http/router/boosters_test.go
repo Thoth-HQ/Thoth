@@ -25,10 +25,10 @@ func TestBoosterHTTPValidation(t *testing.T) {
 		c.request(t, "PATCH", "preferences", fmt.Sprintf(`{"article_colors":true,%q:null}`, field), 400, nil)
 	}
 	for _, path := range []string{"review/queue", "review/session"} {
-		for _, q := range []string{"unknown=1", "mode=weak&limit=1&unknown=2", "mode=xyz", "mode=", "mode=due&mode=weak", "limit=1&limit=1", "limit=-1", "limit=0", "limit=301", "limit=abc", "mode=%zz", "limit=1;mode=weak"} {
+		for _, q := range []string{"unknown=1", "mode=weak", "mode=weak&limit=1&unknown=2", "mode=xyz", "mode=", "mode=due&mode=weak", "limit=1&limit=1", "limit=-1", "limit=0", "limit=301", "limit=abc", "mode=%zz", "limit=1;mode=weak"} {
 			c.request(t, "GET", path+"?"+q, "", 400, nil)
 		}
-		c.request(t, "GET", path+"?mode=weak&deck_id=9223372036854775807", "", 404, nil)
+		c.request(t, "GET", path+"?mode=due&deck_id=9223372036854775807", "", 404, nil)
 	}
 	for _, path := range []string{"notes", "sentences"} {
 		for _, q := range []string{"page=0", "limit=101", "limit=0", "page=1&page=2", "limit=1&limit=1", "page=9223372036854775807",
@@ -59,7 +59,7 @@ func TestBoosterHTTPValidation(t *testing.T) {
 		c.request(t, "POST", "learn/graduate", `{"word_id":1,`+field+`}`, 400, nil)
 		c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good",`+field+`}`, 400, nil)
 	}
-	c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good","allow_early":null}`, 400, nil)
+	c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good","allow_early":true}`, 400, nil)
 	c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good","allow_early":1}`, 400, nil)
 	const finish = "practice/sprint/finish"
 	for _, key := range []string{"", strings.Repeat("a", 129)} {
@@ -175,22 +175,19 @@ func TestBoosterHTTPPracticeAndReview(t *testing.T) {
 		c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d,"duration_ms":2499}`, id), 200, new(interfaceshttpstudy.GraduateResult))
 	}
 	c.key = "review"
-	body := fmt.Sprintf(`{"word_id":%d,"rating":"good","duration_ms":3500,"allow_early":true}`, id)
+	body := fmt.Sprintf(`{"word_id":%d,"rating":"good","duration_ms":3500}`, id)
 	c.request(t, "POST", "review/submit", body, 409, nil)
-	_, err := c.pool.Exec(t.Context(), `UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2`, c.id, id)
-	check(t, err)
-	filter := fmt.Sprintf("?mode=weak&limit=1&deck_id=%d", learn.Deck.ID)
+	c.due(t, id)
+	filter := fmt.Sprintf("?limit=1&deck_id=%d", learn.Deck.ID)
 	full := get[interfaceshttpstudy.ReviewSessionResult](t, c, "review/session"+filter)
 	compact := get[interfaceshttpstudy.ReviewQueueResult](t, c, "review/queue"+filter)
 	due := get[interfaceshttpstudy.ReviewQueueResult](t, c, "review/queue?mode=due&limit=300")
-	words := get[interfaceshttpstudy.WordListResult](t, c, "words?filter=weak")
-	if len(full.Items) != 1 || full.Items[0].Word.ID != id || full.Items[0].Word.Lemma == "" || len(compact.Items) != 1 || compact.Items[0].WordID != id || len(due.Items) != 0 || words.Total != 1 || words.Items[0].ID != id {
-		t.Fatal(full, compact, due, words)
+	c.request(t, "GET", "words?filter=weak", "", 400, nil)
+	c.request(t, "GET", "export?scope=weak", "", 400, nil)
+	c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings", learn.Deck.ID), `{"daily_review_limit":123}`, 400, nil)
+	if len(full.Items) != 1 || full.Items[0].Word.ID != id || full.Items[0].Word.Lemma == "" || len(compact.Items) != 1 || compact.Items[0].WordID != id || len(due.Items) != 1 {
+		t.Fatal(full, compact, due)
 	}
-	if stats := get[interfaceshttpstudy.StatsResult](t, c, "stats"); stats.Totals.Weak != 1 {
-		t.Fatal(stats.Totals)
-	}
-	c.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":"good"}`, id), 409, nil)
 	for range 2 {
 		var result interfaceshttpstudy.ReviewResult
 		c.request(t, "POST", "review/submit", body, 200, &result)
@@ -199,7 +196,7 @@ func TestBoosterHTTPPracticeAndReview(t *testing.T) {
 		}
 	}
 	stats := get[interfaceshttpstudy.StatsResult](t, c, "stats?days=1")
-	if stats.Totals.Weak != 0 || stats.Totals.TodayStudySeconds != 8 || len(stats.Checkins) != 1 || stats.Checkins[0].StudySeconds != 8 || stats.Checkins[0].LearnedCount != 1 || stats.Checkins[0].ReviewedCount != 1 {
+	if stats.Totals.TodayStudySeconds != 8 || len(stats.Checkins) != 1 || stats.Checkins[0].StudySeconds != 8 || stats.Checkins[0].LearnedCount != 1 || stats.Checkins[0].ReviewedCount != 1 {
 		t.Fatal(stats)
 	}
 }

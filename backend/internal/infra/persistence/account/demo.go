@@ -15,7 +15,6 @@ import (
 	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/account"
 	"thoth/backend/internal/domain/srs"
-	"thoth/backend/internal/domain/study"
 )
 
 type DemoStore struct {
@@ -55,8 +54,6 @@ func (s *DemoStore) DemoState(ctx context.Context, userID int64) (time.Time, boo
 		COALESCE(GREATEST(
 			(SELECT max(updated_at) FROM user_progress WHERE user_id = $1),
 			(SELECT max(reviewed_at) FROM review_logs WHERE user_id = $1),
-			(SELECT max(occurred_at) FROM practice_attempts WHERE user_id = $1),
-			(SELECT max(updated_at) FROM user_mistakes WHERE user_id = $1),
 			(SELECT max(updated_at) FROM user_deck_settings WHERE user_id = $1),
 			(SELECT max(updated_at) FROM user_word_notes WHERE user_id = $1),
 			(SELECT max(created_at) FROM user_favorite_examples WHERE user_id = $1),
@@ -70,13 +67,10 @@ func (s *DemoStore) DemoState(ctx context.Context, userID int64) (time.Time, boo
 type demoWord struct {
 	id          int64
 	lemma       string
-	pos         string
 	article     string
-	en          string
 	hasConj     bool
 	isSeparable bool
 	examplesRaw json.RawMessage
-	audioURL    *string
 }
 
 type demoExample struct {
@@ -98,8 +92,6 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		}
 		// Remove only the demo user's records across user-owned tables.
 		for _, stmt := range []string{
-			`DELETE FROM practice_attempts WHERE user_id = $1`,
-			`DELETE FROM user_mistakes WHERE user_id = $1`,
 			`DELETE FROM review_logs WHERE user_id = $1`,
 			`DELETE FROM study_operations WHERE user_id = $1`,
 			`DELETE FROM sprint_sessions WHERE user_id = $1`,
@@ -139,8 +131,8 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, daily_review_limit, is_active, hide_article_before_answer, updated_at)
-			VALUES ($1, $2, 20, 100, TRUE, FALSE, $3)`, userID, deckID, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO user_deck_settings (user_id, deck_id, daily_new_limit, is_active, hide_article_before_answer, updated_at)
+			VALUES ($1, $2, 20, TRUE, FALSE, $3)`, userID, deckID, now); err != nil {
 			return err
 		}
 
@@ -148,9 +140,9 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		rows, err := tx.Query(ctx, `WITH reserved AS (
 				SELECT word_id FROM deck_words WHERE deck_id = $1 ORDER BY sort_order, word_id LIMIT $2
 			)
-			SELECT w.id, w.lemma, COALESCE(w.pos, ''), COALESCE(w.article, ''), COALESCE(w.senses->0->>'en', ''),
+			SELECT w.id, w.lemma, COALESCE(w.article, ''),
 			       (w.conjugations IS NOT NULL), COALESCE((w.conjugations->>'is_separable') = 'true', FALSE),
-			       COALESCE(w.examples, '[]'::jsonb), w.audio_word_url
+			       COALESCE(w.examples, '[]'::jsonb)
 			FROM words w
 			WHERE EXISTS (
 				SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
@@ -169,7 +161,7 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		var words []demoWord
 		for rows.Next() {
 			var w demoWord
-			if err := rows.Scan(&w.id, &w.lemma, &w.pos, &w.article, &w.en, &w.hasConj, &w.isSeparable, &w.examplesRaw, &w.audioURL); err != nil {
+			if err := rows.Scan(&w.id, &w.lemma, &w.article, &w.hasConj, &w.isSeparable, &w.examplesRaw); err != nil {
 				rows.Close()
 				return err
 			}
@@ -184,9 +176,6 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 			return err
 		}
 		if err := s.seedCheckins(ctx, tx, userID, now); err != nil {
-			return err
-		}
-		if err := s.seedMistakes(ctx, q, userID, words, now); err != nil {
 			return err
 		}
 		if err := s.seedSentences(ctx, tx, userID, words, now); err != nil {
@@ -207,60 +196,21 @@ func (s *DemoStore) seedProgress(ctx context.Context, tx pgx.Tx, userID int64, w
 	learnedCount := min(6, len(words)-masteredCount)
 	for i := range learnedCount {
 		w := words[i]
-		isWeak := i < 2
 		fav := i < 3
-		gradTime := now.Add(-30 * time.Hour)
-		if isWeak {
-			gradTime = now.Add(-48 * time.Hour)
-		}
+		gradTime := now.Add(-240 * time.Hour)
 		card, err := s.engine.Graduate(gradTime, false)
 		if err != nil {
 			return err
 		}
-		logTimes := []struct {
-			mode   string
-			rating string
-			at     time.Time
-		}{{"learn", string(card.Rating), gradTime}}
-		consecLapses := 0
-		if isWeak {
-			r1Time := now.Add(-36 * time.Hour)
-			r1, err := s.engine.Review(card.CardJSON, r1Time, domainsrs.RatingAgain)
-			if err != nil {
-				return err
-			}
-			r2Time := now.Add(-35 * time.Hour)
-			r2, err := s.engine.Review(r1.CardJSON, r2Time, domainsrs.RatingAgain)
-			if err != nil {
-				return err
-			}
-			card = r2
-			consecLapses = 2
-			logTimes = append(logTimes,
-				struct {
-					mode   string
-					rating string
-					at     time.Time
-				}{"review", string(r1.Rating), r1Time},
-				struct {
-					mode   string
-					rating string
-					at     time.Time
-				}{"review", string(r2.Rating), r2Time},
-			)
-		}
-		lastReview := logTimes[len(logTimes)-1].at
 		if _, err := tx.Exec(ctx, `INSERT INTO user_progress
-			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, consecutive_lapses, last_review_at, sync_seq, updated_at)
-			VALUES ($1, $2, 'learned', $3, $4, $5, $6, $7, $8, $9, nextval('user_progress_sync_seq'), $10)`,
-			userID, w.id, fav, card.CardJSON, card.DueAt, card.Reps, card.Lapses, consecLapses, lastReview, now); err != nil {
+			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at)
+			VALUES ($1, $2, 'learned', $3, $4, $5, $6, $7, $8, nextval('user_progress_sync_seq'), $9)`,
+			userID, w.id, fav, card.CardJSON, card.DueAt, card.Reps, card.Lapses, gradTime, now); err != nil {
 			return err
 		}
-		for _, entry := range logTimes {
-			if _, err := tx.Exec(ctx, `INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
-				VALUES ($1, $2, $3, $4, $5, 2400)`, userID, w.id, entry.mode, entry.rating, entry.at); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(ctx, `INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
+				VALUES ($1, $2, 'learn', $3, $4, 2400)`, userID, w.id, string(card.Rating), gradTime); err != nil {
+			return err
 		}
 	}
 
@@ -272,8 +222,8 @@ func (s *DemoStore) seedProgress(ctx context.Context, tx pgx.Tx, userID int64, w
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO user_progress
-			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, consecutive_lapses, last_review_at, sync_seq, updated_at)
-			VALUES ($1, $2, 'mastered', FALSE, $3, $4, $5, $6, 0, $7, nextval('user_progress_sync_seq'), $8)`,
+			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at)
+			VALUES ($1, $2, 'mastered', FALSE, $3, $4, $5, $6, $7, nextval('user_progress_sync_seq'), $8)`,
 			userID, w.id, card.CardJSON, card.DueAt, card.Reps, card.Lapses, gradTime, now); err != nil {
 			return err
 		}
@@ -308,101 +258,6 @@ func (s *DemoStore) seedCheckins(ctx context.Context, tx pgx.Tx, userID int64, n
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO daily_checkins (user_id, checkin_date, learned_count, reviewed_count, study_seconds)
 			VALUES ($1, $2, $3, $4, $5)`, userID, day, e.learned, e.reviewed, e.seconds); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-type mistakeSeed struct {
-	word      demoWord
-	skill     string
-	exercise  string
-	state     string
-	errorCode string
-	lapses    int32
-	offset    time.Duration
-}
-
-func (s *DemoStore) seedMistakes(ctx context.Context, q *sqlcdb.Queries, userID int64, words []demoWord, now time.Time) error {
-	if len(words) == 0 {
-		return nil
-	}
-	var seeds []mistakeSeed
-	used := map[string]bool{}
-	pick := func(match func(demoWord) bool) (demoWord, bool) {
-		for _, w := range words {
-			if match(w) {
-				return w, true
-			}
-		}
-		return demoWord{}, false
-	}
-
-	if w, ok := pick(func(w demoWord) bool { return w.article == "de" || w.article == "het" }); ok {
-		seeds = append(seeds, mistakeSeed{
-			word: w, skill: domainstudy.SkillArticle, exercise: domainstudy.ExerciseChoice,
-			state: domainstudy.MistakeOpen, errorCode: "wrong_article", lapses: 2, offset: -2 * time.Hour,
-		})
-		used[fmt.Sprintf("%d:%s", w.id, domainstudy.SkillArticle)] = true
-	}
-	if w, ok := pick(func(w demoWord) bool { return w.isSeparable }); ok {
-		seeds = append(seeds, mistakeSeed{
-			word: w, skill: domainstudy.SkillConjugation, exercise: domainstudy.ExerciseTyping,
-			state: domainstudy.MistakeOpen, errorCode: "missing_separable_particle", lapses: 1, offset: -3 * time.Hour,
-		})
-		used[fmt.Sprintf("%d:%s", w.id, domainstudy.SkillConjugation)] = true
-	} else if w, ok := pick(func(w demoWord) bool { return w.hasConj }); ok {
-		seeds = append(seeds, mistakeSeed{
-			word: w, skill: domainstudy.SkillConjugation, exercise: domainstudy.ExerciseTyping,
-			state: domainstudy.MistakeOpen, errorCode: "wrong_past_participle", lapses: 1, offset: -3 * time.Hour,
-		})
-		used[fmt.Sprintf("%d:%s", w.id, domainstudy.SkillConjugation)] = true
-	}
-	if w, ok := pick(func(w demoWord) bool { return !used[fmt.Sprintf("%d:%s", w.id, domainstudy.SkillSpelling)] }); ok {
-		seeds = append(seeds, mistakeSeed{
-			word: w, skill: domainstudy.SkillSpelling, exercise: domainstudy.ExerciseTyping,
-			state: domainstudy.MistakeClearing, errorCode: "vowel_length", lapses: 1, offset: -4 * time.Hour,
-		})
-	}
-
-	for i, m := range seeds {
-		targetKey := "word:" + m.word.lemma
-		wid := m.word.id
-		target, err := q.UpsertLearningTarget(ctx, sqlcdb.UpsertLearningTargetParams{
-			Kind: domainstudy.TargetWord, WordID: &wid, TargetKey: targetKey,
-		})
-		if err != nil {
-			return err
-		}
-		promptHash := fmt.Sprintf("demo-%s-%d", m.skill, m.word.id)
-		sample, err := json.Marshal(map[string]any{"lemma": m.word.lemma, "en": m.word.en})
-		if err != nil {
-			return err
-		}
-		at := now.Add(m.offset)
-		if err := q.UpsertUserMistake(ctx, sqlcdb.UpsertUserMistakeParams{
-			UserID: userID, TargetID: target.ID, Skill: m.skill, State: m.state,
-			LastErrorCode: m.errorCode, LastPromptHash: promptHash, SamplePrompt: sample,
-			LapseCount: m.lapses, UpdatedAt: at,
-		}); err != nil {
-			return err
-		}
-		opKey := fmt.Sprintf("demo-mistake-%d-%s", i, m.skill)
-		resp, err := json.Marshal(map[string]any{
-			"recorded": true, "already_recorded": false, "target_id": target.ID,
-			"skill": m.skill, "mistake_state": m.state,
-		})
-		if err != nil {
-			return err
-		}
-		duration := int32(2100)
-		if err := q.InsertPracticeAttempt(ctx, sqlcdb.InsertPracticeAttemptParams{
-			UserID: userID, OperationKey: opKey, RequestHash: "", TargetID: target.ID,
-			Skill: m.skill, ExerciseType: m.exercise, PromptHash: promptHash,
-			Correct: m.state == domainstudy.MistakeClearing, HintUsed: false,
-			ErrorCode: m.errorCode, DurationMs: &duration, OccurredAt: at, Response: resp,
-		}); err != nil {
 			return err
 		}
 	}

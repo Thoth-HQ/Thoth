@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { audioPlayer } from '../audio/player'
 import { checkSpelling } from '../session/spelling'
 import * as timers from '../session/timer'
-import { DrillSession, type DrillAttempt, type DrillCardProps } from './DrillSession'
+import { DrillSession, type DrillCardProps } from './DrillSession'
 import { DrillTypingForm } from './DrillTyping'
 
 const items = ['huis', 'fiets', 'deur'].map((lemma, id) => ({
@@ -20,8 +20,8 @@ function ChoiceCard({ item, answer, inFeedback }: DrillCardProps<Item>) {
   return (
     <>
       <h1>{item.lemma}</h1>
-      <button onClick={() => answer({ correct: true, hintUsed: false, revealed: false }, 'advance')}>Right</button>
-      <button onClick={() => answer({ correct: false, hintUsed: false, revealed: false, errorCode: 'wrong_article' })}>Wrong</button>
+      <button onClick={() => answer(true, 'advance')}>Right</button>
+      <button onClick={() => answer(false)}>Wrong</button>
     </>
   )
 }
@@ -39,7 +39,7 @@ function TypingCard(session: DrillCardProps<Item>) {
 function mount(props: Partial<ComponentProps<typeof DrillSession<Item>>> = {}) {
   render(
     <MemoryRouter>
-      <DrillSession<Item> userId={1} exerciseType="choice" title="Test" emptyTitle="No cards" missedHeading="Missed"
+      <DrillSession<Item> userId={1} title="Test" emptyTitle="No cards" missedHeading="Missed"
         sampleLocal={() => items} fetchRemote={async () => items} getWordId={item => item.id}
         getLemma={item => item.lemma} getAudioUrl={item => item.audio_word_url}
         renderMissedContent={item => item.lemma} Card={ChoiceCard} {...props} />
@@ -125,10 +125,9 @@ it('deduplicates misses and resamples the full set on Play again, even after ano
   expect(screen.getByText('0/0')).toBeVisible()
 })
 
-it('reports correct, hinted wrong, and revealed attempts with only prompt time', () => {
+it('saves one round including feedback time', () => {
   vi.useFakeTimers()
-  const onAttempt = vi.fn<(attempt: DrillAttempt<Item>) => void>()
-  mount({ onAttempt, exerciseType: 'typing', Card: TypingCard })
+  mount({ Card: TypingCard })
   elapse(600)
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'huis' } })
   click('Check')
@@ -143,28 +142,8 @@ it('reports correct, hinted wrong, and revealed attempts with only prompt time',
   elapse(300)
   click('Show answer')
   click('Finish')
-  expect(onAttempt.mock.calls.map(([attempt]) => attempt)).toEqual([
-    { item: items[0], wordId: 0, exerciseType: 'typing', correct: true, hintUsed: false, revealed: false, durationMs: 600 },
-    { item: items[1], wordId: 1, exerciseType: 'typing', correct: false, hintUsed: true, revealed: false, errorCode: 'wrong_spelling', durationMs: 900 },
-    { item: items[2], wordId: 2, exerciseType: 'typing', correct: false, hintUsed: false, revealed: true, errorCode: 'wrong_spelling', durationMs: 300 },
-  ])
+  expect(request).toHaveBeenCalledTimes(1)
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).duration_ms).toBe(3500)
-})
-
-it('tracks consecutive immediate choices independently without consuming feedback time', () => {
-  vi.useFakeTimers()
-  const onAttempt = vi.fn<(attempt: DrillAttempt<Item>) => void>()
-  mount({ onAttempt })
-  elapse(400)
-  click('Right')
-  elapse(250)
-  click('Wrong')
-  elapse(800)
-  click('Next')
-  elapse(350)
-  click('Right')
-  expect(onAttempt.mock.calls.map(([attempt]) => attempt.durationMs)).toEqual([400, 250, 350])
-  expect(onAttempt.mock.calls[1][0]).toMatchObject({ exerciseType: 'choice', wordId: 1, errorCode: 'wrong_article' })
 })
 
 it('reads the study timer only at first finish without a per-item listener', () => {
@@ -231,23 +210,20 @@ it('does not save a timed-out round with zero answers', () => {
   expect(request).not.toHaveBeenCalled()
 })
 
-it('supports null word ids, custom item keys, skipSprintFinish, and custom back links', () => {
+it('supports null word ids, custom item keys, and custom back links', () => {
   const rows = [
     { key: 'a', lemma: 'één', audio_word_url: null },
     { key: 'b', lemma: 'café', audio_word_url: null },
   ]
-  const onAttempt = vi.fn()
   render(
     <MemoryRouter>
       <DrillSession
         userId={1}
-        exerciseType="cloze"
         title="Cloze"
         emptyTitle="Empty"
         missedHeading="Missed"
         backTo="/library?view=sentences"
         backLabel="Back to Sentences"
-        skipSprintFinish
         sampleLocal={() => rows}
         fetchRemote={async () => rows}
         getWordId={() => null}
@@ -255,13 +231,12 @@ it('supports null word ids, custom item keys, skipSprintFinish, and custom back 
         getLemma={row => row.lemma}
         getAudioUrl={() => null}
         renderMissedContent={row => row.lemma}
-        onAttempt={onAttempt}
         Card={({ item, answer, inFeedback, starButton }) => inFeedback
           ? <p>Done</p>
           : <>
               {starButton}
               <h1>{item.lemma}</h1>
-              <button onClick={() => answer({ correct: false, hintUsed: false, revealed: false, errorCode: 'wrong_cloze' })}>Miss</button>
+              <button onClick={() => answer(false)}>Miss</button>
             </>}
       />
     </MemoryRouter>,
@@ -275,7 +250,5 @@ it('supports null word ids, custom item keys, skipSprintFinish, and custom back 
   expect(screen.getByRole('heading', { name: '0 / 2' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Practice 2 again' })).toBeVisible()
   expect(screen.getAllByRole('link', { name: 'Back to Sentences' }).every(el => el.getAttribute('href') === '/library?view=sentences')).toBe(true)
-  expect(request).not.toHaveBeenCalled()
-  expect(onAttempt).toHaveBeenCalledTimes(2)
-  expect(onAttempt.mock.calls[0][0].wordId).toBeNull()
+  expect(request.mock.calls[0][0]).toBe('/api/practice/sprint/finish')
 })

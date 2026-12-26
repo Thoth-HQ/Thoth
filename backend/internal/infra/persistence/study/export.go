@@ -57,22 +57,21 @@ func exportWords(ctx context.Context, q *sqlcdb.Queries, userID int64, scope str
 	items := make([]domainstudy.ExportWord, len(rows))
 	for i, row := range rows {
 		items[i] = domainstudy.ExportWord{
-			WordID:            row.WordID,
-			Lemma:             row.Lemma,
-			Article:           row.Article,
-			Pos:               row.POS,
-			Plural:            row.Plural,
-			EN:                row.EN,
-			NL:                row.Nl,
-			ExampleNL:         row.ExampleNl,
-			ExampleEN:         row.ExampleEN,
-			Status:            row.Status,
-			IsFavorite:        row.IsFavorite,
-			Reps:              row.Reps,
-			Lapses:            row.Lapses,
-			ConsecutiveLapses: row.ConsecutiveLapses,
-			Note:              row.Note,
-			UpdatedAt:         row.UpdatedAt.UTC(),
+			WordID:     row.WordID,
+			Lemma:      row.Lemma,
+			Article:    row.Article,
+			Pos:        row.POS,
+			Plural:     row.Plural,
+			EN:         row.EN,
+			NL:         row.Nl,
+			ExampleNL:  row.ExampleNl,
+			ExampleEN:  row.ExampleEN,
+			Status:     row.Status,
+			IsFavorite: row.IsFavorite,
+			Reps:       row.Reps,
+			Lapses:     row.Lapses,
+			Note:       row.Note,
+			UpdatedAt:  row.UpdatedAt.UTC(),
 		}
 	}
 	return items, nil

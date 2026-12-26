@@ -2,7 +2,7 @@ import separableData from '../content/grammar/separable.json'
 import v2Data from '../content/grammar/v2.json'
 
 export type GrammarPackId = 'v2' | 'separable'
-export type GrammarErrorCode = 'v2_order' | 'subordinate_order' | 'separable_order'
+type GrammarErrorCode = 'v2_order' | 'subordinate_order' | 'separable_order'
 
 export interface GrammarTokenOrderItem {
   id: string
@@ -31,16 +31,6 @@ export const ALL_GRAMMAR_PACKS: readonly GrammarPack[] = [
 
 export function getGrammarPack(id: GrammarPackId): GrammarPack {
   return id === 'separable' ? (separableData as GrammarPack) : (v2Data as GrammarPack)
-}
-
-export function findGrammarItem(targetKey: string, excludePromptHash?: string): GrammarTokenOrderItem | null {
-  const matches = ALL_GRAMMAR_PACKS.flatMap(pack => pack.items).filter(item => item.target_key === targetKey)
-  if (!matches.length) return null
-  if (excludePromptHash) {
-    const alternate = matches.find(item => item.id !== excludePromptHash)
-    if (alternate) return alternate
-  }
-  return matches[0]
 }
 
 function hashSeed(seed: string): number {

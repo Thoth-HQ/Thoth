@@ -2,11 +2,9 @@ package domainstudy
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"thoth/backend/internal/domain/srs"
 )
 
 func TestDurationAndSprintBounds(t *testing.T) {
@@ -96,7 +94,7 @@ func TestNormalizeFavoriteExample(t *testing.T) {
 }
 
 func TestReviewOptions(t *testing.T) {
-	for raw, want := range map[string]string{"": "due", "due": "due", "weak": "weak"} {
+	for raw, want := range map[string]string{"": "due", "due": "due"} {
 		for _, n := range []int{0, 1, 300} {
 			mode, limit, err := ValidateReviewOptions(raw, n)
 			if err != nil || mode != want || limit != n {
@@ -105,43 +103,28 @@ func TestReviewOptions(t *testing.T) {
 		}
 	}
 	for _, n := range []int{-1, 301} {
-		if _, _, err := ValidateReviewOptions("weak", n); !errors.Is(err, ErrInvalidInput) {
+		if _, _, err := ValidateReviewOptions("due", n); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal(n, err)
 		}
 	}
-	if _, _, err := ValidateReviewOptions("all", 1); !errors.Is(err, ErrInvalidInput) {
+	if _, _, err := ValidateReviewOptions("weak", 1); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
 	}
-	if _, _, err := ValidateWordListQuery("weak", 0, 0); err != nil {
+	if _, _, err := ValidateWordListQuery("weak", 0, 0); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
 	}
 }
 
-func TestPlanEarlyReview(t *testing.T) {
-	now, engine := time.Unix(100000, 0).UTC(), domainsrs.New()
-	card, err := engine.Graduate(now, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := ProgressSnapshot{WordID: 1, Status: "learned", DueAt: &card.DueAt, CardJSON: card.CardJSON}
-	for _, n := range []int{0, 1, 2, 3} {
-		state.ConsecutiveLapses = n
-		for _, allow := range []bool{false, true} {
-			r, next, err := PlanReview(state, nil, now, domainsrs.RatingGood, allow, engine)
-			if allow && n >= 2 {
-				if err != nil || next == nil || r.Reps != 2 || r.AlreadyReviewed {
-					t.Fatal(n, r, err)
-				}
-			} else if !errors.Is(err, ErrNotDue) || next != nil {
-				t.Fatal(n, allow, r, err)
-			}
+func TestFavoriteTargetForms(t *testing.T) {
+	for _, forms := range [][]string{nil, {" ", " bel ", "op", "bel", "op "}} {
+		out, err := NormalizeFavoriteExample(FavoriteExampleInput{NL: "Ik bel op.", TargetForms: forms})
+		if err != nil || out.TargetForms == nil || (forms != nil && !slices.Equal(out.TargetForms, []string{"bel", "op"})) {
+			t.Fatal(out, err)
 		}
 	}
-	state.ConsecutiveLapses = 1
-	if _, _, err := PlanReview(state, new(domainsrs.RatingGood), now, domainsrs.RatingHard, true, engine); !errors.Is(err, ErrNotDue) {
-		t.Fatal(err)
-	}
-	if _, next, err := PlanReview(state, new(domainsrs.RatingAgain), now, domainsrs.RatingHard, true, engine); err != nil || next == nil {
-		t.Fatal(err)
+	for _, forms := range [][]string{{"a\nb"}, {strings.Repeat("é", 81)}, {"a", "b", "c", "d", "e", "f", "g", "h", "i"}} {
+		if _, err := NormalizeFavoriteExample(FavoriteExampleInput{NL: "x", TargetForms: forms}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatal(forms, err)
+		}
 	}
 }

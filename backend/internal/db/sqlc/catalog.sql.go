@@ -31,7 +31,7 @@ func (q *Queries) DeckAccessible(ctx context.Context, arg DeckAccessibleParams) 
 }
 
 const findActiveDeck = `-- name: FindActiveDeck :one
-SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.daily_review_limit, u.hide_article_before_answer
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.hide_article_before_answer
 FROM user_deck_settings u
 JOIN decks d ON d.id = u.deck_id
 WHERE u.user_id = $1 AND u.is_active AND (d.is_public OR d.owner_user_id = $1)
@@ -46,7 +46,6 @@ type FindActiveDeckRow struct {
 	IsPublic                bool
 	ContentVersion          int32
 	DailyNewLimit           int32
-	DailyReviewLimit        int32
 	HideArticleBeforeAnswer bool
 }
 
@@ -62,7 +61,6 @@ func (q *Queries) FindActiveDeck(ctx context.Context, userID int64) (FindActiveD
 		&i.IsPublic,
 		&i.ContentVersion,
 		&i.DailyNewLimit,
-		&i.DailyReviewLimit,
 		&i.HideArticleBeforeAnswer,
 	)
 	return i, err
@@ -100,8 +98,7 @@ WHERE w.article IN ('de', 'het') AND EXISTS (
     SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
     WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
 )
-ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
-         (p.word_id IS NOT NULL) DESC,
+ORDER BY (p.word_id IS NOT NULL) DESC,
          EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
                  WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
          random()
@@ -201,7 +198,6 @@ func (q *Queries) ListDeckDistractors(ctx context.Context, arg ListDeckDistracto
 const listDecks = `-- name: ListDecks :many
 SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version,
        COALESCE(u.daily_new_limit, 20) AS daily_new_limit,
-       COALESCE(u.daily_review_limit, 100) AS daily_review_limit,
        COALESCE(u.hide_article_before_answer, FALSE) AS hide_article_before_answer,
        d.description, d.source_type,
        (u.deck_id IS NOT NULL OR COALESCE(d.owner_user_id = $1::bigint, FALSE))::boolean AS in_shelf,
@@ -232,7 +228,6 @@ type ListDecksRow struct {
 	IsPublic                bool
 	ContentVersion          int32
 	DailyNewLimit           int32
-	DailyReviewLimit        int32
 	HideArticleBeforeAnswer bool
 	Description             string
 	SourceType              string
@@ -261,7 +256,6 @@ func (q *Queries) ListDecks(ctx context.Context, arg ListDecksParams) ([]ListDec
 			&i.IsPublic,
 			&i.ContentVersion,
 			&i.DailyNewLimit,
-			&i.DailyReviewLimit,
 			&i.HideArticleBeforeAnswer,
 			&i.Description,
 			&i.SourceType,
@@ -583,8 +577,7 @@ WHERE w.audio_word_url IS NOT NULL AND w.audio_word_url <> '' AND EXISTS (
     SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
     WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
 )
-ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
-         (p.word_id IS NOT NULL) DESC,
+ORDER BY (p.word_id IS NOT NULL) DESC,
          EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
                  WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
          random()
@@ -657,8 +650,7 @@ WHERE w.conjugations IS NOT NULL AND w.conjugations <> 'null'::jsonb
       SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
       WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
   )
-ORDER BY COALESCE(p.status = 'learned' AND p.consecutive_lapses >= 2, FALSE) DESC,
-         (p.word_id IS NOT NULL) DESC,
+ORDER BY (p.word_id IS NOT NULL) DESC,
          EXISTS (SELECT 1 FROM deck_words dw JOIN user_deck_settings u ON u.deck_id = dw.deck_id
                  WHERE dw.word_id = w.id AND u.user_id = $1 AND u.is_active) DESC,
          random()

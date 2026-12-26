@@ -113,7 +113,6 @@ func TestStudyMutationMetrics(t *testing.T) {
 		{"learn_graduate", "learn/graduate", graduate},
 		{"review_submit", "review/submit", review},
 		{"sprint_finish", "practice/sprint/finish", `{"total":3,"correct":2,"duration_ms":1500}`},
-		{"practice_attempt", "practice/attempts", `{"target_kind":"grammar","target_key":"grammar:v2","skill":"word_order","exercise_type":"token_order","prompt_hash":"p","correct":true}`},
 	} {
 		if tc.event == "review_submit" {
 			c.due(t, id)

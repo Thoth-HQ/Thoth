@@ -10,7 +10,7 @@ Defines targeted Dutch skill drills (article sprint, spelling, verb conjugation,
 
 ### Requirement: Strict isolation from formal FSRS scheduling
 
-Targeted practice drills (`GET /api/practice/{articles,spelling,verbs,cloze}`, `POST /api/practice/sprint/finish`, `POST /api/practice/attempts`, `GET /api/practice/mistakes`, `POST /api/practice/mistakes/dismiss`, and client-side grammar/Audio Walk drills) MUST NEVER modify `user_progress` FSRS cards, `due_at`, `review_logs`, or `user_deck_settings`.
+Targeted practice drills (`GET /api/practice/{articles,spelling,verbs,cloze}`, `POST /api/practice/sprint/finish`, and client-side grammar/Audio Walk drills) MUST NEVER modify `user_progress` FSRS cards, `due_at`, `review_logs`, or `user_deck_settings`.
 
 #### Scenario: Completing a targeted drill leaves FSRS schedule untouched
 
@@ -33,28 +33,19 @@ The system SHALL provide authenticated drill endpoints for articles (`GET /api/p
 
 ### Requirement: Idempotent sprint completion and study duration accumulation
 
-`POST /api/practice/sprint/finish` SHALL require a single non-empty `Idempotency-Key` header and valid `total`, `correct`, and `duration_ms` fields. It SHALL record the sprint idempotently and accumulate `daily_checkins.study_seconds` for the authenticated user without incrementing `learned_count` or `reviewed_count`.
+`POST /api/practice/sprint/finish` SHALL require a single non-empty `Idempotency-Key` header and valid `total`, `correct`, and `duration_ms` fields across all timed drills (Article Sprint, Spelling, Verb, Cloze, and Grammar). It SHALL display end-of-round summary feedback in the UI and idempotently accumulate `daily_checkins.study_seconds` for the authenticated user without incrementing `learned_count` or `reviewed_count` and without storing long-term per-session score history.
 
 #### Scenario: Missing or duplicate Idempotency-Key on sprint finish returns 400
 
 - **WHEN** a client calls `POST /api/practice/sprint/finish` without a single valid `Idempotency-Key` header
 - **THEN** the system returns HTTP `400 Bad Request`
 
+#### Scenario: Cloze and Grammar drills accumulate daily study seconds
+
+- **WHEN** a user finishes a Cloze or Grammar drill
+- **THEN** the client submits `POST /api/practice/sprint/finish` with a unique `Idempotency-Key` and `daily_checkins.study_seconds` increases once without triggering a daily check-in
+
 #### Scenario: Replayed sprint finish does not double-count study seconds
 
 - **WHEN** a client retries `POST /api/practice/sprint/finish` with the same `Idempotency-Key`
 - **THEN** `daily_checkins.study_seconds` is incremented only once
-
-### Requirement: As-Is per-attempt mistake tracking (scheduled for Phase 5 removal)
-
-In commit `b6db191`, `POST /api/practice/attempts` (requiring a single non-empty `Idempotency-Key` ≤ 128 chars), `GET /api/practice/mistakes?limit=10`, and `POST /api/practice/mistakes/dismiss` SHALL track per-user active mistakes (`open -> clearing -> resolved | dismissed`) scoped by JWT `user_id`, returning `409 Conflict` on conflicting idempotency payloads and `404 Not Found` when dismissing a missing mistake.
-
-#### Scenario: Conflicting Idempotency-Key on practice attempt returns 409
-
-- **WHEN** a client submits `POST /api/practice/attempts` reusing an `Idempotency-Key` with a different request payload
-- **THEN** the system returns HTTP `409 Conflict`
-
-#### Scenario: Dismissing a missing mistake returns 404
-
-- **WHEN** a user calls `POST /api/practice/mistakes/dismiss` for a `(target_id, skill)` not in their mistake records
-- **THEN** the system returns HTTP `404 Not Found`

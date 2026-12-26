@@ -6,7 +6,7 @@ import (
 )
 
 func TestExportScope(t *testing.T) {
-	for _, scope := range []string{"all", "favorites", "learned", "weak", "mastered", "notes", "sentences"} {
+	for _, scope := range []string{"all", "favorites", "learned", "mastered", "notes", "sentences"} {
 		if got, err := NormalizeExportScope(scope); got != scope || err != nil {
 			t.Fatal(scope, got, err)
 		}

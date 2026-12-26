@@ -83,7 +83,7 @@ func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, er
 		if form == "" || slices.Contains(forms, form) {
 			continue
 		}
-		if len(forms) >= 8 || !validPracticeText(form, 80) {
+		if len(forms) >= 8 || !validText(form, 80) || strings.IndexFunc(form, unicode.IsControl) >= 0 {
 			return FavoriteExampleInput{}, ErrInvalidInput
 		}
 		forms = append(forms, form)
@@ -148,7 +148,7 @@ func ValidateReviewOptions(mode string, limit int) (string, int, error) {
 	if mode == "" {
 		mode = "due"
 	}
-	if (mode != "due" && mode != "weak") || limit < 0 || limit > 300 {
+	if mode != "due" || limit < 0 || limit > 300 {
 		return "", 0, ErrInvalidInput
 	}
 	return mode, limit, nil

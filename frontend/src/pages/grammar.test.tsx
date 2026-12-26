@@ -10,7 +10,7 @@ const request = vi.fn<typeof fetch>()
 
 beforeEach(() => {
   request.mockReset().mockResolvedValue(Response.json({
-    recorded: true, already_recorded: false, target_id: 9, skill: 'word_order', mistake_state: 'open',
+    recorded: true, already_recorded: false, study_seconds: 1,
   }))
   vi.stubGlobal('fetch', request)
   const storage = new Map<string, string>()
@@ -32,7 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('reports grammar word_order attempts without word_id and skips sprint finish', async () => {
+it('saves one grammar round with a unique idempotency key', async () => {
   render(<MemoryRouter><WordOrderPracticePage userId={1} /></MemoryRouter>)
   expect(screen.getByText('1 / 10')).toBeVisible()
   expect(screen.getByText('Morgen')).toBeVisible()
@@ -43,20 +43,17 @@ it('reports grammar word_order attempts without word_id and skips sprint finish'
   }
   fireEvent.click(screen.getByRole('button', { name: 'Check' }))
 
+  expect(request).not.toHaveBeenCalled()
+  for (let i = 1; i < 10; i++) {
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
-  expect(request.mock.calls[0][0]).toBe('/api/practice/attempts')
-  const body = JSON.parse(String(request.mock.calls[0][1]?.body))
-  expect(body).toMatchObject({
-    target_kind: 'grammar',
-    target_key: 'grammar:nl.v2.time_fronting',
-    skill: 'word_order',
-    exercise_type: 'token_order',
-    prompt_hash: 'v2-time-1',
-    correct: false,
-    error_code: 'v2_order',
-  })
-  expect(body).not.toHaveProperty('word_id')
-  expect(request.mock.calls.some(([u]) => String(u).includes('/sprint/finish'))).toBe(false)
+  const [url, init] = request.mock.calls[0]
+  expect(url).toBe('/api/practice/sprint/finish')
+  expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy()
+  expect(JSON.parse(String(init?.body))).toEqual({ total: 10, correct: 0, duration_ms: expect.any(Number) })
 })
 
 it('renders separable verb prompts and accepts alternate order', async () => {
