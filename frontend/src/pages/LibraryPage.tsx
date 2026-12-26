@@ -1,8 +1,9 @@
+import { useIsDemo } from '../session/demoMode'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   deleteSentence, listSentences, listWordNotes, listWords, saveWordNote,
-  searchCorpus, searchDictionary, updateWordFlags,
+  searchCorpus, searchDictionary, updateWordFlags, writeError,
 } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
@@ -309,17 +310,18 @@ type WordsProps = {
 }
 
 function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
+  const isDemo = useIsDemo()
   const load = useCallback(() => listWords(filter, { page, limit }), [filter, page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { items, total } = data
 
   async function remove(id: number) {
     setBusy(true)
-    setError(false)
+    setError('')
     try {
       const result = await updateWordFlags(id, filter === 'favorites' ? { is_favorite: false } : { mastered: false })
       recordStudyMutation({
@@ -331,8 +333,8 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
       if (items.length === 1 && page > 1) changePage(page - 1)
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.id !== id), total: total - 1, page, limit })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not update word. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -340,7 +342,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
 
   async function toggleFavorite(word: Word) {
     setBusy(true)
-    setError(false)
+    setError('')
     try {
       const result = await updateWordFlags(word.id, { is_favorite: !word.is_favorite })
       recordStudyMutation({
@@ -353,8 +355,8 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
         ...data!,
         items: items.map(item => item.id === word.id ? { ...item, is_favorite: result.is_favorite } : item),
       })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not update word. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -363,7 +365,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
   return (
     <>
       <section className="paper-card rounded-md px-4">
-      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update word. Try again.</p>}
+      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
       {!items.length && (
         <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
           {page > 1 ? 'No words on this page' : emptyMessages[filter]}
@@ -389,10 +391,10 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
                 aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url, { text: word.lemma })}>
                 <Icon name="sound" size={20} />
               </button>
-              <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+              {!isDemo && <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
                 aria-label={'Add ' + word.lemma + ' to deck'} onClick={() => setDeckSheetWord(word)}>
                 <Icon name="plus" size={20} />
-              </button>
+              </button>}
               {filter === 'learned' ? (
                 <button type="button" aria-label={word.is_favorite ? 'Remove favorite' : 'Add favorite'}
                   aria-pressed={word.is_favorite} disabled={busy} onClick={() => void toggleFavorite(word)}
@@ -418,10 +420,11 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
 }
 
 function SavedSentences({ page, userId, changePage }: { page: number; userId?: number; changePage: (value: number) => void }) {
+  const isDemo = useIsDemo()
   const load = useCallback(() => listSentences(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   const [queryInput, setQueryInput] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
   const [lookupToken, setLookupToken] = useState('')
@@ -456,15 +459,15 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
   async function remove(id: number, nl: string) {
     if (!data) return
     setBusy(true)
-    setError(false)
+    setError('')
     try {
       await deleteSentence(id)
       removeSavedSentenceLocal(nl)
       if (data.items.length === 1 && page > 1) changePage(page - 1)
       else if (data.total > page * limit) setData(await load())
       else setData({ items: data.items.filter(item => item.id !== id), total: data.total - 1, page, limit })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not update sentence. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -504,7 +507,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
             </Link>
           )}
           <section className="paper-card rounded-md px-4">
-            {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update sentence. Try again.</p>}
+            {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
             {!data.items.length && (
               <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
                 {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
@@ -531,10 +534,10 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
                       aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url, { text: item.nl })}>
                       <Icon name="sound" size={20} />
                     </button>
-                    <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
+                    {!isDemo && <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
                       disabled={busy} onClick={() => void remove(item.id, item.nl)}>
                       Remove
-                    </button>
+                    </button>}
                   </li>
                 )
               })}
@@ -549,24 +552,25 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
 }
 
 function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (token: string) => void; changePage: (value: number) => void }) {
+  const isDemo = useIsDemo()
   const load = useCallback(() => listWordNotes(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { items, total } = data
 
   async function clear(wordId: number) {
     setBusy(true)
-    setError(false)
+    setError('')
     try {
       await saveWordNote(wordId, '')
       setWordNoteLocal(wordId, '')
       if (items.length === 1 && page > 1) changePage(page - 1)
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.word_id !== wordId), total: total - 1, page, limit })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not update note. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -574,7 +578,7 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
 
   return (
     <section className="paper-card rounded-md px-4">
-      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Could not update note. Try again.</p>}
+      {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
       {!items.length && (
         <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
           {page > 1 ? 'No notes on this page' : 'No word notes yet'}
@@ -599,10 +603,10 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
               aria-label={'Play ' + item.lemma} onClick={() => void audioPlayer.play(item.audio_word_url, { text: item.lemma })}>
               <Icon name="sound" size={20} />
             </button>
-            <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
+            {!isDemo && <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
               disabled={busy} onClick={() => void clear(item.word_id)}>
               Clear
-            </button>
+            </button>}
           </li>
         ))}
       </ul>

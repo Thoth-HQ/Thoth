@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"thoth/backend/internal/application/account"
 	"thoth/backend/internal/infra/logging"
 )
 
@@ -30,7 +31,7 @@ func TestRateLimitLogs(t *testing.T) {
 		{"register_ip", "register:192.0.2.1", 10},
 	} {
 		logs.Reset()
-		h := New(nil)
+		h := New(applicationaccount.New(nil, nil, nil, false))
 		w := httptest.NewRecorder()
 		for range tc.limit {
 			h.limits.Allow(w, tc.key, tc.limit)

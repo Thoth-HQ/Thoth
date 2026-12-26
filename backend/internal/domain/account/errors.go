@@ -3,6 +3,7 @@ package domainaccount
 import "errors"
 
 var (
+	ErrDemoIsolation        = errors.New("non-demo users exist")
 	ErrInvalidCredentials   = errors.New("invalid credentials")
 	ErrRegistrationDisabled = errors.New("registration disabled")
 	ErrEmailTaken           = errors.New("email taken")

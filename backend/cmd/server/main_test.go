@@ -66,7 +66,7 @@ func TestServe(t *testing.T) {
 			done := make(chan error, 1)
 			cleanup := make(chan struct{})
 			go func() {
-				done <- serve(ctx, api, metrics, func(ctx context.Context) error { close(cleanup); <-ctx.Done(); return ctx.Err() })
+				done <- serve(ctx, api, metrics, func(ctx context.Context) error { close(cleanup); <-ctx.Done(); return ctx.Err() }, func(context.Context, time.Time) error { return nil })
 			}()
 			select {
 			case <-cleanup:
@@ -160,7 +160,7 @@ func TestServeAPIBindFailure(t *testing.T) {
 	}
 	defer func() { _ = busy.Close() }()
 	api := &http.Server{ReadHeaderTimeout: time.Second, Addr: busy.Addr().String()}
-	if err := serve(t.Context(), api, nil, nil); err == nil {
+	if err := serve(t.Context(), api, nil, nil, nil); err == nil {
 		t.Fatal("expected API bind error")
 	}
 }
@@ -186,6 +186,35 @@ func TestPruneStudyReplays(t *testing.T) {
 		synctest.Wait()
 		if calls := calls.Load(); calls != 2 {
 			t.Fatal("after shutdown", calls)
+		}
+	})
+}
+
+func TestDemoSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.Sleep(23 * time.Minute)
+		start := time.Now()
+		var calls []time.Time
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runDemoResetSchedule(ctx, time.Now, func(_ context.Context, at time.Time) error {
+				calls = append(calls, at)
+				if len(calls) == 1 {
+					return errors.New("temporary")
+				}
+				return nil
+			})
+		}()
+		synctest.Wait()
+		time.Sleep(97 * time.Minute)
+		synctest.Wait()
+		cancel()
+		<-done
+		if len(calls) != 2 || !calls[0].Equal(start.Add(37*time.Minute)) || !calls[1].Equal(calls[0].Add(time.Hour)) {
+			t.Fatal(calls)
 		}
 	})
 }

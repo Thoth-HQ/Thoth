@@ -49,7 +49,7 @@ func (r *Repository) FindByEmail(ctx context.Context, email string) (domainaccou
 		return domainaccount.Credentials{}, accountError(err)
 	}
 	return domainaccount.Credentials{
-		User:         domainaccount.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role, CreatedAt: row.CreatedAt},
+		User:         domainaccount.User{ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role, CreatedAt: row.CreatedAt, IsDemo: row.IsDemo, DemoSessionVersion: row.DemoSessionVersion},
 		PasswordHash: row.PasswordHash,
 	}, nil
 }

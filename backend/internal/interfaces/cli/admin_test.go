@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"thoth/backend/internal/application/admin"
 	"thoth/backend/internal/domain/account"
@@ -156,5 +157,53 @@ func TestSeedStarter(t *testing.T) {
 	out = b.run(t, "db seed-starter --json", "", 0)
 	if strings.TrimSpace(out) != `{"deck_id":7,"slug":"dutch-essentials","skipped":false,"words_inserted":99,"deck_words_linked":100,"dict_entries":160,"dict_forms":300,"corpus_sentences":50}` {
 		t.Fatal(out)
+	}
+}
+
+type demoBackend struct {
+	count   int64
+	missing bool
+	calls   int
+}
+
+func (b *demoBackend) CountNonDemoUsers(context.Context) (int64, error) { return b.count, nil }
+
+func (b *demoBackend) FindDemoUser(context.Context) (domainaccount.User, error) {
+	if b.missing {
+		return domainaccount.User{}, domainaccount.ErrNotFound
+	}
+	return domainaccount.User{ID: 5, IsDemo: true}, nil
+}
+
+func (b *demoBackend) ResetDemo(context.Context, int64, time.Time) (int32, error) {
+	b.calls++
+	return 7, nil
+}
+
+func TestAdminDemoReset(t *testing.T) {
+	for _, tc := range []struct {
+		store *demoBackend
+		flags string
+		code  int
+		want  string
+	}{
+		{nil, "", 1, "Demo mode is disabled"},
+		{&demoBackend{count: 1}, "", 1, "Demo reset refused: non-demo users exist"},
+		{&demoBackend{missing: true}, "", 1, "Demo user not found"},
+		{&demoBackend{}, "", 0, "Demo user 5 reset (session version 7)"},
+		{&demoBackend{}, " --json", 0, `{"reset":true,"session_version":7,"user_id":5}`},
+	} {
+		svc := applicationadmin.New(nil, nil, nil, nil)
+		if tc.store != nil {
+			svc.WithDemo(tc.store)
+		}
+		args := strings.Fields("demo reset" + tc.flags)
+		var buf bytes.Buffer
+		if !AdminNeedsDatabase(args) || RunAdmin(t.Context(), args, nil, &buf, &buf, svc, "") != tc.code || strings.TrimSpace(buf.String()) != tc.want {
+			t.Fatal(buf.String())
+		}
+		if tc.store != nil && tc.store.calls != 1-tc.code {
+			t.Fatal(tc.store.calls)
+		}
 	}
 }

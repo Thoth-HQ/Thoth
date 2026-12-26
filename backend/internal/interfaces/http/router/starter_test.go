@@ -19,7 +19,7 @@ import (
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
 	"thoth/backend/internal/infra/tts"
-	"thoth/backend/internal/interfaces/http/account"
+
 	"thoth/backend/internal/interfaces/http/dictionary"
 	"thoth/backend/internal/interfaces/http/router"
 	"thoth/backend/internal/interfaces/http/study"
@@ -35,9 +35,7 @@ func TestStarterRoutes(t *testing.T) {
 	check(t, err)
 	engine := domainsrs.New()
 	tokens := infrasecurity.NewJWTManager(rand.Text(), time.Hour)
-	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, true).
-		WithDemo(infraaccount.NewDemo(pool, engine, loc), "demo@example.invalid", 15*time.Minute)
-	check(t, accounts.EnsureDemoUser(ctx))
+	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, true)
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, t.TempDir()), infrastudy.NewProgress(pool), engine, loc)
 	dict := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
 	corpus := applicationcorpus.New(infracorpus.New(pool))
@@ -70,22 +68,4 @@ func TestStarterRoutes(t *testing.T) {
 		}
 	}
 
-	var auth interfaceshttpaccount.DemoAuthResult
-	guest.request(t, "POST", "auth/demo", "", 200, &auth)
-	if !auth.User.IsDemo || auth.Token == "" || auth.User.ID != accounts.DemoUserID() {
-		t.Fatal("expected initialized demo account")
-	}
-	demo := guest
-	demo.token = auth.Token
-	home = get[interfaceshttpstudy.HomeSummary](t, demo, "home")
-	if home.ActiveDeck.Slug != "dutch-essentials" || home.LearnRemaining < 1 || home.ReviewDue < 1 || home.StreakDays != 4 {
-		t.Fatal(home)
-	}
-	checkDeck(demo)
-	for path, minTotal := range map[string]int{"notes": 1, "sentences": 2} {
-		result := get[struct{ Total int }](t, demo, path)
-		if result.Total < minTotal {
-			t.Fatal(path, result.Total)
-		}
-	}
 }

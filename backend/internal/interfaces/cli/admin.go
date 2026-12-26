@@ -22,6 +22,7 @@ const usage = `Usage: thoth-server admin <command> [--json]
   user reset-password --email EMAIL [--password-stdin | --generate-password]
   user list
   packs verify [--packs-dir DIR]
+  demo reset
   db status
   db seed-starter`
 
@@ -38,7 +39,7 @@ func parse(args []string) (options, error) {
 	switch args[0] {
 	case "--help", "-h":
 		return o, flag.ErrHelp
-	case "user", "packs", "db":
+	case "user", "packs", "db", "demo":
 	default:
 		return o, domainaccount.ErrInvalidInput
 	}
@@ -64,7 +65,7 @@ func parse(args []string) (options, error) {
 		}
 	case "packs verify":
 		fs.StringVar(&o.dir, "packs-dir", "", "")
-	case "user list", "db status", "db seed-starter":
+	case "user list", "db status", "db seed-starter", "demo reset":
 	default:
 		return o, domainaccount.ErrInvalidInput
 	}
@@ -113,6 +114,14 @@ func RunAdmin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	case errors.Is(err, domainaccount.ErrInvalidInput):
 		_, _ = fmt.Fprintln(stderr, "Invalid input. Passwords require at least 8 characters and at most 72 bytes.")
 		return 2
+	case errors.Is(err, domainaccount.ErrDemoDisabled):
+		_, _ = fmt.Fprintln(stderr, "Demo mode is disabled")
+	case errors.Is(err, domainaccount.ErrDemoForbidden):
+		_, _ = fmt.Fprintln(stderr, "Unavailable in demo mode")
+	case errors.Is(err, domainaccount.ErrDemoIsolation):
+		_, _ = fmt.Fprintln(stderr, "Demo reset refused: non-demo users exist")
+	case o.command == "demo reset" && errors.Is(err, domainaccount.ErrNotFound):
+		_, _ = fmt.Fprintln(stderr, "Demo user not found")
 	case errors.Is(err, domainaccount.ErrNotFound):
 		_, _ = fmt.Fprintln(stderr, "User not found")
 	case errors.Is(err, domainaccount.ErrEmailTaken):
@@ -129,6 +138,16 @@ var errVerification = errors.New("pack verification failed")
 
 func (o options) run(ctx context.Context, in io.Reader, out io.Writer, svc *applicationadmin.Service) error {
 	switch o.command {
+	case "demo reset":
+		id, version, err := svc.DemoReset(ctx)
+		if err != nil {
+			return err
+		}
+		if o.json {
+			return json.NewEncoder(out).Encode(map[string]any{"reset": true, "user_id": id, "session_version": version})
+		}
+		_, err = fmt.Fprintf(out, "Demo user %d reset (session version %d)\n", id, version)
+		return err
 	case "user list":
 		users, err := svc.ListUsers(ctx)
 		if err != nil {

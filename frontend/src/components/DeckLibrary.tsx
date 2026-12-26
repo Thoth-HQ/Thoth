@@ -1,3 +1,4 @@
+import { useIsDemo } from '../session/demoMode'
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { CreateDeckInput, DeckLevel, DeckSummary } from '../types/api'
 import { DeckProgress } from './DeckProgress'
@@ -38,6 +39,7 @@ type Props = {
 export function DeckLibrary({
   decks, saving, onSelectDeck, onAddToShelf, onRemoveFromShelf, onCreateDeck, onDeleteDeck,
 }: Props) {
+  const isDemo = useIsDemo()
   const [tab, setTab] = useState<'shelf' | 'catalog'>('shelf')
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
@@ -99,15 +101,15 @@ export function DeckLibrary({
             </button>
           ))}
         </div>
-        <button type="button" aria-expanded={creating} disabled={saving}
+        {!isDemo && <button type="button" aria-expanded={creating} disabled={saving}
           onClick={() => setCreating(open => !open)}
           className="inline-flex items-center gap-1.5 rounded-pill px-3 text-sm font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
           <Icon name="plus" size={16} />
           New deck
-        </button>
+        </button>}
       </div>
 
-      {creating && (
+      {!isDemo && creating && (
         <form onSubmit={event => void submitCreate(event)} className="paper-card flex flex-col gap-3 rounded-md p-4">
           <div>
             <label htmlFor={formId} className="sr-only">Deck name</label>
@@ -184,7 +186,7 @@ export function DeckLibrary({
                 onClick={() => void onSelectDeck(deck)}>
                 <DeckProgress deck={deck} current={deck.is_active} />
               </button>
-              {tab === 'shelf' && isCustom && (
+              {!isDemo && tab === 'shelf' && isCustom && (
                 confirmDeleteId === deck.id ? (
                   <div className="flex shrink-0 items-center gap-1">
                     <button type="button" disabled={saving}

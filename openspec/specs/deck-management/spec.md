@@ -4,8 +4,6 @@
 
 Defines public and user-owned private vocabulary decks, deck shelf management, word membership mutations, active-deck selection, and per-deck study settings.
 
-> **As-Is Baseline (`b6db191`)**: Describes currently implemented behavior. Scheduled Phase 5 changes (invalidating active Learn queues upon deck switch and removing `daily_review_limit`) will be introduced via dedicated OpenSpec Changes.
-
 ## Requirements
 
 ### Requirement: Public and private deck visibility and ownership
@@ -19,7 +17,7 @@ The system SHALL distinguish public decks (`is_public = true`, `owner_user_id IS
 
 ### Requirement: Custom private deck lifecycle
 
-Authenticated users SHALL be able to create private decks via `POST /api/decks` and delete only their own private decks via `DELETE /api/decks/{id}`. Deleting a deck MUST NOT delete shared public `words` rows or the user's cross-deck `user_progress`.
+Authenticated users SHALL be able to create private decks via `POST /api/decks` and delete only their own private decks via `DELETE /api/decks/{id}`. Deleting a deck MUST NOT delete shared public `words` rows or the user's cross-deck `user_progress`. Demo sessions MUST receive HTTP `403 Forbidden` on `POST /api/decks` and `DELETE /api/decks/{id}`, and the Demo UI MUST omit deck creation and deletion controls.
 
 #### Scenario: Creating a private deck
 
@@ -31,9 +29,14 @@ Authenticated users SHALL be able to create private decks via `POST /api/decks` 
 - **WHEN** a user calls `DELETE /api/decks/{id}` for a public deck or a private deck owned by another user
 - **THEN** the system rejects the mutation with HTTP `403 Forbidden` or `404 Not Found` and leaves the deck intact
 
+#### Scenario: Demo session cannot create or delete private decks
+
+- **WHEN** an authenticated Demo user calls `POST /api/decks` or `DELETE /api/decks/{id}`
+- **THEN** the system rejects the request with HTTP `403 Forbidden` (`{"error":"Unavailable in demo mode"}`) without modifying decks
+
 ### Requirement: Private deck word membership and content versioning
 
-Deck owners SHALL be able to add words (`POST /api/decks/{id}/words`) and remove words (`DELETE /api/decks/{id}/words/{word_id}`) on their own private decks. Every membership change MUST increment the deck's `content_version` so downstream deck-pack caches detect updates.
+Deck owners SHALL be able to add words (`POST /api/decks/{id}/words`) and remove words (`DELETE /api/decks/{id}/words/{word_id}`) on their own private decks. Every membership change MUST increment the deck's `content_version` so downstream deck-pack caches detect updates. Demo sessions MUST receive HTTP `403 Forbidden` on both endpoints while retaining public deck selection and shelf settings.
 
 #### Scenario: Adding a word increments content version
 
@@ -44,6 +47,11 @@ Deck owners SHALL be able to add words (`POST /api/decks/{id}/words`) and remove
 
 - **WHEN** a user attempts to add or remove words on a public deck or another user's private deck
 - **THEN** the system rejects the request and does not modify `deck_words`
+
+#### Scenario: Demo session cannot mutate deck membership
+
+- **WHEN** an authenticated Demo user calls `POST /api/decks/{id}/words` or `DELETE /api/decks/{id}/words/{word_id}`
+- **THEN** the system rejects the request with HTTP `403 Forbidden` (`{"error":"Unavailable in demo mode"}`) and leaves `deck_words` unchanged
 
 ### Requirement: Single active deck selection and default fallback
 

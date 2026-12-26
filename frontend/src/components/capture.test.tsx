@@ -11,7 +11,8 @@ import { LibraryPage } from '../pages/LibraryPage'
 import { setCacheUser } from '../session/cache'
 import * as captureMedia from '../session/captureMedia'
 import { listCaptures, saveCapture, setCaptureStoreForTest, type LocalCapture } from '../session/captureStore'
-import { setExtrasUser } from '../session/extrasStore'
+import { DemoModeProvider } from '../session/demoMode'
+import { setExtrasUser, setWordNoteLocal } from '../session/extrasStore'
 import { setIDBFactoryForTest, setPackStoreUser, syncActiveDeckAndProgress } from '../session/packStore'
 import { setPreferencesUser } from '../session/preferences'
 import type { CaptureAnalysis, CaptureCapabilities, DeckSummary, Word } from '../types/api'
@@ -531,4 +532,31 @@ it('hides renamed Captured deck from custom deck selector', async () => {
   )
   await waitFor(() => expect(screen.getByRole('option', { name: 'Work Dutch' })).toBeInTheDocument())
   expect(screen.queryByRole('option', { name: 'Saved Captures' })).toBeNull()
+})
+
+it('shows seeded Demo notes without note or deck write controls', () => {
+  setWordNoteLocal(sampleWord.id, 'Seeded note')
+  render(<DemoModeProvider value><WordDetail word={sampleWord} onLookup={vi.fn()} onAddToDeck={vi.fn()} /></DemoModeProvider>)
+  expect(screen.getByText('Seeded note')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Add to deck|Edit|Add note/ })).toBeNull()
+})
+
+it('keeps local Demo capture editing without cloud or deck actions', async () => {
+  const capture = await saveCapture(1, {
+    ...sampleAnalysis, imageBlob: new Blob(['jpeg'], { type: 'image/jpeg' }), enhanced: false,
+  })
+  fetchMock.mockImplementation(async () => jsonReply({ decks: [sampleDeck] }))
+  render(
+    <MemoryRouter>
+      <DemoModeProvider value>
+        <CaptureDetailSheet capture={capture} capabilities={capsOn} userId={1}
+          onUpdated={vi.fn()} onDeleted={vi.fn()} onClose={vi.fn()} />
+      </DemoModeProvider>
+    </MemoryRouter>,
+  )
+  expect(await screen.findByRole('button', { name: 'Edit' })).toBeVisible()
+  expect(screen.getByLabelText('Delete capture')).toBeVisible()
+  expect(screen.queryByLabelText('Target deck')).toBeNull()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Enhance|Add .*word/ })).toBeNull()
 })

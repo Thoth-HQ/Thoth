@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { createSilentWavDataUrl } from '../src/audio/player'
 
@@ -6,7 +7,7 @@ const wordGlosses: Record<string, RegExp> = {
   uitspraak: /\bpronunciation\b/i,
 }
 
-function watchErrors(page: Page, options: { allowLogin401?: boolean; strictAudio?: boolean } = {}) {
+function watchErrors(page: Page, options: { allowDemoReset?: boolean; allowLogin401?: boolean; strictAudio?: boolean } = {}) {
   const pageErrors: string[] = []
   const consoleErrors: string[] = []
   const serverErrors: string[] = []
@@ -24,6 +25,7 @@ function watchErrors(page: Page, options: { allowLogin401?: boolean; strictAudio
     const text = msg.text()
     const url = msg.location().url
     if (!options.strictAudio && url.includes('/audio/') && text.includes('404')) return
+    if (options.allowDemoReset && url.includes('/api/stats') && text.includes('401')) return
     if (options.allowLogin401 && url.includes('/api/auth/login') && text.includes('401')) return
     consoleErrors.push(`${text}${url ? ` (${url})` : ''}`)
   })
@@ -64,6 +66,7 @@ test('auth guard, invalid login, registration, and session reload persistence', 
 
   const email = `e2e-auth-${Date.now()}@example.invalid`
   await page.getByLabel('Email').fill(email)
+  await expect(page.getByRole('button', { name: 'Try Demo' })).toHaveCount(0)
   await page.getByLabel('Password').fill('wrong-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
 
@@ -468,7 +471,8 @@ test('responsive layouts render without horizontal overflow on mobile and deskto
 })
 
 test('Try Demo one-click login, golden state, responsive layout, and reset', async ({ page }) => {
-  const errors = watchErrors(page)
+  const base = process.env.E2E_DEMO_BASE_URL!
+  const errors = watchErrors(page, { allowDemoReset: true })
   const viewports = [
     { width: 402, height: 874 },
     { width: 375, height: 812 },
@@ -485,13 +489,15 @@ test('Try Demo one-click login, golden state, responsive layout, and reset', asy
 
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
-    await page.goto('/login')
+    await page.goto(base + '/login')
     await expect(page.getByRole('button', { name: 'Try Demo' })).toBeVisible()
+    await expect(page.locator('input')).toHaveCount(0)
+    await expect(page.getByText('Create an account')).toHaveCount(0)
     await assertNoOverflow(`/login at ${viewport.width}x${viewport.height}`)
   }
 
   await page.setViewportSize({ width: 402, height: 874 })
-  await page.goto('/login')
+  await page.goto(base + '/login')
   const demoAuthPromise = page.waitForResponse(
     res => res.request().method() === 'POST' && res.url().includes('/api/auth/demo') && res.status() === 200,
   )
@@ -502,36 +508,51 @@ test('Try Demo one-click login, golden state, responsive layout, and reset', asy
   await expect(page.getByRole('button', { name: /^Review\s+[1-9]\d*$/ })).toBeVisible()
   await assertNoOverflow('/ after Try Demo at 402x874')
 
-  await page.goto('/practice')
+  await page.goto(base + '/practice')
   await assertNoOverflow('/practice at 402x874')
 
   for (const viewport of viewports) {
     await page.setViewportSize(viewport)
-    await page.goto('/me')
+    await page.goto(base + '/me')
     await expect(page.getByText('4 day streak')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Reset demo' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Reset demo' })).toHaveCount(0)
     await assertNoOverflow(`/me at ${viewport.width}x${viewport.height}`)
   }
 
-  const resetPromise = page.waitForResponse(
-    res => res.request().method() === 'POST' && res.url().includes('/api/demo/reset') && res.status() === 200,
-  )
-  const statsRefreshPromise = page.waitForResponse(
-    res => res.request().method() === 'GET' && res.url().includes('/api/stats') && res.status() === 200,
-  )
-  await page.getByRole('button', { name: 'Reset demo' }).click()
-  await resetPromise
-  await statsRefreshPromise
-  await expect(page.getByRole('button', { name: 'Reset demo' })).toBeEnabled()
-
+  await page.goto(base + '/library?view=decks')
+  await expect(page.getByText('Dutch Essentials')).toBeVisible()
+  await expect(page.getByText('New deck')).toHaveCount(0)
+  await page.goto(base + '/learn')
+  await page.getByRole('button', { name: 'Show answer' }).click()
+  for (const name of ['Add note', 'Edit', 'Save sentence', 'Remove saved sentence', 'Add to deck']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
+  const token = await page.evaluate(() => localStorage.getItem('thoth.token'))
+  for (const [method, path] of [['POST', 'decks'], ['PUT', 'words/1/note'], ['POST', 'sentences']]) {
+    const response = await page.request.fetch(base + '/api/' + path, {
+      method, headers: { Authorization: 'Bearer ' + token }, data: {},
+    })
+    expect(response.status()).toBe(403)
+    expect(await response.json()).toEqual({ error: 'Unavailable in demo mode' })
+  }
+  await page.goto(base + '/me')
+  await expect(page.getByText('4 day streak')).toBeVisible()
+  const reset = execFileSync(process.env.E2E_SERVER_BIN!, ['admin', 'demo', 'reset', '--json'], {
+    env: { ...process.env, DEMO_MODE: 'true', DATABASE_URL: process.env.E2E_DEMO_DATABASE_URL },
+    encoding: 'utf8',
+  })
+  expect(JSON.parse(reset)).toMatchObject({ reset: true, user_id: expect.any(Number), session_version: expect.any(Number) })
+  const stale = page.waitForResponse(res => res.url().includes('/api/stats') && res.status() === 401)
+  let reentries = 0
+  page.on('request', req => { if (req.url().endsWith('/api/auth/demo')) reentries++ })
+  await page.reload()
+  expect(await (await stale).json()).toEqual({ error: 'demo_session_reset' })
+  await expect(page).toHaveURL(base + '/')
+  await expect(page.getByRole('heading', { name: 'Check in' })).toBeVisible()
+  expect(reentries).toBe(1)
+  expect(await page.evaluate(() => localStorage.getItem('thoth.token'))).not.toBe(token)
   errors.assertClean()
 })
-
-async function signInAsDemo(page: Page) {
-  await page.goto('/login')
-  await page.getByRole('button', { name: 'Try Demo' }).click()
-  await expect(page.getByRole('heading', { name: /Check(?:ed)? in/ })).toBeVisible()
-}
 
 test('local captures persist in IndexedDB without server capture CRUD and WordDetail omits Photo', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
@@ -545,7 +566,7 @@ test('local captures persist in IndexedDB without server capture CRUD and WordDe
   await page.route(url => url.hostname !== '127.0.0.1' && url.hostname !== 'localhost', route =>
     route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }))
 
-  await signInAsDemo(page)
+  await signInViaUI(page, process.env.E2E_MEDIA_EMAIL!, process.env.E2E_MEDIA_PASSWORD!)
 
   // Verify WordDetail omits any Photo button in Learn.
   await page.getByRole('button', { name: /^Learn\s+[1-9]\d*$/ }).click()
@@ -625,7 +646,7 @@ test('missing audio falls back to device nl-NL SpeechSynthesis without calling s
   })
   await page.route('**/audio/words/*.mp3', route => route.fulfill({ status: 404, body: '' }))
 
-  await signInAsDemo(page)
+  await signInViaUI(page, process.env.E2E_MEDIA_EMAIL!, process.env.E2E_MEDIA_PASSWORD!)
   await page.getByRole('button', { name: /^Learn\s+[1-9]\d*$/ }).click()
   const lemma = (await page.locator('h1[lang="nl"]').innerText()).trim()
   await page.getByRole('button', { name: 'Play ' + lemma }).click()

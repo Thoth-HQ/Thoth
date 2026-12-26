@@ -32,6 +32,10 @@ func (h Handler) Login(w http.ResponseWriter, r *http.Request) {
 		h.rateLimited(w, r, "login_ip")
 		return
 	}
+	if h.service.DemoEnabled() {
+		interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, nil, domainaccount.ErrDemoForbidden)
+		return
+	}
 	var in loginRequest
 	if !interfaceshttprespond.DecodeStrict(w, r, &in) {
 		interfaceshttprespond.Failure(w, http.StatusBadRequest)
@@ -75,15 +79,8 @@ func (h Handler) DemoLogin(w http.ResponseWriter, r *http.Request) {
 		h.metrics.IncLogin("ok")
 	}
 	interfaceshttprespond.RespondContext(r.Context(), w, http.StatusOK, DemoAuthResult{
-		Token: result.Token, User: User(result.User), Reset: reset,
+		Token: result.Token, User: authResult(result).User, Reset: reset,
 	}, err)
-}
-
-func (h Handler) DemoReset(_ http.ResponseWriter, r *http.Request, userID int64) (any, error) {
-	if err := h.service.ResetDemo(r.Context(), userID); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"reset": true}, nil
 }
 
 func (h Handler) rateLimited(w http.ResponseWriter, r *http.Request, scope string) {

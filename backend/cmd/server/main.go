@@ -83,6 +83,9 @@ func runAdmin(ctx context.Context, args []string) int {
 	defer pool.Close()
 	repo := infraadmin.New(pool)
 	svc := applicationadmin.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, repo, repo)
+	if cfg.DemoMode {
+		svc.WithDemo(infraaccount.NewDemo(pool, domainsrs.New(), cfg.Location))
+	}
 	return interfacescli.RunAdmin(ctx, args, os.Stdin, os.Stdout, os.Stderr, svc, cfg.PacksDir)
 }
 
@@ -97,7 +100,7 @@ func run(ctx context.Context) error {
 	visionEnabled := strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0
 	ttsEnabled := strings.TrimSpace(cfg.AzureSpeechKey) != ""
 	slog.InfoContext(ctx, "server starting", "port", cfg.Port, "app_tz", cfg.Location.String(), "allow_registration", cfg.AllowRegistration,
-		"demo_enabled", cfg.DemoUserEmail != "", "trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled,
+		"demo_enabled", cfg.DemoMode, "trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled,
 		"tts_enabled", ttsEnabled, "metrics_enabled", cfg.MetricsAddr != "",
 		"log_level", cfg.LogLevel.String(), "log_format", cfg.LogFormat)
 	pool, err := infradatabase.Open(ctx, cfg.DatabaseURL)
@@ -126,10 +129,10 @@ func run(ctx context.Context) error {
 	}
 	slog.DebugContext(ctx, "seed admin ensured", "configured", cfg.SeedAdminEmail != "")
 	srsEngine := domainsrs.New()
-	if cfg.DemoUserEmail != "" {
-		accounts = accounts.WithDemo(infraaccount.NewDemo(pool, srsEngine, cfg.Location), cfg.DemoUserEmail, cfg.DemoResetIdle)
+	if cfg.DemoMode {
+		accounts = accounts.WithDemo(infraaccount.NewDemo(pool, srsEngine, cfg.Location), cfg.DemoUserEmail)
 		if err := accounts.EnsureDemoUser(ctx); err != nil {
-			return errors.New("demo user initialization failed")
+			return fmt.Errorf("demo user initialization failed: %w", err)
 		}
 		slog.DebugContext(ctx, "demo user ensured", "enabled", true)
 	}
@@ -167,10 +170,14 @@ func run(ctx context.Context) error {
 			WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		}
 	}
-	return serve(ctx, server, metricsServer, progress.PruneExpired)
+	var reset func(context.Context, time.Time) error
+	if cfg.DemoMode {
+		reset = accounts.ScheduledResetDemo
+	}
+	return serve(ctx, server, metricsServer, progress.PruneExpired, reset)
 }
 
-func serve(ctx context.Context, api, metrics *http.Server, prune func(context.Context) error) error {
+func serve(ctx context.Context, api, metrics *http.Server, prune func(context.Context) error, reset func(context.Context, time.Time) error) error {
 	apiListener, err := new(net.ListenConfig).Listen(ctx, "tcp", api.Addr)
 	if err != nil {
 		return err
@@ -179,6 +186,9 @@ func serve(ctx context.Context, api, metrics *http.Server, prune func(context.Co
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
+	if reset != nil {
+		wg.Go(func() { runDemoResetSchedule(ctx, time.Now, reset) })
+	}
 	wg.Go(func() { pruneStudyReplays(ctx, prune) })
 	if metrics != nil {
 		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", metrics.Addr)
@@ -233,6 +243,29 @@ func pruneStudyReplays(ctx context.Context, prune func(context.Context) error) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+func nextDemoReset(now time.Time) time.Time { return now.UTC().Truncate(time.Hour).Add(time.Hour) }
+
+func runDemoResetSchedule(ctx context.Context, nowFn func() time.Time, resetFn func(context.Context, time.Time) error) {
+	for ctx.Err() == nil {
+		now := nowFn()
+		timer := time.NewTimer(nextDemoReset(now).Sub(now))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			if ctx.Err() != nil {
+				return
+			}
+			if err := resetFn(ctx, nowFn().UTC()); err != nil {
+				slog.WarnContext(ctx, "scheduled demo reset failed", "err", err)
+			} else {
+				slog.InfoContext(ctx, "scheduled demo reset complete")
+			}
 		}
 	}
 }

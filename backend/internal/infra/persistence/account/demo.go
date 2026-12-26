@@ -32,36 +32,59 @@ func NewDemo(pool *pgxpool.Pool, engine *domainsrs.Engine, loc *time.Location) *
 }
 
 func (s *DemoStore) EnsureDemoUser(ctx context.Context, email, passwordHash, displayName string) (domainaccount.User, error) {
-	if err := s.queries.EnsureDemoUser(ctx, sqlcdb.EnsureDemoUserParams{
-		Email: email, PasswordHash: passwordHash, DisplayName: displayName,
-	}); err != nil {
-		return domainaccount.User{}, err
-	}
-	row, err := s.queries.FindUserByEmail(ctx, email)
-	if err != nil {
-		return domainaccount.User{}, accountError(err)
-	}
-	return domainaccount.User{
-		ID: row.ID, Email: row.Email, DisplayName: row.DisplayName,
-		Role: row.Role, CreatedAt: row.CreatedAt, IsDemo: true,
-	}, nil
+	var user domainaccount.User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('thoth.demo.bootstrap'))`); err != nil {
+			return err
+		}
+		q := sqlcdb.New(tx)
+		count, err := q.CountNonDemoUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if count != 0 {
+			return domainaccount.ErrDemoIsolation
+		}
+		row, err := q.FindDemoUser(ctx)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			err = q.InsertDemoUser(ctx, sqlcdb.InsertDemoUserParams{Email: email, PasswordHash: passwordHash, DisplayName: displayName})
+		case err != nil:
+			return err
+		case row.Email != email:
+			err = q.UpdateDemoEmail(ctx, email)
+		default:
+			user = domainaccount.User(row)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row, err = q.FindDemoUser(ctx)
+		user = domainaccount.User(row)
+		return err
+	})
+	return user, err
 }
 
-func (s *DemoStore) DemoState(ctx context.Context, userID int64) (time.Time, bool, error) {
-	var last time.Time
-	var hasProgress bool
-	err := s.pool.QueryRow(ctx, `SELECT
-		COALESCE(GREATEST(
-			(SELECT max(updated_at) FROM user_progress WHERE user_id = $1),
-			(SELECT max(reviewed_at) FROM review_logs WHERE user_id = $1),
-			(SELECT max(updated_at) FROM user_deck_settings WHERE user_id = $1),
-			(SELECT max(updated_at) FROM user_word_notes WHERE user_id = $1),
-			(SELECT max(created_at) FROM user_favorite_examples WHERE user_id = $1),
-			(SELECT max(created_at) FROM sprint_sessions WHERE user_id = $1),
-			(SELECT max(updated_at) FROM user_preferences WHERE user_id = $1)
-		), '1970-01-01T00:00:00Z'::timestamptz),
-		EXISTS(SELECT 1 FROM user_progress WHERE user_id = $1)`, userID).Scan(&last, &hasProgress)
-	return last.UTC(), hasProgress, err
+func (s *DemoStore) CountNonDemoUsers(ctx context.Context) (int64, error) {
+	return s.queries.CountNonDemoUsers(ctx)
+}
+
+func (s *DemoStore) FindDemoUser(ctx context.Context) (domainaccount.User, error) {
+	row, err := s.queries.FindDemoUser(ctx)
+	return domainaccount.User(row), accountError(err)
+}
+
+func (s *DemoStore) GetDemoSessionVersion(ctx context.Context, id int64) (int32, error) {
+	v, err := s.queries.GetDemoSessionVersion(ctx, id)
+	return v, accountError(err)
+}
+
+func (s *DemoStore) HasDemoProgress(ctx context.Context, id int64) (bool, error) {
+	var found bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_progress WHERE user_id=$1)`, id).Scan(&found)
+	return found, err
 }
 
 type demoWord struct {
@@ -80,9 +103,10 @@ type demoExample struct {
 	AudioURL    *string  `json:"audio_url"`
 }
 
-func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) error {
+func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) (int32, error) {
 	now = now.UTC()
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var version int32
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlcdb.New(tx)
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('thoth.demo.reset'), hashtext($1::bigint::text))`, userID); err != nil {
 			return err
@@ -90,7 +114,12 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		if err := q.LockUserDeckSettings(ctx, userID); err != nil {
 			return err
 		}
-		if err := q.BumpLearnSessionVersion(ctx, userID); err != nil {
+		v, err := q.BumpDemoSessionAndLearnVersion(ctx, userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domainaccount.ErrDemoForbidden
+		}
+		version = v
+		if err != nil {
 			return err
 		}
 		// Remove only the demo user's records across user-owned tables.
@@ -119,7 +148,7 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 
 		var deckID int64
 		var deckWordsCount int
-		err := tx.QueryRow(ctx, `SELECT d.id, count(dw.word_id)::int AS word_cnt
+		err = tx.QueryRow(ctx, `SELECT d.id, count(dw.word_id)::int AS word_cnt
 			FROM decks d LEFT JOIN deck_words dw ON dw.deck_id = d.id
 			WHERE d.is_public = TRUE
 			GROUP BY d.id
@@ -185,6 +214,7 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		}
 		return s.seedNotes(ctx, tx, userID, words, now)
 	})
+	return version, err
 }
 
 func (s *DemoStore) seedProgress(ctx context.Context, tx pgx.Tx, userID int64, words []demoWord, now time.Time) error {

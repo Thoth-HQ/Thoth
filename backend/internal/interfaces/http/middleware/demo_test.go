@@ -6,34 +6,30 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"thoth/backend/internal/infra/security"
 )
 
 func TestDemoGuardAndBlockDemo(t *testing.T) {
-	var touched []int64
-	var seenDemo bool
-	guarded := DemoGuard(
-		func(id int64) bool { return id == 42 },
-		func(id int64) { touched = append(touched, id) },
-	)(BlockDemo(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenDemo = IsDemoFromContext(r.Context())
-		w.WriteHeader(http.StatusOK)
-	})))
-
-	// Normal user passes through untouched.
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures/enhance", nil)
-	req = req.WithContext(context.WithValue(req.Context(), userIDKey{}, int64(7)))
-	w := httptest.NewRecorder()
-	guarded.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || seenDemo || len(touched) != 0 {
-		t.Fatalf("normal user blocked or marked demo: code=%d demo=%v touched=%v", w.Code, seenDemo, touched)
-	}
-
-	// Demo user is marked, activity touched, and blocked on BlockDemo routes.
-	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures/enhance", nil)
-	req = req.WithContext(context.WithValue(req.Context(), userIDKey{}, int64(42)))
-	w = httptest.NewRecorder()
-	guarded.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Unavailable in demo mode") || len(touched) != 1 || touched[0] != 42 {
-		t.Fatalf("demo user not guarded properly: code=%d body=%s touched=%v", w.Code, w.Body.String(), touched)
+	for _, tc := range []struct {
+		enabled, demo bool
+		version       int32
+		status        int
+		message       string
+	}{
+		{false, false, 0, 200, ""}, {false, true, 1, 401, "unauthorized"}, {true, false, 0, 401, "demo_session_reset"},
+		{true, true, 0, 401, "demo_session_reset"}, {true, true, 1, 401, "demo_session_reset"}, {true, true, 2, 403, "Unavailable in demo mode"},
+	} {
+		called := false
+		h := DemoGuard(tc.enabled, func(_ context.Context, id int64, demo bool, v int32) (bool, error) {
+			called = true
+			return id == 42 && demo && v == 2, nil
+		})(BlockDemo(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
+		ctx := context.WithValue(t.Context(), claimsKey{}, infrasecurity.TokenClaims{UserID: 42, IsDemo: tc.demo, SessionVersion: tc.version})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+		if called != tc.enabled || w.Code != tc.status || !strings.Contains(w.Body.String(), tc.message) {
+			t.Fatal(tc, w.Code, w.Body.String(), called)
+		}
 	}
 }

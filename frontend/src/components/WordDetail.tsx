@@ -1,6 +1,7 @@
+import { useIsDemo } from '../session/demoMode'
 import { useId, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
-import { getWordExamples } from '../api/client'
+import { getWordExamples, writeError } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { saveNote, toggleSavedSentence, useSavedSentenceId, useWordNote } from '../session/extrasStore'
 import { usePreferences } from '../session/preferences'
@@ -32,6 +33,7 @@ export function ArticlePill({ article }: { article: string }) {
 type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void }
 
 export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadProps) {
+  const isDemo = useIsDemo()
   const { syllableBreaks } = usePreferences()
   const url = word.audio_word_url
   const headword = detail && syllableBreaks && word.syllables ? word.syllables : word.lemma
@@ -48,7 +50,7 @@ export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadPr
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-[var(--ink)]">
           <Icon name="sound" size={16} /> NL
         </button>
-        {detail && onAddToDeck && <button type="button" aria-label="Add to deck" onClick={onAddToDeck}
+        {!isDemo && detail && onAddToDeck && <button type="button" aria-label="Add to deck" onClick={onAddToDeck}
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
           <Icon name="plus" size={16} /> Deck
         </button>}
@@ -150,14 +152,15 @@ function WordExampleRow({ wordId, example, onLookup }: {
   example: WordExample
   onLookup: Lookup
 }) {
+  const isDemo = useIsDemo()
   const savedId = useSavedSentenceId(example.nl)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
 
   async function toggleBookmark() {
     if (saving) return
     setSaving(true)
-    setError(false)
+    setError('')
     try {
       await toggleSavedSentence({
         word_id: wordId,
@@ -167,8 +170,8 @@ function WordExampleRow({ wordId, example, onLookup }: {
         source_type: 'word_example',
         target_forms: example.target_forms?.length ? example.target_forms : undefined,
       })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not save. Try again.'))
     } finally {
       setSaving(false)
     }
@@ -176,7 +179,7 @@ function WordExampleRow({ wordId, example, onLookup }: {
 
   return (
     <div className="py-3">
-      <ExampleSentence example={example} onLookup={onLookup} trailing={(
+      <ExampleSentence example={example} onLookup={onLookup} trailing={!isDemo && (
         <button type="button"
           aria-label={savedId ? 'Remove saved sentence' : 'Save sentence'}
           aria-pressed={!!savedId}
@@ -188,33 +191,36 @@ function WordExampleRow({ wordId, example, onLookup }: {
         </button>
       )} />
       <p lang="en" className="text-[var(--ink-muted)]">{example.en}</p>
-      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
+      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">{error}</p>}
     </div>
   )
 }
 
 function WordNoteCard({ wordId }: { wordId: number }) {
+  const isDemo = useIsDemo()
   const savedNote = useWordNote(wordId)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
+
+  if (isDemo && !savedNote) return null
 
   function openEditor() {
     setDraft(savedNote)
-    setError(false)
+    setError('')
     setEditing(true)
   }
 
   async function submit(nextNote: string) {
     if (saving) return
     setSaving(true)
-    setError(false)
+    setError('')
     try {
       await saveNote(wordId, nextNote)
       setEditing(false)
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not save. Try again.'))
     } finally {
       setSaving(false)
     }
@@ -227,15 +233,15 @@ function WordNoteCard({ wordId }: { wordId: number }) {
           <Icon name="note" size={16} />
           Note
         </span>
-        {!editing && (
+        {!isDemo && !editing && (
           <button type="button" onClick={openEditor}
             className="inline-flex min-h-[44px] items-center px-2 text-sm font-semibold text-[var(--accent-terracotta)]">
             {savedNote ? 'Edit' : 'Add note'}
           </button>
         )}
       </div>
-      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
-      {editing ? (
+      {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">{error}</p>}
+      {!isDemo && editing ? (
         <div className="mt-2 flex flex-col gap-2">
           <textarea aria-label="Word note" rows={3} maxLength={500} value={draft} disabled={saving}
             placeholder="Personal note"
@@ -246,7 +252,7 @@ function WordNoteCard({ wordId }: { wordId: number }) {
               className="min-h-[44px] rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white disabled:opacity-50">
               Save
             </button>
-            <button type="button" disabled={saving} onClick={() => { setError(false); setEditing(false) }}
+            <button type="button" disabled={saving} onClick={() => { setError(''); setEditing(false) }}
               className="min-h-[44px] px-3 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
               Cancel
             </button>

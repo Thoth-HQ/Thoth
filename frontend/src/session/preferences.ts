@@ -76,6 +76,14 @@ function emit() {
   listeners.forEach(listener => listener())
 }
 
+export function clearUserPreferences(userId: number) {
+  try {
+    localStorage.removeItem(storageKey(userId))
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
 export function setPreferencesUser(id: number | null) {
   currentUserId = id
   const next = id === null ? defaults : readUserPreferences(id)

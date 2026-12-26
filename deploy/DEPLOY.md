@@ -23,6 +23,22 @@ chmod 600 .env
 - Optional cloud Vision enhancement uses `VISION_API_KEY` (disabled when empty), with optional `VISION_BASE_URL` and `VISION_MODEL`. `CAPTURE_DAILY_LIMIT` defaults to 20 (deducted before the upstream call; failed calls are not refunded). Capture photos and history are stored locally in the browser for 7 days and are never persisted on the server.
 - Inside Compose, the backend sets `TRUST_CADDY=true` to read only the `X-Real-IP` header set by Caddy. Never expose the backend port directly to the public internet. Keep `TRUST_CADDY` disabled when running standalone directly facing clients.
 
+### Standalone Demo
+
+Standard deployments default to `DEMO_MODE=false` and require an empty `DEMO_USER_EMAIL`. For a public sandbox, use a separate deployment directory, Compose project, empty PostgreSQL database, hostname and JWT secret. A different project name alone does not isolate host bind mounts. Set:
+
+```dotenv
+DEMO_MODE=true
+ALLOW_REGISTRATION=false
+SEED_ADMIN_EMAIL=
+SEED_ADMIN_PASSWORD=
+DEMO_USER_EMAIL=
+```
+
+The optional email defaults to `demo@demo.thothlang.app`. Startup refuses registration, seed admin credentials or any non-Demo user in the database. Verify `demo_enabled: true` and `allow_registration: false` on `GET /api/health`. Only **Try Demo** should appear under the login heading. Uploads, Vision, uncached TTS and edits to notes, sentences and private decks are blocked.
+
+The server resets the shared account at each hour boundary. For emergency recovery, run `thoth-server admin demo reset --json` in the Demo backend container. Confirm `reset: true`, `user_id` and the incremented `session_version`. Both paths restore the starter progress and invalidate active tokens. Clients clear local Demo data on their next authenticated request and try to re-enter once. If the 30 logins per minute per IP limit is reached, retry from the login screen after the limit expires.
+
 ## 3. Initial Deployment
 
 `thoth-backend` runs as non-root `10001:10001` with `read_only: true` (`/tmp` mounted as `tmpfs`), `cap_drop: [ALL]`, and `no-new-privileges:true`; `thoth-caddy` also enforces `no-new-privileges:true`. Ensure writable bind mounts are owned by `10001:10001` before starting (use a temporary container if host `sudo` is unavailable):
@@ -39,7 +55,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml ps
 
 `thoth-db` and `thoth-backend` should report `healthy`, and `thoth-caddy` should be `running` (verify HTTPS via Section 4).
 
-After applying embedded migrations, if no public deck exists, the backend automatically seeds **Dutch Essentials** (`dutch-essentials`, 100 words), starter dictionary entries, and curated corpus sentences, then initializes the seed admin and optional demo account. Existing public catalogs skip auto-seeding. Word audio files are deployed separately under `data/audio/words/<lemma>.mp3`; built-in starter examples have no bundled audio.
+After applying embedded migrations, if no public deck exists, the backend automatically seeds **Dutch Essentials** (`dutch-essentials`, 100 words), starter dictionary entries, and curated corpus sentences, then initializes the configured seed admin or standalone Demo account. Existing public catalogs skip auto-seeding. Word audio files are deployed separately under `data/audio/words/<lemma>.mp3`; built-in starter examples have no bundled audio.
 
 ### 3.1 Host Shared Reverse Proxy (Ports 80/443 Already in Use)
 
@@ -91,12 +107,13 @@ docker compose --env-file .env -f deploy/docker-compose.yml restart
 
 ### 4.1 Admin CLI
 
-`thoth-server admin` requires only `DATABASE_URL` and does not run migrations or startup seeding. Inside Compose, prefix commands with `docker compose -f deploy/docker-compose.yml exec -T thoth-backend thoth-server admin`. All subcommands support `--json` (stdout for results, stderr for logs/errors; exit codes: `0` success, `1` runtime/validation failure, `2` invalid arguments).
+`thoth-server admin` requires `DATABASE_URL`, reads `DEMO_MODE` and does not run migrations or startup seeding. Inside Compose, prefix commands with `docker compose -f deploy/docker-compose.yml exec -T thoth-backend thoth-server admin`. All subcommands support `--json` (stdout for results, stderr for logs/errors; exit codes: `0` success, `1` runtime/validation failure, `2` invalid arguments).
 
 | Subcommand | Behavior |
 |---|---|
-| `user create --email EMAIL [--name NAME] [--role ROLE]` | Create an account (`user` default, or `admin`) |
-| `user reset-password --email EMAIL` | Reset an existing account's password |
+| `demo reset` | Reset only a standalone Demo with exactly one Demo account and no other users |
+| `user create --email EMAIL [--name NAME] [--role ROLE]` | Create an account on a standard instance (`user` default, or `admin`) |
+| `user reset-password --email EMAIL` | Reset an existing non-Demo account's password |
 | `user list` | List accounts, roles, creation timestamps, and learned word counts |
 | `packs verify [--packs-dir DIR]` | Verify manifest metadata, public deck set, versions, word counts, file sizes, and SHA-256 hashes (default `PACKS_DIR`, `/data/packs` in container) |
 | `db seed-starter` | Add missing Dutch Essentials content to a migrated database while preserving existing `words.id`, definitions, and user progress |
@@ -181,11 +198,15 @@ deploy/restore_drill.sh --json --metrics-dir data/metrics
 
 Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`012`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`013`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 
 Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/audio/lookup` is owned by `10001:10001`.
+
+### Migration 013 and standalone Demo
+
+Remove the obsolete `DEMO_RESET_IDLE_MINUTES` setting and clear `DEMO_USER_EMAIL` on standard instances before upgrading. Migration `013` marks every existing account as non-Demo, including legacy shared learners. Never repurpose a mixed database for Demo. Follow [Standalone Demo](#standalone-demo) for a fresh deployment. For rollback, restore the pre-upgrade dump with its matching backend image.
 
 ### Migration 012 and device-local capture history
 

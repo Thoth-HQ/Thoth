@@ -105,3 +105,27 @@ func TestBcryptCanceled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDemoJWTVersion(t *testing.T) {
+	m := NewJWTManager(rand.Text(), time.Hour)
+	u := domainaccount.User{ID: 1, Role: "user", IsDemo: true}
+	if _, err := m.Issue(u); !errors.Is(err, ErrDemoVersion) {
+		t.Fatal(err)
+	}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 1, "role": "user", "is_demo": true, "exp": time.Now().Add(time.Hour).Unix()}).SignedString(m.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.ParseToken(raw); !errors.Is(err, ErrDemoVersion) {
+		t.Fatal(err)
+	}
+	u.DemoSessionVersion = 3
+	raw, err = m.Issue(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.ParseToken(raw)
+	if err != nil || !c.IsDemo || c.SessionVersion != 3 {
+		t.Fatal(c, err)
+	}
+}

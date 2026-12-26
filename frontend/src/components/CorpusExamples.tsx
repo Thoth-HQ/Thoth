@@ -1,3 +1,5 @@
+import { writeError } from '../api/client'
+import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { audioPlayer } from '../audio/player'
 import { toggleSavedSentence, useSavedSentenceId } from '../session/extrasStore'
@@ -115,14 +117,15 @@ function CorpusRow({ item, wordId, onLookup }: {
   wordId?: number
   onLookup: Lookup
 }) {
+  const isDemo = useIsDemo()
   const savedId = useSavedSentenceId(item.nl)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
 
   async function bookmark() {
     if (saving) return
     setSaving(true)
-    setError(false)
+    setError('')
     try {
       await toggleSavedSentence({
         word_id: wordId,
@@ -131,8 +134,8 @@ function CorpusRow({ item, wordId, onLookup }: {
         source_type: 'corpus',
         target_forms: item.highlights?.length ? item.highlights : undefined,
       })
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not save. Try again.'))
     } finally {
       setSaving(false)
     }
@@ -148,14 +151,14 @@ function CorpusRow({ item, wordId, onLookup }: {
             {item.register === 'spoken' ? 'Spoken' : 'Formal'}
           </span>
         )}
-        {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
+        {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">{error}</p>}
       </div>
       <button type="button" aria-label="Play example"
         onClick={() => void audioPlayer.play(null, { text: item.nl })}
         className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-muted)]">
         <Icon name="sound" size={18} />
       </button>
-      <button type="button"
+      {!isDemo && <button type="button"
         aria-label={savedId ? 'Remove saved sentence' : 'Save sentence'}
         aria-pressed={!!savedId}
         disabled={saving}
@@ -163,7 +166,7 @@ function CorpusRow({ item, wordId, onLookup }: {
         className={'grid min-h-[44px] min-w-[44px] place-items-center disabled:opacity-50 ' +
           (savedId ? 'text-[var(--accent-noun)] [&_svg]:fill-[var(--accent-noun)]' : 'text-[var(--ink-muted)]')}>
         <Icon name="bookmark" size={18} />
-      </button>
+      </button>}
       <AudioStatus text={item.nl} />
     </li>
   )

@@ -1,3 +1,4 @@
+import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
 import { ApiError, lookupWord, searchCorpus, updateWordFlags } from '../api/client'
@@ -107,6 +108,7 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: 
   onAddToDeck: (word: { id: number; lemma: string }) => void
   onClose: () => void
 }) {
+  const isDemo = useIsDemo()
   const inRouter = useInRouterContext()
   const load = useCallback(async () => {
     try {
@@ -168,11 +170,11 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: 
             <Icon name="star" size={16} />
             <span>{isFavorite ? 'Favorited' : 'Favorite'}</span>
           </button>
-          <button type="button" onClick={() => onAddToDeck({ id: curatedWordId, lemma: data.lemma })}
+          {!isDemo && <button type="button" onClick={() => onAddToDeck({ id: curatedWordId, lemma: data.lemma })}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-black/10 bg-white/75 px-3.5 text-sm font-medium text-[var(--ink)]">
             <Icon name="plus" size={16} />
             <span>Add to deck</span>
-          </button>
+          </button>}
         </div>
       )}
       {favError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update word.</p>}

@@ -38,5 +38,5 @@ type DemoAuthResult struct {
 }
 
 func authResult(result applicationaccount.AuthResult) AuthResult {
-	return AuthResult{Token: result.Token, User: User(result.User)}
+	return AuthResult{Token: result.Token, User: User{ID: result.User.ID, Email: result.User.Email, DisplayName: result.User.DisplayName, Role: result.User.Role, CreatedAt: result.User.CreatedAt, IsDemo: result.User.IsDemo}}
 }

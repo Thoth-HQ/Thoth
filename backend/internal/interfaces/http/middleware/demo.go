@@ -16,12 +16,35 @@ func IsDemoFromContext(ctx context.Context) bool {
 	return demo
 }
 
-func DemoGuard(isDemo func(int64) bool, onActivity func(int64)) func(http.Handler) http.Handler {
+func rejectSession(w http.ResponseWriter, demo bool) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	if demo {
+		_, _ = w.Write([]byte(`{"error":"demo_session_reset"}`))
+	} else {
+		_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+	}
+}
+
+func DemoGuard(enabled bool, validate func(context.Context, int64, bool, int32) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if uid, ok := UserIDFromContext(r.Context()); ok && isDemo != nil && isDemo(uid) {
-				if onActivity != nil {
-					onActivity(uid)
+			claims, ok := ClaimsFromContext(r.Context())
+			if !ok || (!enabled && claims.IsDemo) {
+				rejectSession(w, false)
+				return
+			}
+			if enabled {
+				valid, err := validate(r.Context(), claims.UserID, claims.IsDemo, claims.SessionVersion)
+				if err != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"error":"Internal Server Error"}`))
+					return
+				}
+				if !valid {
+					rejectSession(w, true)
+					return
 				}
 				r = r.WithContext(WithDemo(r.Context(), true))
 			}
