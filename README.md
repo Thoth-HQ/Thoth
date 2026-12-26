@@ -21,7 +21,7 @@ Self-hosted Dutch vocabulary trainer built as a mobile-first PWA. Learn words in
 - **Targeted Dutch Drills**: Article Sprint (`de`/`het`), Verb Conjugation (including separable verbs), Audio Spelling, Cloze, Word Order (V2 and split prefixes), and Audio Walk.
 - **Dictionary & Corpus**: Tap any inflected word in a sentence to resolve its lemma and browse parallel corpus examples.
 - **Photo Capture**: On-device Dutch OCR with 7-day browser-local history and optional cloud Vision refinement.
-- **Ready Out of the Box**: Ships with the original 100-word **Dutch Essentials** starter deck, dictionary entries, and curated sentences—no API keys required.
+- **Ready Out of the Box**: Ships with the original 100-word **Dutch Essentials** starter deck, dictionary entries, and curated sentences, no API keys required.
 
 ## Quick start
 
@@ -52,10 +52,10 @@ Startup applies migrations and seeds **Dutch Essentials** automatically when no 
 
 ### Local development
 
-- `make dev` — start local services without opening a browser (`make help` lists all targets)
-- `make lint` — Go formatting, `golangci-lint`, `CGO_ENABLED=0` build, TypeScript, Knip, shell & Compose checks
-- `make test` — Go (`-race` + `goleak`), Vitest, and Python tests (uses disposable PostgreSQL by default)
-- `make e2e` — full-stack Playwright suite against PostgreSQL
+- `make dev` - start local services without opening a browser (`make help` lists all targets)
+- `make lint` - Go formatting, `golangci-lint`, `CGO_ENABLED=0` build, TypeScript, Knip, shell & Compose checks
+- `make test` - Go (`-race` + `goleak`), Vitest, and Python tests (uses disposable PostgreSQL by default)
+- `make e2e`- full-stack Playwright suite against PostgreSQL
 
 ## Architecture
 
