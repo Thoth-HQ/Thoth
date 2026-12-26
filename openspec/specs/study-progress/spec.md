@@ -33,7 +33,7 @@ User progress in `user_progress` SHALL be keyed by `(user_id, word_id)` so a use
 
 ### Requirement: Automatic daily check-ins and streak calculation
 
-The system SHALL NOT expose a manual check-in endpoint. A business day counts as checked in when `daily_checkins.learned_count > 0 OR daily_checkins.reviewed_count > 0` for that user on that local calendar date (default `Europe/Amsterdam`). Rows containing only `study_seconds > 0` (from targeted sprints without Learn or Review completions) MUST NOT count as checked-in days or extend the streak.
+The system SHALL NOT expose a manual check-in endpoint. Business days MUST be computed strictly in `Europe/Amsterdam` (with automatic DST transitions) across all instances, with no `APP_TZ` override. A business day counts as checked in when `daily_checkins.learned_count > 0 OR daily_checkins.reviewed_count > 0` for that user on that date; rows with only `study_seconds > 0` MUST NOT count as checked-in days or extend the streak.
 
 #### Scenario: First Learn graduation or Review submission checks in the day
 
@@ -44,6 +44,11 @@ The system SHALL NOT expose a manual check-in endpoint. A business day counts as
 
 - **WHEN** a user finishes a targeted practice sprint without graduating a new word or submitting a review
 - **THEN** `daily_checkins.study_seconds` increases, while `checked_in` remains `false` and `streak_days` does not increment
+
+#### Scenario: Business day uses Europe/Amsterdam with automatic DST
+
+- **WHEN** a server starts with `APP_TZ` set to a different timezone or processes a study write across a DST transition
+- **THEN** the business day boundary is computed strictly in `Europe/Amsterdam` using automatic DST rules
 
 ### Requirement: Home summary and historical statistics
 

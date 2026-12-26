@@ -6,8 +6,6 @@ import (
 	"math/big"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"thoth/backend/internal/domain/srs"
 )
@@ -19,8 +17,8 @@ func LocalDay(now time.Time, loc *time.Location) DayWindow {
 }
 
 func ValidateIdempotencyKey(raw string) (string, error) {
-	key := strings.TrimSpace(raw)
-	if len(key) > 128 || !utf8.ValidString(key) || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+	key := strings.Trim(raw, " ")
+	if key == "" || len(key) > 128 || strings.IndexFunc(key, func(c rune) bool { return c < 0x20 || c > 0x7e }) >= 0 {
 		return "", ErrInvalidInput
 	}
 	return key, nil

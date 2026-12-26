@@ -57,13 +57,14 @@ func lockMembership(ctx context.Context, q *sqlcdb.Queries, userID, deckID int64
 }
 
 func activateFallback(ctx context.Context, q *sqlcdb.Queries, userID, excludedID int64) error {
-	if err := q.InsertDefaultActiveDeck(ctx, userID); err != nil {
+	return q.ActivateFallbackDeck(ctx, sqlcdb.ActivateFallbackDeckParams{UserID: userID, ExcludedID: excludedID})
+}
+
+func replaceActiveDeck(ctx context.Context, q *sqlcdb.Queries, userID, deckID int64) error {
+	if err := activateFallback(ctx, q, userID, deckID); err != nil {
 		return err
 	}
-	if err := q.ActivateDefaultDeckIfNone(ctx, userID); err != nil {
-		return err
-	}
-	return q.ActivateOwnedFallbackIfNone(ctx, sqlcdb.ActivateOwnedFallbackIfNoneParams{UserID: userID, ExcludedID: excludedID})
+	return q.BumpLearnSessionVersion(ctx, userID)
 }
 
 func (r *ProgressRepository) DeleteDeck(ctx context.Context, userID, deckID int64) error {
@@ -79,7 +80,7 @@ func (r *ProgressRepository) DeleteDeck(ctx context.Context, userID, deckID int6
 			if err := q.UpsertUserDeckSettings(ctx, sqlcdb.UpsertUserDeckSettingsParams{UserID: userID, DeckID: deckID, IsActive: new(false)}); err != nil {
 				return err
 			}
-			if err := activateFallback(ctx, q, userID, deckID); err != nil {
+			if err := replaceActiveDeck(ctx, q, userID, deckID); err != nil {
 				return err
 			}
 		}
@@ -93,10 +94,16 @@ func (r *ProgressRepository) RemoveFromShelf(ctx context.Context, userID, deckID
 		if err != nil {
 			return err
 		}
-		if err := domainstudy.ValidateShelfRemoval(row.OwnerUserID != nil, row.IsActive); err != nil {
+		if err := domainstudy.ValidateShelfRemoval(row.OwnerUserID != nil); err != nil {
 			return err
 		}
-		return q.RemoveShelfDeck(ctx, sqlcdb.RemoveShelfDeckParams{UserID: userID, DeckID: deckID})
+		if err := q.RemoveShelfDeck(ctx, sqlcdb.RemoveShelfDeckParams{UserID: userID, DeckID: deckID}); err != nil {
+			return err
+		}
+		if row.IsActive {
+			return replaceActiveDeck(ctx, q, userID, deckID)
+		}
+		return nil
 	})
 }
 

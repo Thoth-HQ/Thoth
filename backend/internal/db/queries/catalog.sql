@@ -1,6 +1,7 @@
 -- name: FindActiveDeck :one
-SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.hide_article_before_answer
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.hide_article_before_answer, a.learn_session_version
 FROM user_deck_settings u
+JOIN users a ON a.id = u.user_id
 JOIN decks d ON d.id = u.deck_id
 WHERE u.user_id = $1 AND u.is_active AND (d.is_public OR d.owner_user_id = $1);
 
@@ -35,14 +36,14 @@ FROM deck_words dw JOIN words w ON w.id = dw.word_id
 JOIN decks d ON d.id = dw.deck_id
 WHERE dw.deck_id = sqlc.arg(deck_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint)
 ORDER BY dw.sort_order, w.id
-LIMIT 250;
+LIMIT sqlc.narg(candidate_limit)::int;
 
 -- name: ListGlobalDistractors :many
 SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
        w.lemma, FALSE AS same_deck
 FROM words w
 ORDER BY w.id
-LIMIT 150;
+LIMIT sqlc.narg(candidate_limit)::int;
 
 -- name: WordExists :one
 SELECT EXISTS (SELECT 1 FROM words WHERE id = sqlc.arg(word_id));
@@ -152,3 +153,10 @@ ORDER BY (p.word_id IS NOT NULL) DESC,
                  WHERE dw.word_id = w.id AND u.user_id = sqlc.arg(user_id) AND u.is_active) DESC,
          random()
 LIMIT sqlc.arg(sample_limit);
+
+-- name: DeckContainsWord :one
+SELECT EXISTS (
+    SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+    WHERE dw.deck_id = sqlc.arg(deck_id) AND dw.word_id = sqlc.arg(word_id)
+      AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id)::bigint)
+);

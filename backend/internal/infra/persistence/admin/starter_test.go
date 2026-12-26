@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"thoth/backend/internal/application/admin"
+	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/testdb"
 )
 
@@ -80,7 +81,7 @@ func TestSeedStarterPreservesExistingWord(t *testing.T) {
 	}
 
 	// Both default-selection paths must favour the starter over the older public deck.
-	if err := repo.queries.InsertDefaultActiveDeck(ctx, userID); err != nil {
+	if err := repo.queries.ActivateFallbackDeck(ctx, sqlcdb.ActivateFallbackDeckParams{UserID: userID}); err != nil {
 		t.Fatal(err)
 	}
 	checkActive := func() {
@@ -95,7 +96,7 @@ func TestSeedStarterPreservesExistingWord(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE user_deck_settings SET is_active = FALSE WHERE user_id = $1`, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.queries.ActivateDefaultDeckIfNone(ctx, userID); err != nil {
+	if err := repo.queries.ActivateFallbackDeck(ctx, sqlcdb.ActivateFallbackDeckParams{UserID: userID}); err != nil {
 		t.Fatal(err)
 	}
 	checkActive()

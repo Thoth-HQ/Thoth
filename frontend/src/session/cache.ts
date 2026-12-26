@@ -1,6 +1,7 @@
 import { getHome, getLearnSession, getReviewQueue, getReviewSession, type ReviewRequestOptions } from '../api/client'
 import type { HomeSummary, ReviewSessionResult, Word } from '../types/api'
 import { setExtrasUser, syncUserExtras } from './extrasStore'
+import { clearLearnCheckpoint } from './learnCheckpoint'
 import { hydratePreferencesFromServer } from './preferences'
 import { buildLocalLearnSession, hydrateReviewQueueLocally } from './localStudy'
 import {
@@ -93,6 +94,11 @@ export function getReviewSessionCached(options?: number | ReviewRequestOptions) 
 }
 
 export const peekReviewSession = (options?: number | ReviewRequestOptions) => reviews.get(reviewKey(options))?.peek()
+
+export function invalidateLearnSession() {
+  clearLearnCheckpoint()
+  invalidateStudyCache()
+}
 
 export function invalidateStudyCache() {
   epoch++

@@ -55,12 +55,13 @@ func TestBoosterHTTPValidation(t *testing.T) {
 	c.request(t, "POST", "sentences", `{"word_id":9223372036854775807,"nl":"x"}`, 404, nil)
 	c.request(t, "DELETE", "sentences/0", "", 400, nil)
 	c.request(t, "DELETE", "sentences/9223372036854775807", "", 404, nil)
+	c.key = "duration"
 	for _, field := range []string{`"duration_ms":-1`, `"duration_ms":600001`, `"duration_ms":null`, `"duration_ms":0.5`} {
-		c.request(t, "POST", "learn/graduate", `{"word_id":1,`+field+`}`, 400, nil)
-		c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good",`+field+`}`, 400, nil)
+		c.request(t, "POST", "learn/graduate", `{"word_id":1,"had_errors":false,"deck_id":1,"session_version":1,`+field+`}`, 400, nil)
+		c.request(t, "POST", "review/submit", `{"word_id":1,"schedule_version":0,"rating":"good",`+field+`}`, 400, nil)
 	}
-	c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good","allow_early":true}`, 400, nil)
-	c.request(t, "POST", "review/submit", `{"word_id":1,"rating":"good","allow_early":1}`, 400, nil)
+	c.request(t, "POST", "review/submit", `{"word_id":1,"schedule_version":0,"rating":"good","allow_early":true}`, 400, nil)
+	c.request(t, "POST", "review/submit", `{"word_id":1,"schedule_version":0,"rating":"good","allow_early":1}`, 400, nil)
 	const finish = "practice/sprint/finish"
 	for _, key := range []string{"", strings.Repeat("a", 129)} {
 		c.key = key
@@ -172,10 +173,10 @@ func TestBoosterHTTPPracticeAndReview(t *testing.T) {
 	id := learn.Items[0].Word.ID
 	c.key = "learn"
 	for range 2 {
-		c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d,"duration_ms":2499}`, id), 200, new(interfaceshttpstudy.GraduateResult))
+		c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d,"had_errors":false,"deck_id":%d,"session_version":%d,"duration_ms":2499}`, id, learn.DeckID, learn.SessionVersion), 200, new(interfaceshttpstudy.GraduateResult))
 	}
 	c.key = "review"
-	body := fmt.Sprintf(`{"word_id":%d,"rating":"good","duration_ms":3500}`, id)
+	body := fmt.Sprintf(`{"word_id":%d,"rating":"good","schedule_version":1,"duration_ms":3500}`, id)
 	c.request(t, "POST", "review/submit", body, 409, nil)
 	c.due(t, id)
 	filter := fmt.Sprintf("?limit=1&deck_id=%d", learn.Deck.ID)

@@ -102,7 +102,7 @@ it('prioritizes seen, active deck and other verbs without replacement', () => {
   ])
   vi.mocked(getCachedProgress).mockImplementation((_, id) => id < 3 ? undefined : {
     word_id: id, status: id === 5 ? 'mastered' : 'learned',
-    reps: 3, lapses: 2, is_favorite: false, due_at: null, sync_seq: 1, updated_at: '',
+    reps: 3, lapses: 2, is_favorite: false, due_at: null, sync_seq: 1, schedule_version: 2, updated_at: '',
   })
   const items = sampleLocalVerbPractice(7)!
   expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)

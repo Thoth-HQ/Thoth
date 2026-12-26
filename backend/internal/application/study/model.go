@@ -8,19 +8,21 @@ import (
 )
 
 type GraduateInput struct {
-	UserID, WordID int64
-	HadErrors      bool
-	DurationMS     *int
-	OccurredAt     time.Time
-	OperationKey   string
+	DeckID, SessionVersion int64
+	UserID, WordID         int64
+	HadErrors              bool
+	DurationMS             *int
+	OccurredAt             time.Time
+	OperationKey           string
 }
 
 type ReviewInput struct {
-	UserID, WordID int64
-	Rating         domainsrs.Rating
-	DurationMS     *int
-	OccurredAt     time.Time
-	OperationKey   string
+	ScheduleVersion int64
+	UserID, WordID  int64
+	Rating          domainsrs.Rating
+	DurationMS      *int
+	OccurredAt      time.Time
+	OperationKey    string
 }
 
 type LearnItem struct {
@@ -37,8 +39,9 @@ type LearnSessionResult struct {
 }
 
 type ReviewItem struct {
-	Word      domainstudy.Word
-	Intervals domainsrs.Preview
+	ScheduleVersion int64
+	Word            domainstudy.Word
+	Intervals       domainsrs.Preview
 }
 
 type ReviewSessionResult struct {

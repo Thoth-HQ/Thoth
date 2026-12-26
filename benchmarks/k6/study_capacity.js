@@ -31,8 +31,6 @@ export default function () {
     ? ((__VU - 1 + __ITER) % data.users.length)
     : ((__VU - 1) % data.users.length);
   const user = data.users[userIdx];
-  const wordIdx = (__ITER + __VU) % data.learned_words.length;
-  const word = data.learned_words[wordIdx];
 
   const headers = {
     Authorization: `Bearer ${user.token}`,
@@ -50,10 +48,20 @@ export default function () {
     routeTag = 'review_queue';
     res = http.get(`${BASE_URL}/api/review/queue?limit=20`, { headers, tags: { route: routeTag } });
   } else if (roll < 0.55) {
+    const queue = http.get(`${BASE_URL}/api/review/queue?limit=20`, {
+      headers, tags: { route: 'review_queue' },
+    });
+    if (queue.status !== 200 || !queue.json('items').length) {
+      unexpectedStatuses.add(1, { route: 'review_queue', status: String(queue.status) });
+      return;
+    }
+    const items = queue.json('items');
+    const word = items[(__VU + __ITER) % items.length];
     routeTag = 'review_submit';
     const key = `cap-rev-${__VU}-${__ITER}-${Date.now()}`;
     const body = JSON.stringify({
       word_id: word.word_id,
+      schedule_version: word.schedule_version,
       rating: 'again',
       duration_ms: 900,
     });

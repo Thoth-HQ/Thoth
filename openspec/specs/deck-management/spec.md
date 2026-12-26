@@ -47,7 +47,7 @@ Deck owners SHALL be able to add words (`POST /api/decks/{id}/words`) and remove
 
 ### Requirement: Single active deck selection and default fallback
 
-Each user SHALL have at most one active deck (`idx_user_deck_single_active`). When a user has no active deck configured, the system SHALL resolve a default deck in deterministic priority order: public `dutch-essentials` → public `dutch-general` → lowest public deck ID → an eligible private deck owned by the user.
+Each user SHALL have at most one active deck (`idx_user_deck_single_active`), falling back to `dutch-essentials` → `dutch-general` → lowest public deck ID → eligible owned deck. Changing the effective active deck ID (switching, shelf removal, or deleting it) MUST increment `users.learn_session_version`; editing settings on the current active deck MUST NOT.
 
 #### Scenario: Switching active deck atomically deactivates the previous deck
 
@@ -58,6 +58,11 @@ Each user SHALL have at most one active deck (`idx_user_deck_single_active`). Wh
 
 - **WHEN** a user calls `DELETE /api/decks/{id}/shelf`
 - **THEN** the deck's `user_deck_settings` row is removed (promoting a fallback active deck if needed) while preserving all `user_progress` records
+
+#### Scenario: Switching active deck increments learn_session_version
+
+- **WHEN** a user switches from Deck A to Deck B (even if they later switch back to Deck A)
+- **THEN** `users.learn_session_version` increments on each active-deck change so prior Learn sessions cannot be resurrected
 
 ### Requirement: Per-deck study settings
 

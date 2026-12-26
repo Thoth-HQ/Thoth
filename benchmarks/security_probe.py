@@ -346,7 +346,7 @@ def main() -> int:
     )[0]
     s_unk = http_req(
         args.caddy_url, "POST", "/api/review/submit",
-        json.dumps({"word_id": args.victim_word_id, "rating": "good", "is_admin": True}).encode(),
+        json.dumps({"word_id": args.victim_word_id, "rating": "good", "schedule_version": 1, "is_admin": True}).encode(),
         {**att_hdr, "Idempotency-Key": "probe-unknown-field"},
     )[0]
     boundary = "----ThothBenchBoundary99"
@@ -370,6 +370,9 @@ def main() -> int:
     # Idempotency key payload tampering.
     tamper_key = f"probe-tamper-{int(time.time())}"
     base_payload = {"total": 10, "correct": 8, "duration_ms": 500}
+    s_missing = http_req(
+        args.caddy_url, "POST", "/api/practice/sprint/finish", json.dumps(base_payload).encode(), att_hdr,
+    )[0]
     s_orig = http_req(
         args.caddy_url, "POST", "/api/practice/sprint/finish", json.dumps(base_payload).encode(),
         {**att_hdr, "Idempotency-Key": tamper_key},
@@ -379,8 +382,8 @@ def main() -> int:
         args.caddy_url, "POST", "/api/practice/sprint/finish", json.dumps(tampered).encode(),
         {**att_hdr, "Idempotency-Key": tamper_key},
     )[0]
-    tamper_ok = (s_orig == 200 and s_tamp == 409)
-    record("idempotency_tamper", "Idempotency payload tampering", "PASS" if tamper_ok else "FAIL", f"original={s_orig} tampered={s_tamp}")
+    tamper_ok = (s_missing == 400 and s_orig == 200 and s_tamp == 409)
+    record("idempotency_tamper", "Idempotency payload tampering", "PASS" if tamper_ok else "FAIL", f"missing_key={s_missing} original={s_orig} tampered={s_tamp}")
 
     # Slowloris slow-header DoS (direct to backend, ReadHeaderTimeout=10s).
     bp = urllib.parse.urlparse(args.backend_url)

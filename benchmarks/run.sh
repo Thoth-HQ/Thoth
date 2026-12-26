@@ -77,7 +77,7 @@ for ((i=1; i<=30; i++)); do
     sleep 1
 done
 
-echo "==> Applying migrations 001..010, ci_seed.sql, and seed_bench.sql (100k corpus)"
+echo "==> Applying migrations 001..011, ci_seed.sql, and seed_bench.sql (100k corpus)"
 seed_start=$(date +%s)
 docker exec -i "$DB_CID" psql -v ON_ERROR_STOP=1 -U thoth -d thoth \
     -c 'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' >/dev/null
@@ -112,7 +112,6 @@ docker run -d --rm --name "$APP_CID" --network "$NET" --network-alias thoth-back
     -e LOG_LEVEL=warn \
     -e LOG_FORMAT=json \
     -e TRUST_CADDY=true \
-    -e APP_TZ=Europe/Amsterdam \
     -e AUDIO_DIR=/data/audio \
     -e PACKS_DIR=/data/packs \
     -e CAPTURES_DIR=/data/captures \
@@ -173,7 +172,7 @@ with open(users_tsv) as f:
 words = []
 with open(words_tsv) as f:
     for line in f:
-        words.append({"word_id": int(line)})
+        words.append({"word_id": int(line), "schedule_version": 1})
 with open(out_path, "w") as f:
     json.dump({"users": users, "learned_words": words}, f)
 PY
@@ -184,11 +183,13 @@ ATTACKER_TOKEN=$(jq -r --argjson id "$ATTACKER_ID" '.users[] | select(.id == $id
 FLOOD_TOKEN=$(jq -r --argjson id "$FLOOD_ID" '.users[] | select(.id == $id) | .token' "$USERS_JSON_HOST")
 
 # Graduate one word via the real HTTP API to capture an authentic go-fsrs/v4 fsrs_card JSONB.
+graduate_body=$(curl -fsS "http://127.0.0.1:${CADDY_PORT}/api/learn/session" -H "Authorization: Bearer $VICTIM_TOKEN" |
+    jq -ce --argjson word "$FIRST_WORD_ID" '{word_id: $word, had_errors: false, deck_id, session_version, duration_ms: 1000}')
 curl -fsS -X POST "http://127.0.0.1:${CADDY_PORT}/api/learn/graduate" \
     -H "Authorization: Bearer $VICTIM_TOKEN" \
     -H "Content-Type: application/json" \
     -H "Idempotency-Key: bench-bootstrap-grad-1" \
-    -d "{\"word_id\": ${FIRST_WORD_ID}, \"had_errors\": false, \"duration_ms\": 1000}" >/dev/null
+    -d "$graduate_body" >/dev/null
 
 docker exec -i "$DB_CID" psql -v ON_ERROR_STOP=1 -U thoth -d thoth <<SQL >/dev/null
 WITH template AS (
@@ -200,13 +201,13 @@ bench_users AS (
 bench_words AS (
   SELECT id FROM words ORDER BY id LIMIT 100
 )
-INSERT INTO user_progress (user_id, word_id, status, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq)
-SELECT u.id, w.id, 'learned', t.fsrs_card, NOW() - interval '1 hour', 1, 0, NOW() - interval '1 day', nextval('user_progress_sync_seq')
+INSERT INTO user_progress (user_id, word_id, status, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, schedule_version)
+SELECT u.id, w.id, 'learned', t.fsrs_card, NOW() - interval '1 hour', 1, 0, NOW() - interval '1 day', nextval('user_progress_sync_seq'), 1
 FROM bench_users u
 CROSS JOIN bench_words w
 CROSS JOIN template t
 ON CONFLICT (user_id, word_id) DO UPDATE
-SET status = 'learned', fsrs_card = EXCLUDED.fsrs_card, due_at = EXCLUDED.due_at, reps = 1, lapses = 0;
+SET status = 'learned', fsrs_card = EXCLUDED.fsrs_card, due_at = EXCLUDED.due_at, reps = 1, lapses = 0, schedule_version = EXCLUDED.schedule_version;
 ANALYZE user_progress;
 SQL
 

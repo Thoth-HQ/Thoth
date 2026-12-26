@@ -16,16 +16,18 @@ type CatalogRepository interface {
 	PacksManifest(ctx context.Context, userID int64) ([]PackInfo, error)
 	DeckPack(ctx context.Context, userID, deckID int64, cached func(int) bool) (DeckPack, error)
 	NewDeckWords(ctx context.Context, userID, deckID int64, remaining int) ([]LearnQuestion, error)
-	Distractors(ctx context.Context, userID, deckID int64) ([]Candidate, error)
+	Distractors(ctx context.Context, userID, deckID int64, exhaustive bool) ([]Candidate, error)
 }
 
 type Operation struct {
-	UserID, WordID int64
-	OccurredAt     time.Time
-	Day            DayWindow
-	OperationKey   string
-	DurationMS     *int
-	StudySeconds   int
+	DeckID, SessionVersion, ScheduleVersion int64
+	Location                                *time.Location
+	UserID, WordID                          int64
+	OccurredAt                              time.Time
+	Day                                     DayWindow
+	OperationKey                            string
+	DurationMS                              *int
+	StudySeconds                            int
 }
 
 type ReviewQueueQuery struct {

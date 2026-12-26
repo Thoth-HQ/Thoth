@@ -61,11 +61,11 @@ func (h Handler) LearnSession(_ http.ResponseWriter, r *http.Request, uid int64)
 
 func (h Handler) GraduateLearn(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 	var in graduateRequest
-	if !interfaceshttprespond.DecodeStrict(w, r, &in) || in.WordID <= 0 {
+	if !interfaceshttprespond.DecodeStrict(w, r, &in) || len(r.Header.Values("Idempotency-Key")) != 1 || in.WordID <= 0 || in.HadErrors == nil {
 		return nil, interfaceshttprespond.ErrBadRequest
 	}
 	result, err := h.service.GraduateLearn(r.Context(), applicationstudy.GraduateInput{
-		UserID: uid, WordID: in.WordID, HadErrors: in.HadErrors, DurationMS: in.DurationMS.value,
+		UserID: uid, WordID: in.WordID, HadErrors: *in.HadErrors, DeckID: in.DeckID, SessionVersion: in.SessionVersion, DurationMS: in.DurationMS.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {
@@ -81,11 +81,11 @@ func (h Handler) ReviewSession(_ http.ResponseWriter, r *http.Request, uid int64
 
 func (h Handler) SubmitReview(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
 	var in reviewRequest
-	if !interfaceshttprespond.DecodeStrict(w, r, &in) || in.WordID <= 0 {
+	if !interfaceshttprespond.DecodeStrict(w, r, &in) || len(r.Header.Values("Idempotency-Key")) != 1 || in.WordID <= 0 || in.ScheduleVersion == nil {
 		return nil, interfaceshttprespond.ErrBadRequest
 	}
 	result, err := h.service.SubmitReview(r.Context(), applicationstudy.ReviewInput{
-		UserID: uid, WordID: in.WordID, Rating: in.Rating, DurationMS: in.DurationMS.value,
+		UserID: uid, WordID: in.WordID, Rating: in.Rating, ScheduleVersion: *in.ScheduleVersion, DurationMS: in.DurationMS.value,
 		OccurredAt: time.Now(), OperationKey: r.Header.Get("Idempotency-Key"),
 	})
 	if err == nil {

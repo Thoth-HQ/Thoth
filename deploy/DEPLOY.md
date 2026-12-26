@@ -196,11 +196,19 @@ deploy/restore_drill.sh --json --metrics-dir data/metrics
 
 Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (21 business tables + `schema_migrations` across migrations `001`–`010`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 28 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (21 business tables + `schema_migrations` across migrations `001`–`011`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 28 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 
 Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/captures` and `data/audio/lookup` are owned by `10001:10001`.
+
+### Migration 011 and study clients
+
+Deploy the backend and web bundle together. Migration 011 adds `users.learn_session_version` (default 1), `user_progress.schedule_version` (default 0) and expiry indexes. Older clients receive `400` on incomplete writes. Reload the PWA to fetch the matching client.
+
+Learn graduation, Review submission and Sprint finish require a single printable ASCII `Idempotency-Key` of 1–128 bytes. Retry an uncertain result with the same key and payload within seven days. Learn requires the current `deck_id` and `session_version`. Review requires `schedule_version`. Refresh the affected session after a `409` conflict.
+
+Business days always use `Europe/Amsterdam` with DST. Remove any obsolete `APP_TZ` setting. The backend prunes replay records older than 168 hours at startup and hourly. No cron job is required. Study history and duration are retained.
 
 Source build upgrade:
 

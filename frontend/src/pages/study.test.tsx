@@ -29,7 +29,7 @@ const word: Word = {
   audio_word_url: '/wagen.mp3', status: 'new', is_favorite: false, due_at: null, reps: 0, lapses: 0,
 }
 const choices = ['vehicle', 'door', 'house', 'boat'].map((en, i) => ({ word_id: i + 1, en, pos: 'noun' }))
-const learn = { deck: { id: 7 }, hide_article_before_answer: true, items: [{ word, choices }] }
+const learn = { deck_id: 7, session_version: 3, deck: { id: 7 }, hide_article_before_answer: true, items: [{ word, choices }] }
 const intervals = { good: { label: '8d' }, hard: { label: '3d' }, again: { label: '1d' } }
 const request = vi.fn<typeof fetch>()
 const audio = vi.fn<typeof fetch>()
@@ -179,7 +179,7 @@ it.each([false, true])('graduates with the correct error flag after a hint and o
   await screen.findByRole('alert')
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][0]).toBe('/api/learn/graduate')
-  expect(body(1)).toMatchObject({ word_id: 1, had_errors: mistake })
+  expect(body(1)).toMatchObject({ word_id: 1, had_errors: mistake, deck_id: 7, session_version: 3 })
   click('Next')
   await screen.findByText('All new words done for today')
   expect(peekLearnSession()).toBeUndefined()
@@ -212,7 +212,7 @@ it('resumes one and two dots after reload and clears the checkpoint on graduatio
   await waitFor(() => expect(localStorage.getItem('thoth.learn.checkpoint.v1')).toBeNull())
 })
 
-it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s progress on a %s conflict', async action => {
+it.each(['graduate', 'Mark as known', 'Favorite'])('discards the stale checkpoint on a %s conflict', async action => {
   const other = { word: { ...word, id: 2, lemma: 'deur', syllables: null }, choices }
   reply({ ...learn, items: [...learn.items, other] })
   reply({}, 409)
@@ -234,17 +234,17 @@ it.each(['graduate', 'Mark as known', 'Favorite'])('preserves the other word’s
   await screen.findByText('Queue synced')
   expect(request.mock.calls[2][0]).toBe('/api/learn/session')
   expect(screen.getByText('deur')).toBeVisible()
-  expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
+  expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
   expect(screen.getByLabelText('Undo')).toBeDisabled()
-  await waitFor(() => expect(loadLearnCheckpoint(1, learn.deck.id)?.queue).toEqual([
-    { wordId: 2, stage: 1, sessionErrors: 1, lastExampleIndex: 0 },
+  await waitFor(() => expect(loadLearnCheckpoint(1, learn.deck.id, 3)?.queue).toEqual([
+    { wordId: 2, stage: 0, sessionErrors: 0, lastExampleIndex: -1 },
   ]))
 })
 
 it('does not transfer green dots to an overlapping word in a different deck', async () => {
   reply(learn)
   reply({}, 409)
-  reply({ ...learn, deck: { id: 8 } })
+  reply({ ...learn, deck_id: 8, session_version: 4, deck: { id: 8 } })
   render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'wagen' })
   click('vehicle')
@@ -253,8 +253,8 @@ it('does not transfer green dots to an overlapping word in a different deck', as
   await screen.findByText('Queue synced')
   expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
   await waitFor(() => {
-    expect(loadLearnCheckpoint(1, learn.deck.id)).toBeNull()
-    expect(loadLearnCheckpoint(1, 8)?.queue[0].stage).toBe(0)
+    expect(loadLearnCheckpoint(1, learn.deck.id, 3)).toBeNull()
+    expect(loadLearnCheckpoint(1, 8, 4)?.queue[0].stage).toBe(0)
   })
 })
 
@@ -277,7 +277,7 @@ it('clears local undo after graduation with another word still in the queue', as
 })
 
 it('looks up split words, displays multiple parts of speech and handles missing audio', async () => {
-  reply({ items: [{ word, intervals }] })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
   reply({ lemma: 'bellen', query: 'bel', in_words: true, senses: [{ pos: 'verb', nl: 'telefoneren', en: 'call' }],
     entries: [{ pos: 'verb', senses: ['to ring'] }, { pos: 'noun', senses: ['bells'] }] })
   reply({ available: false })
@@ -300,10 +300,10 @@ it('looks up split words, displays multiple parts of speech and handles missing 
 })
 
 it('uses the deck filter, retries failed ratings and repeats forgotten words before completing', async () => {
-  reply({ items: [{ word, intervals }] })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
   request.mockRejectedValueOnce(new TypeError())
-  reply({ intervals: { ...intervals, good: { label: '5d' } } })
-  reply({ already_reviewed: false })
+  reply({ schedule_version: 5, intervals: { ...intervals, good: { label: '5d' } } })
+  reply({ already_reviewed: false, schedule_version: 6 })
   reply({})
   render(<MemoryRouter initialEntries={['/review?deck_id=7']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('Show answer')
@@ -316,7 +316,7 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   await screen.findByText('Will repeat shortly')
   expect(peekReviewSession(7)).toBeUndefined()
   expect(screen.getByText('0/1')).toBeVisible()
-  expect(body(2)).toMatchObject({ word_id: 1, rating: 'again' })
+  expect(body(2)).toMatchObject({ word_id: 1, rating: 'again', schedule_version: 4 })
   expect(operationKey(2)).toBe(operationKey(1))
   click('Show answer')
   expect(screen.getByText('5d')).toBeVisible()
@@ -328,7 +328,8 @@ it('uses the deck filter, retries failed ratings and repeats forgotten words bef
   expect(screen.getByText('5d')).toBeVisible()
   click('Good')
   await screen.findByText('All due reviews done for today')
-  expect(body(4)).toMatchObject({ word_id: 1, rating: 'good' })
+  expect(body(3).schedule_version).toBe(5)
+  expect(body(4)).toMatchObject({ word_id: 1, rating: 'good', schedule_version: 6 })
 })
 
 it('persists favorites across local undo and commits mastered words', async () => {
@@ -351,7 +352,7 @@ it('persists favorites across local undo and commits mastered words', async () =
 })
 
 it('retries lookup, follows alternatives and distinguishes missing forms', async () => {
-  reply({ items: [{ word, intervals }] })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
   reply({}, 503)
   reply({ lemma: 'bel', alternatives: ['bellen'], audio_url: '/bel.mp3' })
   reply({}, 404)
@@ -410,9 +411,10 @@ it.each([true, false])('resyncs a conflicting graduation without clearing the sc
   expect(request).toHaveBeenCalledTimes(3)
 })
 
-it('skips both conflicting and already reviewed forgotten words and retains the notice at completion', async () => {
-  reply({ items: [{ word, intervals }, { word: { ...word, id: 2, lemma: 'deur', syllables: null, examples: [] }, intervals }] })
+it('refreshes the queue on stale schedule and keeps the notice for already reviewed cards', async () => {
+  reply({ items: [{ word, intervals, schedule_version: 4 }, { word: { ...word, id: 2, lemma: 'deur', syllables: null, examples: [] }, intervals }] })
   reply({ error: 'Conflict' }, 409)
+  reply({ items: [{ word: { ...word, id: 2, lemma: 'deur', syllables: null }, intervals, schedule_version: 9 }] })
   reply({ already_reviewed: true })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
   for (const next of ['deur', 'All due reviews done for today']) {
@@ -422,6 +424,9 @@ it('skips both conflicting and already reviewed forgotten words and retains the 
     expect(screen.getByRole('status')).toHaveTextContent('Updated on another device')
     expect(screen.queryByRole('alert')).toBeNull()
   }
+  expect(request.mock.calls[2][0]).toBe('/api/review/session')
+  expect(body(3).schedule_version).toBe(9)
+  expect(operationKey(3)).not.toBe(operationKey(1))
 })
 
 it('links to Decks when the requested review deck does not exist', async () => {
@@ -565,10 +570,10 @@ it('bookmarks example sentences and saves or clears personal word notes in WordD
 
 it('honors an explicit review limit before the batch preference', async () => {
   updatePreferences({ reviewBatchSize: 20 })
-  reply({ items: [{ word, intervals }] })
-  reply({ already_reviewed: false })
-  reply({ items: [{ word, intervals }] })
-  reply({ already_reviewed: false })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
+  reply({ already_reviewed: false, schedule_version: 6 })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
+  reply({ already_reviewed: false, schedule_version: 6 })
 
   const { unmount } = render(<MemoryRouter initialEntries={['/review?limit=10']}><ReviewPage /></MemoryRouter>)
   await screen.findByText('Show answer')
@@ -585,7 +590,7 @@ it('honors an explicit review limit before the batch preference', async () => {
 })
 
 it('cycles ReviewPage front examples lazily into corpus sentences without revealing English early', async () => {
-  reply({ items: [{ word, intervals }] })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
   reply({
     word_id: 1,
     lemma: 'wagen',
@@ -647,7 +652,7 @@ it('hides syllable breaks on prompt cards and shows them only inside WordDetail'
   expect(screen.getByRole('heading', { name: 'wa·gen' })).toBeVisible()
   unmount()
 
-  reply({ items: [{ word, intervals }] })
+  reply({ items: [{ word, intervals, schedule_version: 4 }] })
   render(<MemoryRouter><ReviewPage /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'wagen' })
   expect(screen.queryByText('wa·gen')).toBeNull()
@@ -686,4 +691,32 @@ it('loops cleanly between a single static example and corpus examples', async ()
   click('Show answer')
   click('Again')
   await waitFor(() => expect(request.mock.calls.some(([url]) => url === '/api/review/submit')).toBe(true))
+})
+
+it.each([3, 2])('offers %i distinct choices when the server exhausts the pool', async count => {
+  reply({ ...learn, items: [{ word, choices: choices.slice(0, count) }] })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(screen.getAllByRole('button', { name: /noun/ })).toHaveLength(count)
+  click('vehicle')
+  click('Next')
+  expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
+})
+
+it.each([1, 0])('requires reveal and self-assessment with %i choices', async count => {
+  reply({ ...learn, items: [{ word, choices: choices.slice(0, count) }] })
+  render(<MemoryRouter><LearnPage userId={1} /></MemoryRouter>)
+  await screen.findByText('Show answer')
+  expect(screen.queryByText('vehicle')).toBeNull()
+  key('1')
+  click('Show answer')
+  expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
+  expect(screen.getByText('vehicle')).toBeVisible()
+  key('Enter')
+  click("Don't know")
+  expect(screen.getByLabelText('Mastery 0 of 3')).toBeVisible()
+  click('Show answer')
+  click('Know')
+  expect(screen.getByLabelText('Mastery 1 of 3')).toBeVisible()
+  expect(request).toHaveBeenCalledOnce()
 })

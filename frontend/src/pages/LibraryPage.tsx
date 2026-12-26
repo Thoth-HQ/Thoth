@@ -15,7 +15,7 @@ import { LoadState, useLoad } from '../components/LoadState'
 import { LookupSheet } from '../components/LookupSheet'
 import { PaperRow } from '../components/PaperRow'
 import { ArticlePill } from '../components/WordDetail'
-import { recordStudyMutation } from '../session/cache'
+import { invalidateLearnSession, recordStudyMutation } from '../session/cache'
 import { removeSavedSentenceLocal, setWordNoteLocal } from '../session/extrasStore'
 import type { DictionarySearchItem, ExportScope, Word, WordListFilter } from '../types/api'
 
@@ -148,7 +148,7 @@ export function LibraryPage({ userId }: { userId: number }) {
       )}
       {(!section || section === 'words') && <DictionarySearchBar onLookup={setLookupToken} />}
       {!section && <LibraryHub onPickPhoto={pickPhoto} />}
-      {section === 'decks' && <DecksSection userId={userId} />}
+      {section === 'decks' && <DecksSection userId={userId} onActiveDeckChange={invalidateLearnSession} />}
       {section === 'words' && (
         <>
           <div className="flex justify-center">

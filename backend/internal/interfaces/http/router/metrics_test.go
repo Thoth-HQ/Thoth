@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +30,7 @@ import (
 	"thoth/backend/internal/infra/security"
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/http/router"
+	"thoth/backend/internal/interfaces/http/study"
 )
 
 type healthyDB struct{}
@@ -105,10 +105,10 @@ func TestStudyMutationMetrics(t *testing.T) {
 	server := httptest.NewServer(interfaceshttprouter.NewRouter(pool, tokens, accounts, study, nil, m))
 	t.Cleanup(server.Close)
 	c := client{pool: pool, server: server}.register(t, rand.Text())
-	var id int64
-	check(t, pool.QueryRow(t.Context(), "SELECT id FROM words WHERE lemma='fiets'").Scan(&id))
-	graduate := fmt.Sprintf(`{"word_id":%d,"had_errors":false}`, id)
-	review := fmt.Sprintf(`{"word_id":%d,"rating":"good"}`, id)
+	learn := get[interfaceshttpstudy.LearnSessionResult](t, c, "learn/session")
+	id := learn.Items[0].Word.ID
+	graduate := graduationBody(learn, id, false)
+	review := ratingBody(id, "good", 1)
 	for _, tc := range []struct{ event, path, body string }{
 		{"learn_graduate", "learn/graduate", graduate},
 		{"review_submit", "review/submit", review},
@@ -128,9 +128,10 @@ func TestStudyMutationMetrics(t *testing.T) {
 		checkMetrics(t, m, `thoth_study_events_total{event="`+tc.event+`"} 1`,
 			`thoth_study_replays_total{event="`+tc.event+`"} 1`)
 	}
-	c.key = ""
+	c.key = "learn_graduate"
 	var result json.RawMessage
 	c.request(t, "POST", "learn/graduate", graduate, 200, &result)
+	c.key = "review_submit"
 	c.request(t, "POST", "review/submit", review, 200, &result)
 	checkMetrics(t, m,
 		`thoth_study_events_total{event="learn_graduate"} 1`, `thoth_study_replays_total{event="learn_graduate"} 2`,

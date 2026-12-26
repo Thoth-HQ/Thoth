@@ -121,8 +121,8 @@ func (s *Service) FinishSprint(ctx context.Context, in SprintInput) (SprintResul
 		return SprintResult{}, err
 	}
 	op, err := s.operation(in.UserID, 0, in.OccurredAt, in.OperationKey, &in.DurationMS)
-	if err != nil || op.OperationKey == "" {
-		return SprintResult{}, domainstudy.ErrInvalidInput
+	if err != nil {
+		return SprintResult{}, err
 	}
 	replay, err := s.progress.FinishSprint(ctx, op, in.Total, in.Correct)
 	if err != nil {

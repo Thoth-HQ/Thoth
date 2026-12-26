@@ -208,11 +208,18 @@ func (r *ProgressRepository) FinishSprint(ctx context.Context, op domainstudy.Op
 	if err := domainstudy.ValidateSprintFinish(total, correct, *op.DurationMS); err != nil {
 		return false, err
 	}
-	input := sqlcdb.InsertSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey, CreatedAt: op.OccurredAt,
+	input := sqlcdb.InsertSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey,
 		Total: infrapersistence.Count(total), Correct: infrapersistence.Count(correct), DurationMs: infrapersistence.Count(*op.DurationMS)}
 	var replay bool
 	err := r.transaction(ctx, func(q *sqlcdb.Queries) error {
-		// The unique key serializes concurrent finishes before the checkin is incremented.
+		if err := q.LockIdempotencyKey(ctx, sqlcdb.LockIdempotencyKeyParams{UserID: op.UserID, OperationKey: op.OperationKey}); err != nil {
+			return err
+		}
+		r.accept(&op)
+		input.CreatedAt = op.OccurredAt
+		if err := q.DeleteExpiredSprintSession(ctx, sqlcdb.DeleteExpiredSprintSessionParams{UserID: op.UserID, OperationKey: op.OperationKey, CreatedAt: input.CreatedAt.Add(-replayTTL)}); err != nil {
+			return err
+		}
 		inserted, err := q.InsertSprintSession(ctx, input)
 		if err != nil {
 			return err

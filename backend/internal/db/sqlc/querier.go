@@ -6,15 +6,16 @@ package sqlcdb
 
 import (
 	"context"
+	"time"
 )
 
 type Querier interface {
-	ActivateDefaultDeckIfNone(ctx context.Context, userID int64) error
-	ActivateOwnedFallbackIfNone(ctx context.Context, arg ActivateOwnedFallbackIfNoneParams) error
+	ActivateFallbackDeck(ctx context.Context, arg ActivateFallbackDeckParams) error
 	AddCapturedWords(ctx context.Context, arg AddCapturedWordsParams) (int64, error)
 	AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsRow, error)
 	BumpCaptureDeck(ctx context.Context, arg BumpCaptureDeckParams) (int32, error)
 	BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error)
+	BumpLearnSessionVersion(ctx context.Context, id int64) error
 	CaptureAnchors(ctx context.Context, arg CaptureAnchorsParams) ([]CaptureAnchorsRow, error)
 	CaptureUsage(ctx context.Context, arg CaptureUsageParams) (int32, error)
 	CaptureWords(ctx context.Context, arg CaptureWordsParams) ([]CaptureWordsRow, error)
@@ -32,11 +33,14 @@ type Querier interface {
 	CreateUserWithRole(ctx context.Context, arg CreateUserWithRoleParams) (CreateUserWithRoleRow, error)
 	DeactivateOtherDecks(ctx context.Context, arg DeactivateOtherDecksParams) error
 	DeckAccessible(ctx context.Context, arg DeckAccessibleParams) (bool, error)
+	DeckContainsWord(ctx context.Context, arg DeckContainsWordParams) (bool, error)
 	DefaultCaptureDeck(ctx context.Context, arg DefaultCaptureDeckParams) (DefaultCaptureDeckRow, error)
 	DeleteCapture(ctx context.Context, arg DeleteCaptureParams) (string, error)
 	DeleteCaptureCommits(ctx context.Context, arg DeleteCaptureCommitsParams) error
 	DeleteCustomDeck(ctx context.Context, arg DeleteCustomDeckParams) error
 	DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) (int64, error)
+	DeleteExpiredSprintSession(ctx context.Context, arg DeleteExpiredSprintSessionParams) error
+	DeleteExpiredStudyOperation(ctx context.Context, arg DeleteExpiredStudyOperationParams) error
 	DeleteFavoriteExample(ctx context.Context, arg DeleteFavoriteExampleParams) (int64, error)
 	DeleteWordNote(ctx context.Context, arg DeleteWordNoteParams) (int64, error)
 	EnqueueCaptureDelete(ctx context.Context, arg EnqueueCaptureDeleteParams) (int64, error)
@@ -54,7 +58,7 @@ type Querier interface {
 	FindPack(ctx context.Context, arg FindPackParams) (FindPackRow, error)
 	FindSprintSession(ctx context.Context, arg FindSprintSessionParams) (FindSprintSessionRow, error)
 	FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error)
-	FindUserByEmail(ctx context.Context, email string) (User, error)
+	FindUserByEmail(ctx context.Context, email string) (FindUserByEmailRow, error)
 	FindUserWordFavorite(ctx context.Context, arg FindUserWordFavoriteParams) (bool, error)
 	FindWordAudioByLemma(ctx context.Context, lemma string) (string, error)
 	FindWordCorpusContext(ctx context.Context, id int64) (FindWordCorpusContextRow, error)
@@ -68,7 +72,6 @@ type Querier interface {
 	GetWordNote(ctx context.Context, arg GetWordNoteParams) (GetWordNoteRow, error)
 	HasSameDayReview(ctx context.Context, arg HasSameDayReviewParams) (bool, error)
 	InsertCaptureCommit(ctx context.Context, arg InsertCaptureCommitParams) error
-	InsertDefaultActiveDeck(ctx context.Context, userID int64) error
 	InsertReviewLog(ctx context.Context, arg InsertReviewLogParams) error
 	InsertSprintSession(ctx context.Context, arg InsertSprintSessionParams) (int64, error)
 	InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error
@@ -82,7 +85,7 @@ type Querier interface {
 	ListFavoriteExamples(ctx context.Context, arg ListFavoriteExamplesParams) ([]ListFavoriteExamplesRow, error)
 	ListFavoriteExamplesAfter(ctx context.Context, arg ListFavoriteExamplesAfterParams) ([]ListFavoriteExamplesAfterRow, error)
 	ListFavoriteWords(ctx context.Context, arg ListFavoriteWordsParams) ([]ListFavoriteWordsRow, error)
-	ListGlobalDistractors(ctx context.Context) ([]ListGlobalDistractorsRow, error)
+	ListGlobalDistractors(ctx context.Context, candidateLimit *int32) ([]ListGlobalDistractorsRow, error)
 	ListLearnedWords(ctx context.Context, arg ListLearnedWordsParams) ([]ListLearnedWordsRow, error)
 	ListMasteredWords(ctx context.Context, arg ListMasteredWordsParams) ([]ListMasteredWordsRow, error)
 	ListNewDeckWords(ctx context.Context, arg ListNewDeckWordsParams) ([]ListNewDeckWordsRow, error)
@@ -110,6 +113,8 @@ type Querier interface {
 	LookupToken(ctx context.Context, arg LookupTokenParams) (LookupTokenRow, error)
 	MarkCapturedWords(ctx context.Context, arg MarkCapturedWordsParams) (int64, error)
 	PackIdentity(ctx context.Context) (string, error)
+	PruneSprintSessions(ctx context.Context, createdAt time.Time) error
+	PruneStudyOperations(ctx context.Context, createdAt time.Time) error
 	PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error)
 	RefreshCaptureWords(ctx context.Context, arg RefreshCaptureWordsParams) error
 	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error
@@ -118,7 +123,7 @@ type Querier interface {
 	SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error)
 	SpendCaptureQuota(ctx context.Context, arg SpendCaptureQuotaParams) (int64, error)
 	UpdateCapture(ctx context.Context, arg UpdateCaptureParams) (UserCapture, error)
-	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error)
+	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error)
 	UpdateUserPasswordByEmail(ctx context.Context, arg UpdateUserPasswordByEmailParams) (UpdateUserPasswordByEmailRow, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)
 	UpsertDailyCheckin(ctx context.Context, arg UpsertDailyCheckinParams) error

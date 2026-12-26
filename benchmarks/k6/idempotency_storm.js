@@ -34,6 +34,7 @@ export default function () {
     `${BASE_URL}/api/review/submit`,
     JSON.stringify({
       word_id: word.word_id,
+      schedule_version: word.schedule_version,
       rating: 'again',
       duration_ms: 850,
     }),
@@ -48,7 +49,7 @@ export default function () {
   );
   check(revRes, {
     'storm review status is 200': (r) => r.status === 200,
-    'storm review not 5xx': (r) => r.status < 500,
+    'storm review advances once': (r) => r.status === 200 && r.json('schedule_version') === word.schedule_version + 1,
   });
 
   // Sprint finish collision group: 20 VUs hammer 10 fixed keys across bench011..bench020.

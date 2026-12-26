@@ -14,7 +14,7 @@ interface LearnAttempt {
 
 interface Snapshot {
   queue: LearnEntry[]
-  phase: 'stage0' | 'stage1_2' | 'detail' | 'complete'
+  phase: 'stage0' | 'selfGrade' | 'stage1_2' | 'detail' | 'complete'
   currentAttempt: LearnAttempt | null
 }
 
@@ -97,13 +97,22 @@ function answer(state: LearnState, outcome: NonNullable<LearnAttempt['outcome']>
 }
 
 export function chooseOption(state: LearnState, wordId: number) {
-  if (state.phase !== 'stage0') return state
+  if (state.phase !== 'stage0' || state.queue[0].item.choices.length < 2) return state
   return answer(state, state.queue[0].item.word.id === wordId ? 'correct' : 'wrong', wordId)
 }
 
-export const revealStage0 = (state: LearnState) => state.phase === 'stage0' ? answer(state, 'reveal') : state
-export const markKnown = (state: LearnState) => state.phase === 'stage1_2' ? answer(state, 'correct') : state
-export const markUnknown = (state: LearnState) => state.phase === 'stage1_2' ? answer(state, 'wrong') : state
+export function revealStage0(state: LearnState): LearnState {
+  if (state.phase !== 'stage0') return state
+  return state.queue[0].item.choices.length <= 1 ? { ...state, phase: 'selfGrade' } : answer(state, 'reveal')
+}
+
+function grade(state: LearnState, correct: boolean) {
+  if (state.phase === 'selfGrade') return requeue(state, correct, randomOffset)
+  return state.phase === 'stage1_2' ? answer(state, correct ? 'correct' : 'wrong') : state
+}
+
+export const markKnown = (state: LearnState) => grade(state, true)
+export const markUnknown = (state: LearnState) => grade(state, false)
 
 export function showHint(state: LearnState): LearnState {
   if (state.phase !== 'stage1_2' || !state.currentAttempt) return state

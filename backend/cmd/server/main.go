@@ -96,7 +96,7 @@ func run(ctx context.Context) error {
 	slog.DebugContext(ctx, "config loaded")
 	visionEnabled := strings.TrimSpace(cfg.VisionAPIKey) != "" && cfg.CaptureDailyLimit > 0
 	ttsEnabled := strings.TrimSpace(cfg.AzureSpeechKey) != ""
-	slog.InfoContext(ctx, "server starting", "port", cfg.Port, "app_tz", cfg.AppTZ, "allow_registration", cfg.AllowRegistration,
+	slog.InfoContext(ctx, "server starting", "port", cfg.Port, "app_tz", cfg.Location.String(), "allow_registration", cfg.AllowRegistration,
 		"demo_enabled", cfg.DemoUserEmail != "", "trust_caddy", cfg.TrustCaddy, "vision_enabled", visionEnabled,
 		"tts_enabled", ttsEnabled, "metrics_enabled", cfg.MetricsAddr != "",
 		"log_level", cfg.LogLevel.String(), "log_format", cfg.LogFormat)
@@ -140,7 +140,8 @@ func run(ctx context.Context) error {
 		tts = infratts.NewAzureProvider(cfg.AzureSpeechKey, cfg.AzureSpeechRegion, cfg.TTSVoice).WithMetrics(metrics)
 	}
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(cfg.AudioDir), tts)
-	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), infrastudy.NewProgress(pool), srsEngine, cfg.Location)
+	progress := infrastudy.NewProgress(pool)
+	study := applicationstudy.New(infrastudy.NewCatalog(pool, cfg.PacksDir), progress, srsEngine, cfg.Location)
 	corpus := applicationcorpus.New(infracorpus.New(pool))
 	var vision applicationcapture.Vision = infracapture.NoopVisionClient{}
 	if visionEnabled {
@@ -173,10 +174,10 @@ func run(ctx context.Context) error {
 			WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		}
 	}
-	return serve(ctx, server, metricsServer)
+	return serve(ctx, server, metricsServer, progress.PruneExpired)
 }
 
-func serve(ctx context.Context, api, metrics *http.Server) error {
+func serve(ctx context.Context, api, metrics *http.Server, prune func(context.Context) error) error {
 	apiListener, err := new(net.ListenConfig).Listen(ctx, "tcp", api.Addr)
 	if err != nil {
 		return err
@@ -185,6 +186,7 @@ func serve(ctx context.Context, api, metrics *http.Server) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
+	wg.Go(func() { pruneStudyReplays(ctx, prune) })
 	if metrics != nil {
 		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", metrics.Addr)
 		if err != nil {
@@ -225,4 +227,19 @@ func serve(ctx context.Context, api, metrics *http.Server) error {
 	wg.Wait()
 	slog.InfoContext(ctx, "server stopped")
 	return apiErr
+}
+
+func pruneStudyReplays(ctx context.Context, prune func(context.Context) error) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := prune(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "study replay cleanup failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

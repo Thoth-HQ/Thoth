@@ -5,8 +5,7 @@ import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { PaperRow } from '../components/PaperRow'
-import { invalidateStudyCache } from '../session/cache'
-import { clearLearnCheckpoint } from '../session/learnCheckpoint'
+import { invalidateLearnSession, invalidateStudyCache } from '../session/cache'
 import { clearUserPackData } from '../session/packStore'
 import { hydratePreferencesFromServer, savePreferences, usePreferences } from '../session/preferences'
 import type { DeckSettingsPatch, DeckSummary, ReviewBatchSize, StatsResult, User } from '../types/api'
@@ -275,8 +274,7 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
     setResetError('')
     try {
       await resetDemo()
-      invalidateStudyCache()
-      clearLearnCheckpoint()
+      invalidateLearnSession()
       void clearUserPackData(user.id)
       retry()
     } catch {
@@ -295,7 +293,8 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
     setData({ ...data, decks: updatedDecks })
     try {
       const confirmed = await updateDeckSettings(id, patch)
-      invalidateStudyCache()
+      if (confirmed.is_active !== previous.decks.find(deck => deck.id === id)?.is_active) invalidateLearnSession()
+      else invalidateStudyCache()
       setData({
         ...previous,
         decks: updatedDecks.map(deck => deck.id === id ? confirmed : deck),

@@ -147,10 +147,13 @@ export const pullProgress = (sinceSeq = 0, limit = 500) =>
 export const updateDeckSettings = (id: number, patch: DeckSettingsPatch) =>
   request<DeckSummary>(`/decks/${id}/settings`, 'PATCH', patch)
 export const getLearnSession = () => request<LearnSessionResult>('/learn/session')
-export const graduateLearn = (wordId: number, hadErrors: boolean, idempotencyKey?: string, durationMs?: number) =>
-  request<GraduateResult>('/learn/graduate', 'POST', {
-    word_id: wordId, had_errors: hadErrors, duration_ms: durationMs,
-  }, idempotencyKey)
+export const graduateLearn = (
+  wordId: number, hadErrors: boolean, session: Pick<LearnSessionResult, 'deck_id' | 'session_version'>,
+  idempotencyKey: string, durationMs?: number,
+) => request<GraduateResult>('/learn/graduate', 'POST', {
+  word_id: wordId, had_errors: hadErrors, deck_id: session.deck_id,
+  session_version: session.session_version, duration_ms: durationMs,
+}, idempotencyKey)
 
 export type ReviewRequestOptions = { deckId?: number; limit?: number }
 
@@ -167,9 +170,9 @@ export const getReviewQueue = (options?: number | ReviewRequestOptions) =>
 export const getReviewSession = (options?: number | ReviewRequestOptions) =>
   request<ReviewSessionResult>('/review/session' + reviewQuery(options))
 export const submitReview = (
-  wordId: number, rating: ReviewRating, idempotencyKey?: string, options?: { durationMs?: number },
+  wordId: number, rating: ReviewRating, scheduleVersion: number, idempotencyKey: string, durationMs?: number,
 ) => request<ReviewResult>('/review/submit', 'POST', {
-  word_id: wordId, rating, duration_ms: options?.durationMs,
+  word_id: wordId, rating, schedule_version: scheduleVersion, duration_ms: durationMs,
 }, idempotencyKey)
 
 function definedFields(fields: object) {
@@ -213,7 +216,7 @@ export const saveSentence = ({ nl, word_id, en, audio_url, source_type, target_f
   }))
 export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')
 export const getArticlePractice = (limit = 20) => request<ArticlePracticeResult>(`/practice/articles?limit=${limit}`)
-export const finishPracticeSession = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey?: string) =>
+export const finishPracticeSession = ({ total, correct, duration_ms }: SprintFinishInput, idempotencyKey: string) =>
   request<SprintFinishResult>('/practice/sprint/finish', 'POST', { total, correct, duration_ms }, idempotencyKey)
 export const getSpellingPractice = (limit = 15) => request<SpellingPracticeResult>(`/practice/spelling?limit=${limit}`)
 export const getVerbPractice = (limit = 15) => request<VerbPracticeResult>(`/practice/verbs?limit=${limit}`)

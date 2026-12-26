@@ -45,7 +45,6 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       TRUST_CADDY: "true"
-      APP_TZ: ${APP_TZ:-Europe/Amsterdam}
       AUDIO_DIR: /data/audio
       PACKS_DIR: /data/packs
       CAPTURES_DIR: /data/captures

@@ -67,7 +67,7 @@ const deck: ActiveDeck = {
 const personal = { ...deck, id: 2, is_public: false }
 const progress = (word_id: number, sync_seq: number): ProgressItem => ({
   word_id, status: 'learned', is_favorite: true, due_at: '2026-03-01', reps: 2, lapses: 1,
-  sync_seq, updated_at: '2026-02-01',
+  sync_seq, schedule_version: 2, updated_at: '2026-02-01',
 })
 const makePack = (id: number, ids: number[], version = 1) => ({
   deck_id: id, slug: 'deck-' + id, content_version: version, schema_version: 1, sections: {},
@@ -161,7 +161,7 @@ it('persists paged progress and merges newer mutations without skipping interven
   setPackStoreUser(1)
   await hydratePackStore(1)
   expect(getCachedProgress(1, 1)).toMatchObject({
-    sync_seq: 20, status: 'mastered', due_at: null, is_favorite: false, reps: 2,
+    sync_seq: 20, schedule_version: 2, status: 'mastered', due_at: null, is_favorite: false, reps: 2,
   })
   expect(getCachedProgress(1, 2)).toEqual(progress(2, 9))
   expect(getCachedProgress(1, 3)).toMatchObject({ status: 'new', reps: 0, is_favorite: true, sync_seq: 0 })

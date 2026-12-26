@@ -77,6 +77,12 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var versionsOK bool
+	if err := pool.QueryRow(ctx, `SELECT learn_session_version=3 AND
+ (SELECT bool_and(schedule_version=1) FROM user_progress WHERE user_id=$1) FROM users WHERE id=$1`, demoUser.ID).Scan(&versionsOK); err != nil || !versionsOK {
+		t.Fatal("demo versions", err)
+	}
+
 	var dueCount, masteredCount, favCount, sentCount, noteCount, customDeckCount, checkinCount int
 	if err := pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM user_progress WHERE user_id = $1 AND status = 'learned' AND due_at <= $2),

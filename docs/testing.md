@@ -48,10 +48,16 @@ Run verification through the root [Makefile](../Makefile):
 
 ---
 
+### Study write regression coverage
+
+- `make test-backend` checks migration 011 over existing data, single printable ASCII `Idempotency-Key` headers, per-user replays, payload conflicts, expiry at the 168-hour boundary, and cleanup shutdown under the race detector and goleak. The expiry test uses an isolated PostgreSQL schema and verifies durable counts and duration.
+- Persistence tests exercise `learn_session_version` across deck switches and Demo resets, membership checks, concurrent `schedule_version` conflicts, favorite toggles and acceptance across midnight. Domain tests cover the 23- and 25-hour days in `Europe/Amsterdam`.
+- `make test-frontend` covers versioned checkpoints, compact queue hydration, updated `Again` versions, conflict refresh and sparse choice pools. `make e2e` verifies keyed requests and rejection of a stale Learn session after a round trip between decks.
+
 ## 3. Known Coverage Gaps
 
 1. **Photo Capture HTTP & E2E**: `interfaces/http/capture/` lacks dedicated HTTP handler/router integration tests and Playwright E2E coverage (partial coverage via `benchmarks/security_probe.py`).
 2. **Offline & PWA Browser E2E**: `packStore` and `localStudy` are unit-tested in jsdom, but Playwright does not yet test offline network transitions, Service Worker isolation, or cross-account logout cache cleanup.
 3. **iOS Safari Standalone Verification**: Playwright runs Chromium; real iOS Safari standalone viewport (`100dvh`), audio unlock, and storage eviction require manual device testing.
 4. **Offline Python ETL**: `scripts/import_anki.py`, `enrich_words.py`, `build_dict.py`, `generate_tts.py`, and `sync_public.sh` have no automated unit/fixture tests, and CI does not yet run `test_build_packs.py` or `test_import_corpus.py`.
-5. **Phase 5 Regression Priorities**: When implementing Phase 5 OpenSpec Changes, add targeted tests for standalone Demo identity/hourly reset, mandatory `Idempotency-Key` + 7-day TTL, Learn deck-switch session invalidation, Review schedule-version `409` conflicts, sparse distractor degradation, device-local 7-day Capture history, and Dutch TTS fallback.
+5. **Phase 5 Regression Priorities**: When implementing Phase 5 OpenSpec Changes, add targeted tests for standalone Demo identity/hourly reset, device-local 7-day Capture history, and Dutch TTS fallback.

@@ -130,12 +130,13 @@ type StudyOperation struct {
 }
 
 type User struct {
-	ID           int64
-	Email        string
-	PasswordHash string
-	DisplayName  string
-	Role         string
-	CreatedAt    time.Time
+	ID                  int64
+	Email               string
+	PasswordHash        string
+	DisplayName         string
+	Role                string
+	CreatedAt           time.Time
+	LearnSessionVersion int64
 }
 
 type UserCapture struct {
@@ -181,17 +182,18 @@ type UserPreference struct {
 }
 
 type UserProgress struct {
-	UserID       int64
-	WordID       int64
-	Status       string
-	IsFavorite   bool
-	FSRSCard     json.RawMessage
-	DueAt        *time.Time
-	Reps         int32
-	Lapses       int32
-	LastReviewAt *time.Time
-	UpdatedAt    time.Time
-	SyncSeq      int64
+	UserID          int64
+	WordID          int64
+	Status          string
+	IsFavorite      bool
+	FSRSCard        json.RawMessage
+	DueAt           *time.Time
+	Reps            int32
+	Lapses          int32
+	LastReviewAt    *time.Time
+	UpdatedAt       time.Time
+	SyncSeq         int64
+	ScheduleVersion int64
 }
 
 type UserWordNote struct {

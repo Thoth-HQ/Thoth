@@ -23,7 +23,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.AppTZ != "Europe/Amsterdam" || c.Location == nil || c.Location.String() != c.AppTZ || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" || c.DemoUserEmail != "" || c.DemoResetIdle != 15*time.Minute {
+	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.Location == nil || c.Location.String() != "Europe/Amsterdam" || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" || c.DemoUserEmail != "" || c.DemoResetIdle != 15*time.Minute {
 		t.Fatal("unexpected configuration defaults")
 	}
 }
@@ -36,7 +36,6 @@ func TestInvalidConfig(t *testing.T) {
 		{"no secret", "JWT_SECRET", ""},
 		{"placeholder secret", "JWT_SECRET", "changeme"},
 		{"short secret", "JWT_SECRET", strings.Repeat("é", 15)},
-		{"timezone", "APP_TZ", "Invalid/Zone"},
 		{"zero", "PORT", "0"},
 		{"overflow", "PORT", "65536"},
 		{"negative", "PORT", "-1"},
@@ -76,7 +75,7 @@ func TestOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.AllowRegistration != want || c.Location.String() != "UTC" || c.Port != "65535" || c.PacksDir != "/packs" {
+		if c.AllowRegistration != want || c.Location.String() != "Europe/Amsterdam" || c.Port != "65535" || c.PacksDir != "/packs" {
 			t.Fatal("incorrect override")
 		}
 		formatted := fmt.Sprintf("%v %+v %#v", c, c, c)

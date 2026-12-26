@@ -104,6 +104,7 @@ export interface ServerPreferences {
 export type PreferencesPatch = Partial<ServerPreferences>
 
 export interface HomeSummary {
+  session_version: number
   preferences?: ServerPreferences
   active_deck: ActiveDeck
   learn_remaining: number
@@ -202,6 +203,8 @@ export interface LearnItem {
 }
 
 export interface LearnSessionResult {
+  deck_id: number
+  session_version: number
   deck: ActiveDeck
   hide_article_before_answer: boolean
   daily_new_limit: number
@@ -219,6 +222,7 @@ interface ProgressResult {
 }
 
 export interface ProgressItem {
+  schedule_version: number
   word_id: number
   status: WordStatus
   is_favorite: boolean
@@ -248,9 +252,9 @@ interface IntervalPreview {
 
 export type ReviewRating = 'good' | 'hard' | 'again'
 export type IntervalsPreview = Record<ReviewRating, IntervalPreview>
-export type ReviewIntervals = IntervalsPreview
 
 interface ReviewQueueItem {
+  schedule_version: number
   word_id: number
   intervals: IntervalsPreview
 }
@@ -261,6 +265,7 @@ export interface ReviewQueueResult {
 }
 
 export interface ReviewItem {
+  schedule_version: number
   word: Word
   intervals: IntervalsPreview
 }
@@ -271,8 +276,9 @@ export interface ReviewSessionResult {
 }
 
 export interface ReviewResult extends ProgressResult {
+  schedule_version: number
   already_reviewed: boolean
-  intervals?: ReviewIntervals
+  intervals?: IntervalsPreview
 }
 
 export type WordListFilter = 'favorites' | 'mastered' | 'learned'

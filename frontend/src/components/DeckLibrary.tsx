@@ -175,7 +175,7 @@ export function DeckLibrary({
           </p>
         ) : displayedDecks.map(deck => {
           const isCustom = deck.is_public === false
-          const canRemoveFromShelf = tab === 'shelf' && !isCustom && !deck.is_active && deck.in_shelf === true
+          const canRemoveFromShelf = tab === 'shelf' && !isCustom && deck.in_shelf === true && (!deck.is_active || decks.length > 1)
           const canAddToShelf = tab === 'catalog' && deck.in_shelf === false
           return (
             <div key={deck.id} className="flex items-center gap-2">
