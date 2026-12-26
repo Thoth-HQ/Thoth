@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"thoth/backend/internal/application/study"
+	"thoth/backend/internal/db/sqlc"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/domain/study"
 )
@@ -214,81 +215,69 @@ func TestArticlePracticeVisibility(t *testing.T) {
 	}
 }
 
-func TestWeakReviewQueueAndBatch(t *testing.T) {
+func TestReviewQueueBeyondOneHundredDueWords(t *testing.T) {
+	s := testService(t)
+	ctx, uid := t.Context(), user(t, s)
+	tx, err := s.pool.Begin(ctx)
+	check(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	engine := domainsrs.New()
+	card, err := engine.Graduate(s.now().AddDate(0, -1, 0), false)
+	check(t, err)
+	_, err = tx.Exec(ctx, `WITH added AS (
+		INSERT INTO words(lemma,senses,examples)
+		SELECT 'review-' || $1::bigint || '-' || n, '[]', '[]' FROM generate_series(1,150) n RETURNING id
+	)
+	INSERT INTO user_progress(user_id,word_id,status,fsrs_card,due_at,reps)
+	SELECT $1,id,'learned',$2,$3,1 FROM added`, uid, card.CardJSON, card.DueAt)
+	check(t, err)
+
+	repo := &ProgressRepository{queries: sqlcdb.New(tx)}
+	service := applicationstudy.NewWithClock(nil, repo, engine, s.loc, s.now)
+	full, err := service.ReviewSession(ctx, uid, nil)
+	check(t, err)
+	if len(full.Items) != 150 {
+		t.Fatalf("got %d due words, want 150", len(full.Items))
+	}
+	for offset := 0; offset < len(full.Items); offset += 50 {
+		batch, err := service.Review(ctx, uid, applicationstudy.ReviewOptions{Compact: true, Limit: 50})
+		check(t, err)
+		if len(batch.Items) != 50 {
+			t.Fatalf("batch at %d has %d words", offset, len(batch.Items))
+		}
+		ids := make([]int64, len(batch.Items))
+		for i, item := range batch.Items {
+			ids[i] = item.Word.ID
+			if ids[i] != full.Items[offset+i].Word.ID {
+				t.Fatalf("unexpected word at position %d", offset+i)
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE user_progress SET due_at=$3 WHERE user_id=$1 AND word_id=ANY($2)`, uid, ids, s.now().AddDate(0, 0, 1))
+		check(t, err)
+	}
+}
+
+func TestReviewQueueAndBatch(t *testing.T) {
 	s := testService(t)
 	ctx, a, b := t.Context(), user(t, s), user(t, s)
 	eten, fiets, wagen := idFor(t, s, "eten"), idFor(t, s, "fiets"), idFor(t, s, "wagen")
-	general := idFor(t, s, "dutch-general")
-	for i, id := range []int64{eten, fiets, wagen} {
+	for _, id := range []int64{eten, fiets, wagen} {
 		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: id})
-		check(t, err)
-		_, err = s.pool.Exec(ctx, `UPDATE user_progress SET consecutive_lapses=$3 WHERE user_id=$1 AND word_id=$2`, a, id, []int{2, 4, 1}[i])
 		check(t, err)
 	}
 	due, err := s.ReviewSession(ctx, a, nil)
 	check(t, err)
 	assertEmptyArray(t, due.Items)
-	weak := applicationstudy.ReviewOptions{Mode: "weak"}
-	full, err := s.Review(ctx, a, weak)
-	check(t, err)
-	if len(full.Items) != 2 || full.Items[0].Word.ID != fiets || full.Items[1].Word.Lemma != "eten" {
-		t.Fatal(full)
-	}
-	short, err := s.Review(ctx, a, applicationstudy.ReviewOptions{Mode: "weak", Compact: true, Limit: 1})
-	check(t, err)
-	if len(short.Items) != 1 || short.Items[0].Word.ID != fiets || short.Items[0].Word.Lemma != "" || short.Items[0].Intervals != full.Items[0].Intervals {
-		t.Fatal(short)
-	}
-	filtered, err := s.Review(ctx, a, applicationstudy.ReviewOptions{Mode: "weak", DeckID: &general})
-	check(t, err)
-	if len(filtered.Items) != 1 || filtered.Items[0].Word.ID != eten {
-		t.Fatal(filtered)
-	}
-	other, err := s.Review(ctx, b, weak)
-	check(t, err)
-	assertEmptyArray(t, other.Items)
-	for _, tc := range []struct {
-		uid   int64
-		deck  *int64
-		total int
-		first int64
-	}{{a, nil, 2, fiets}, {a, &general, 1, eten}, {b, nil, 0, 0}} {
-		list, err := s.ListWords(ctx, tc.uid, "weak", tc.deck, 1, 1)
-		check(t, err)
-		if list.Total != tc.total || len(list.Items) != min(1, tc.total) || (list.Total > 0 && list.Items[0].ID != tc.first) {
-			t.Fatal(list)
-		}
-	}
-	stats, err := s.Stats(ctx, a, 1)
-	check(t, err)
-	if stats.Totals.Weak != 2 {
-		t.Fatal(stats.Totals)
-	}
 	in := applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood}
 	if _, err := s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatal(err)
 	}
-	in.AllowEarly = true
-	in.WordID = wagen
-	if _, err := s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrNotDue) {
-		t.Fatal(err)
-	}
-	in.WordID = eten
-	review, err := s.SubmitReview(ctx, in)
-	check(t, err)
-	if review.Reps != 2 || review.AlreadyReviewed {
-		t.Fatal(review)
-	}
-	full, err = s.Review(ctx, a, weak)
-	check(t, err)
-	if len(full.Items) != 1 || full.Items[0].Word.ID != fiets {
-		t.Fatal(full)
-	}
 	now := s.now().AddDate(0, 2, 0)
 	s.now = func() time.Time { return now }
-	_, err = s.UpdateDeckSettings(ctx, a, general, domainstudy.DeckSettingsPatch{DailyReviewLimit: new(2)})
+	other, err := s.ReviewSession(ctx, b, nil)
 	check(t, err)
-	for limit, want := range map[int]int{0: 2, 1: 1, 3: 2} {
+	assertEmptyArray(t, other.Items)
+	for limit, want := range map[int]int{0: 3, 1: 1, 3: 3} {
 		queue, err := s.Review(ctx, a, applicationstudy.ReviewOptions{Mode: "due", Limit: limit})
 		check(t, err)
 		if len(queue.Items) != want {
@@ -301,7 +290,7 @@ func TestWeakReviewQueueAndBatch(t *testing.T) {
 	}
 	queue, err := s.Review(ctx, a, applicationstudy.ReviewOptions{Limit: 1})
 	check(t, err)
-	if len(queue.Items) != 1 || queue.TodayReviewed != 2 || queue.Items[0].Word.ID == wagen {
+	if len(queue.Items) != 1 || queue.TodayReviewed != 2 || queue.Items[0].Word.ID != wagen {
 		t.Fatal(queue)
 	}
 }
@@ -393,8 +382,6 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
 		check(t, err)
 	}
-	_, err = s.pool.Exec(ctx, "UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2", a, idFor(t, s, "leven"))
-	check(t, err)
 	cfg := s.pool.Config()
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TEMP VIEW deck_words AS
@@ -417,13 +404,20 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 			if w.AudioWordURL == "" || w.Variants == nil || seen[w.Lemma] {
 				t.Fatal(w)
 			}
+			if w.Lemma == "leven" && !slices.Equal(w.Variants, []string{"levens"}) {
+				t.Fatal(w)
+			}
 			seen[w.Lemma] = true
 		}
 		if seen["fiets"] != (uid == a) || seen["wagen"] || seen["opbellen"] || !seen["uitspraak"] || !seen["eten"] || !seen["leven"] {
 			t.Fatal(uid, seen)
 		}
-		if uid == a && (items[0].Lemma != "leven" || items[1].Lemma != "eten" || !reflect.DeepEqual(items[0].Variants, []string{"levens"}) || len(items[1].Variants) != 0) {
-			t.Fatal(items)
+		if uid == a {
+			for _, item := range items[:2] {
+				if item.Lemma != "leven" && item.Lemma != "eten" {
+					t.Fatal(items)
+				}
+			}
 		}
 	}
 }
@@ -440,8 +434,6 @@ func TestVerbPracticeVisibility(t *testing.T) {
 		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
 		check(t, err)
 	}
-	_, err = s.pool.Exec(ctx, "UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2", a, idFor(t, s, "leven"))
-	check(t, err)
 	cfg := s.pool.Config()
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, fmt.Sprintf(`CREATE TEMP VIEW deck_words AS
@@ -470,7 +462,7 @@ func TestVerbPracticeVisibility(t *testing.T) {
 		}
 		if uid == a {
 			want := domainstudy.VerbConjugation{IsSeparable: true, Auxiliary: "hebben", PresentSG: "belt op", PastSG: "belde op", PastPL: "belden op", PastParticiple: "opgebeld"}
-			if items[0].Lemma != "leven" || items[1].Lemma != "eten" || seen["opbellen"].Conjugations != want {
+			if seen["opbellen"].Conjugations != want {
 				t.Fatal(items)
 			}
 		}

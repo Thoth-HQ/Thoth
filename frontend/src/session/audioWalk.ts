@@ -4,7 +4,7 @@ import type { LexicalWord, Word } from '../types/api'
 import { getCachedActiveDeckId, getHomeCached, syncHomePacks } from './cache'
 import { getAllCachedWords, getCachedDeckPack, getCachedProgress, isUserProgressSynced } from './packStore'
 
-export type AudioWalkSource = 'learned' | 'favorites' | 'weak' | 'deck'
+export type AudioWalkSource = 'learned' | 'favorites' | 'deck'
 export type AudioWalkSpeed = 0.8 | 1 | 1.2
 export type AudioWalkStage = 'idle' | 'word' | 'pause' | 'example' | 'gap'
 
@@ -56,12 +56,10 @@ export function sampleLocalAudioWalkTracks(userId: number, source: AudioWalkSour
       const progress = getCachedProgress(userId, word.id)
       if (!progress) return []
       if (source === 'favorites' ? !progress.is_favorite : progress.status !== 'learned') return []
-      if (source === 'weak' && progress.consecutive_lapses < 2) return []
       return [{ word, progress }]
     })
     candidates.sort(({ progress: a }, { progress: b }) =>
-      (source === 'weak' ? b.consecutive_lapses - a.consecutive_lapses : 0)
-      || Date.parse(b.updated_at) - Date.parse(a.updated_at))
+      Date.parse(b.updated_at) - Date.parse(a.updated_at))
     for (const { word, progress } of candidates) {
       const track = buildAudioWalkTrack(word, progress.is_favorite)
       if (track) tracks.push(track)

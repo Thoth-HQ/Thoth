@@ -85,7 +85,7 @@ func TestExposition(t *testing.T) {
 	for name, want := range map[string]int{
 		"thoth_auth_rate_limited_total": 5, "thoth_api_rate_limited_total": 4,
 		"thoth_upstream_requests_total": 12, "thoth_upstream_duration_seconds_count": 2,
-		"thoth_study_events_total": 4, "thoth_study_replays_total": 4,
+		"thoth_study_events_total": 3, "thoth_study_replays_total": 3,
 	} {
 		if got := strings.Count(body, "\n"+name+"{"); got != want {
 			t.Errorf("%s got %d series, want %d", name, got, want)

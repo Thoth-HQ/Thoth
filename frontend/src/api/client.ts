@@ -1,11 +1,11 @@
 import type {
   CaptureCapabilities, CaptureCategory, CaptureCommitResult, CaptureDetail, CaptureListResult, WordCapturesResult,
-  ClozePracticeResult, ClozeQueryOptions, DictionarySearchResult, DismissMistakeResult, ExportResult, ExportScope,
+  ClozePracticeResult, ClozeQueryOptions, DictionarySearchResult, ExportResult, ExportScope,
   ArticlePracticeResult, AuthResult, CorpusQueryOptions, CorpusSearchResult,
   CreateDeckInput, CreateSentenceInput, DeckPack, DeckSettingsPatch, DemoAuthResult,
   DeckSummary, DeckWordResult, GraduateResult, HealthResponse, HomeSummary, LearnSessionResult,
-  LookupAudioResult, LookupResult, MistakeListResult, PacksManifest, PracticeAttemptInput, PracticeAttemptResult,
-  PracticeSkill, PreferencesPatch, PullResult, ReviewMode,
+  LookupAudioResult, LookupResult, PacksManifest,
+  PreferencesPatch, PullResult,
   ReviewQueueResult, ReviewRating, ReviewResult, ReviewSessionResult, SavedSentence, SavedSentenceListResult,
   ServerPreferences, SpellingPracticeResult, SprintFinishInput, SprintFinishResult, StatsResult, VerbPracticeResult, WordExamplesResult, WordFlagsPatch, WordFlagsResult,
   WordListFilter, WordListResult, WordNote, WordNoteListResult,
@@ -152,13 +152,12 @@ export const graduateLearn = (wordId: number, hadErrors: boolean, idempotencyKey
     word_id: wordId, had_errors: hadErrors, duration_ms: durationMs,
   }, idempotencyKey)
 
-export type ReviewRequestOptions = { deckId?: number; mode?: ReviewMode; limit?: number }
+export type ReviewRequestOptions = { deckId?: number; limit?: number }
 
 function reviewQuery(options?: number | ReviewRequestOptions) {
-  const { deckId, mode, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
+  const { deckId, limit } = typeof options === 'number' ? { deckId: options } : options ?? {}
   const params = new URLSearchParams()
   if (deckId !== undefined) params.set('deck_id', String(deckId))
-  if (mode === 'weak') params.set('mode', mode)
   if (limit !== undefined && limit > 0) params.set('limit', String(limit))
   return params.size ? '?' + params : ''
 }
@@ -168,9 +167,9 @@ export const getReviewQueue = (options?: number | ReviewRequestOptions) =>
 export const getReviewSession = (options?: number | ReviewRequestOptions) =>
   request<ReviewSessionResult>('/review/session' + reviewQuery(options))
 export const submitReview = (
-  wordId: number, rating: ReviewRating, idempotencyKey?: string, options?: { durationMs?: number; allowEarly?: boolean },
+  wordId: number, rating: ReviewRating, idempotencyKey?: string, options?: { durationMs?: number },
 ) => request<ReviewResult>('/review/submit', 'POST', {
-  word_id: wordId, rating, duration_ms: options?.durationMs, allow_early: options?.allowEarly === true || undefined,
+  word_id: wordId, rating, duration_ms: options?.durationMs,
 }, idempotencyKey)
 
 function definedFields(fields: object) {
@@ -218,30 +217,6 @@ export const finishPracticeSession = ({ total, correct, duration_ms }: SprintFin
   request<SprintFinishResult>('/practice/sprint/finish', 'POST', { total, correct, duration_ms }, idempotencyKey)
 export const getSpellingPractice = (limit = 15) => request<SpellingPracticeResult>(`/practice/spelling?limit=${limit}`)
 export const getVerbPractice = (limit = 15) => request<VerbPracticeResult>(`/practice/verbs?limit=${limit}`)
-
-export function recordPracticeAttempt(input: PracticeAttemptInput, idempotencyKey?: string) {
-  const durationMs = input.duration_ms !== undefined && Number.isFinite(input.duration_ms)
-    ? Math.max(0, Math.min(600_000, Math.round(input.duration_ms)))
-    : undefined
-  return request<PracticeAttemptResult>('/practice/attempts', 'POST', definedFields({
-    target_kind: input.target_kind,
-    target_key: input.target_key,
-    word_id: input.word_id,
-    skill: input.skill,
-    exercise_type: input.exercise_type,
-    prompt_hash: input.prompt_hash,
-    correct: input.correct,
-    hint_used: input.hint_used,
-    error_code: input.error_code,
-    duration_ms: durationMs,
-    sample_prompt: input.sample_prompt,
-  }), idempotencyKey)
-}
-
-export const getActiveMistakes = (limit = 10) =>
-  request<MistakeListResult>(`/practice/mistakes?limit=${limit}`)
-export const dismissMistake = (targetId: number, skill: PracticeSkill) =>
-  request<DismissMistakeResult>('/practice/mistakes/dismiss', 'POST', { target_id: targetId, skill })
 
 export function getClozePractice(options: ClozeQueryOptions = {}) {
   const params = new URLSearchParams()

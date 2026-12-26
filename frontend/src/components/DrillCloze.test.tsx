@@ -39,12 +39,7 @@ it('supports dual separable-verb blanks, Enter focus jump, Hint, and missing par
   fireEvent.change(particle, { target: { value: 'in' } })
   fireEvent.click(screen.getByRole('button', { name: 'Check' }))
 
-  expect(onSubmit).toHaveBeenCalledWith({
-    correct: false,
-    hintUsed: true,
-    revealed: false,
-    errorCode: 'missing_particle',
-  })
+  expect(onSubmit).toHaveBeenCalledWith(false)
   expect(screen.getByText('Missed')).toBeVisible()
   expect(screen.getByText('Missing particle')).toBeVisible()
 })
@@ -65,12 +60,7 @@ it('handles Show answer cleanly for a single cloze blank', () => {
   )
 
   fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
-  expect(onSubmit).toHaveBeenCalledWith({
-    correct: false,
-    hintUsed: false,
-    revealed: true,
-    errorCode: 'wrong_cloze',
-  })
+  expect(onSubmit).toHaveBeenCalledWith(false)
   expect(screen.getByText('Missed')).toBeVisible()
   expect(screen.getByText('café')).toBeVisible()
 })

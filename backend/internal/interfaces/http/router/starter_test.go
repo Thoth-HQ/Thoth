@@ -82,7 +82,7 @@ func TestStarterRoutes(t *testing.T) {
 		t.Fatal(home)
 	}
 	checkDeck(demo)
-	for path, minTotal := range map[string]int{"practice/mistakes": 2, "notes": 1, "sentences": 2} {
+	for path, minTotal := range map[string]int{"notes": 1, "sentences": 2} {
 		result := get[struct{ Total int }](t, demo, path)
 		if result.Total < minTotal {
 			t.Fatal(path, result.Total)

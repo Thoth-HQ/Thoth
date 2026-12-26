@@ -446,7 +446,7 @@ func TestConcurrentIsolation(t *testing.T) {
 		t.Helper()
 		other := users[1-i].id
 		var deck interfaceshttpstudy.DeckSummary
-		c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings?user_id=%d", targets[i], other), fmt.Sprintf(`{"is_active":true,"daily_new_limit":%d,"daily_review_limit":%d}`, i+3, i+5), 200, &deck)
+		c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings?user_id=%d", targets[i], other), fmt.Sprintf(`{"is_active":true,"daily_new_limit":%d}`, i+3), 200, &deck)
 		if !deck.IsActive || deck.ID != targets[i] {
 			t.Fatal(deck)
 		}
@@ -467,7 +467,7 @@ func TestConcurrentIsolation(t *testing.T) {
 	parallel("review", func(t *testing.T, i int, c client) {
 		t.Helper()
 		due := get[interfaceshttpstudy.ReviewSessionResult](t, c, fmt.Sprintf("review/session?user_id=%d", users[1-i].id))
-		if due.DailyReviewLimit != 5+i || len(due.Items) != 1 || due.Items[0].Word.ID != words[i] || !due.Items[0].Word.IsFavorite {
+		if len(due.Items) != 1 || due.Items[0].Word.ID != words[i] || !due.Items[0].Word.IsFavorite {
 			t.Fatal("incorrect due queue")
 		}
 		if i == 1 {
@@ -772,7 +772,7 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 		t.Fatal(flags)
 	}
 	first := get[interfaceshttpstudy.PullResult](t, a, "sync/pull?since_seq=0&limit=1")
-	if first.ServerTime.IsZero() || len(first.Items) != 1 || first.Items[0].WordID != id || !first.HasMore || first.NextSeq != grad.SyncSeq || first.Items[0].ConsecutiveLapses != 0 {
+	if first.ServerTime.IsZero() || len(first.Items) != 1 || first.Items[0].WordID != id || !first.HasMore || first.NextSeq != grad.SyncSeq {
 		t.Fatal(first)
 	}
 	second := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d&limit=1", first.NextSeq))
@@ -789,14 +789,14 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 	}
 	a.due(t, id)
 	since := flags.SyncSeq
-	for i, rating := range []string{"again", "again", "good"} {
+	for _, rating := range []string{"again", "again", "good"} {
 		filter := fmt.Sprintf("?deck_id=%d", learn.Deck.ID)
 		full := get[interfaceshttpstudy.ReviewSessionResult](t, a, "review/session"+filter)
 		raw := get[json.RawMessage](t, a, "review/queue"+filter)
 		var queue interfaceshttpstudy.ReviewQueueResult
 		check(t, json.Unmarshal(raw, &queue))
 		if strings.Contains(string(raw), `"word"`) || strings.Contains(string(raw), `"lemma"`) || len(queue.Items) != 1 || len(full.Items) != 1 ||
-			queue.Items[0].WordID != full.Items[0].Word.ID || queue.TodayReviewed != full.TodayReviewed || queue.DailyReviewLimit != full.DailyReviewLimit {
+			queue.Items[0].WordID != full.Items[0].Word.ID || queue.TodayReviewed != full.TodayReviewed {
 			t.Fatal(string(raw))
 		}
 		q, f := queue.Items[0].Intervals, full.Items[0].Intervals
@@ -808,7 +808,7 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 		var result interfaceshttpstudy.ReviewResult
 		a.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":%q}`, id, rating), 200, &result)
 		page := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d", since))
-		if result.SyncSeq <= since || page.NextSeq != result.SyncSeq || len(page.Items) != 1 || page.Items[0].SyncSeq != result.SyncSeq || page.Items[0].ConsecutiveLapses != []int{1, 2, 0}[i] || page.Items[0].Reps != result.Reps || page.Items[0].Lapses != result.Lapses {
+		if result.SyncSeq <= since || page.NextSeq != result.SyncSeq || len(page.Items) != 1 || page.Items[0].SyncSeq != result.SyncSeq || page.Items[0].Reps != result.Reps || page.Items[0].Lapses != result.Lapses {
 			t.Fatal(page, result)
 		}
 		since = result.SyncSeq
@@ -854,7 +854,7 @@ func TestDictionaryAndExport(t *testing.T) {
 			t.Fatal("dictionary-only favorite")
 		}
 	}
-	for _, scope := range []string{"", "all", "favorites", "learned", "mastered", "weak", "sentences", "notes"} {
+	for _, scope := range []string{"", "all", "favorites", "learned", "mastered", "sentences", "notes"} {
 		data := get[interfaceshttpstudy.ExportResult](t, b, "export?scope="+scope)
 		if data.Words == nil || data.Notes == nil || data.Sentences == nil || len(data.Words)+len(data.Notes)+len(data.Sentences) != 0 || data.ExportedAt.IsZero() || data.ExportedAt.Location() != time.UTC {
 			t.Fatal(data)

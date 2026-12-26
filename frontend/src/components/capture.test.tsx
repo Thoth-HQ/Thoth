@@ -17,7 +17,7 @@ import { WordPhotoSheet } from './WordPhotoSheet'
 
 const sampleDeck: DeckSummary = {
   id: 1, slug: 'dutch-general', name: 'General Dutch', is_public: true,
-  daily_new_limit: 20, daily_review_limit: 100, hide_article_before_answer: false,
+  daily_new_limit: 20, hide_article_before_answer: false,
   description: '', total_words: 20, learned_words: 1, mastered_words: 0, is_active: true,
 }
 const customDeck: DeckSummary = {

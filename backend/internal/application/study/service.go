@@ -50,12 +50,9 @@ func (s *Service) Home(ctx context.Context, userID int64) (domainstudy.HomeSumma
 		return h, err
 	}
 	learnCap := max(0, deck.DailyNewLimit-h.TodayLearned)
-	reviewCap := max(0, deck.DailyReviewLimit-h.TodayReviewed)
-	if learnCap > 0 || reviewCap > 0 {
-		h.LearnRemaining, h.ReviewDue, err = s.progress.CountHomeBounded(ctx, userID, deck.ID, now, learnCap, reviewCap)
-		if err != nil {
-			return h, err
-		}
+	h.LearnRemaining, h.ReviewDue, err = s.progress.CountHomeBounded(ctx, userID, deck.ID, now, learnCap)
+	if err != nil {
+		return h, err
 	}
 	slog.DebugContext(ctx, "home summary computed", "deck_id", deck.ID, "today_learned", h.TodayLearned, "today_reviewed", h.TodayReviewed,
 		"learn_remaining", h.LearnRemaining, "review_due", h.ReviewDue, "streak_days", h.StreakDays)
@@ -189,11 +186,6 @@ func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) 
 	if err := s.validateDeck(ctx, userID, opts.DeckID); err != nil {
 		return result, err
 	}
-	deck, err := s.progress.EnsureActiveDeck(ctx, userID)
-	if err != nil {
-		return result, err
-	}
-	result.DailyReviewLimit = deck.DailyReviewLimit
 	now := s.now()
 	day := domainstudy.LocalDay(now, s.loc)
 	today, err := s.progress.Today(ctx, userID, day.Date)
@@ -201,13 +193,8 @@ func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) 
 		return result, err
 	}
 	result.TodayReviewed = today.ReviewedCount
-	if mode == "weak" && limit == 0 {
-		limit = min(deck.DailyReviewLimit, 300)
-	}
-	// Same-day retests remain eligible after the unique review quota is exhausted.
 	queue, err := s.progress.ReviewQueue(ctx, domainstudy.ReviewQueueQuery{
-		Mode: mode, Limit: limit, Compact: opts.Compact, UserID: userID, DeckID: opts.DeckID, Day: day, OccurredAt: now, DailyReviewLimit: deck.DailyReviewLimit,
-		Remaining: max(0, deck.DailyReviewLimit-result.TodayReviewed),
+		Limit: limit, Compact: opts.Compact, UserID: userID, DeckID: opts.DeckID, Day: day, OccurredAt: now,
 	})
 	if err != nil {
 		return result, err
@@ -232,11 +219,10 @@ func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy
 	if err != nil {
 		return domainstudy.ReviewResult{}, err
 	}
-	op.AllowEarly = in.AllowEarly
 	result, err := s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
 	if err == nil {
-		slog.DebugContext(ctx, "review submit completed", "word_id", op.WordID, "rating", in.Rating, "allow_early", in.AllowEarly, "has_op_key", op.OperationKey != "",
-			"status", result.Status, "reps", result.Reps, "lapses", result.Lapses, "consecutive_lapses", result.ConsecutiveLapses, "due_at", result.DueAt, "sync_seq", result.SyncSeq)
+		slog.DebugContext(ctx, "review submit completed", "word_id", op.WordID, "rating", in.Rating, "has_op_key", op.OperationKey != "",
+			"status", result.Status, "reps", result.Reps, "lapses", result.Lapses, "due_at", result.DueAt, "sync_seq", result.SyncSeq)
 	}
 	return result, err
 }

@@ -24,14 +24,14 @@ const pack: DeckPack = {
 }
 const home: HomeSummary = {
   active_deck: {
-    id: 7, slug: 'core', name: 'Core', daily_new_limit: 4, daily_review_limit: 10,
+    id: 7, slug: 'core', name: 'Core', daily_new_limit: 4,
     hide_article_before_answer: true, content_version: 2,
   },
   learn_remaining: 5, today_learned: 2, review_due: 0, today_reviewed: 0, checked_in_today: true, streak_days: 1,
 }
 const learned: ProgressItem = {
   word_id: 4, status: 'learned', is_favorite: true, reps: 3, lapses: 1,
-  due_at: '2026-03-05', consecutive_lapses: 1, sync_seq: 10, updated_at: '2026-03-01',
+  due_at: '2026-03-05', sync_seq: 10, updated_at: '2026-03-01',
 }
 
 beforeEach(() => {
@@ -127,7 +127,7 @@ it('falls back for incomplete, unsynced or mismatched local data', () => {
 
 it('preserves server intervals and queue order, rejecting a missing word anywhere in the queue', () => {
   const intervals = { good: { label: '2d' } } as IntervalsPreview
-  const queue = { daily_review_limit: 10, today_reviewed: 1, items: [{ word_id: 4, intervals }, { word_id: 1, intervals }] }
+  const queue = { today_reviewed: 1, items: [{ word_id: 4, intervals }, { word_id: 1, intervals }] }
   const session = hydrateReviewQueueLocally(1, queue)!
   expect(session.items.map(item => item.word.id)).toEqual([4, 1])
   expect(session.items[0].word.status).toBe('learned')

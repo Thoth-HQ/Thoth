@@ -191,9 +191,9 @@ async function warmPack(count = 5) {
       case '/api/sync/pull?since_seq=5&limit=500':
         return Response.json({ items: [], next_seq: 5, has_more: false })
       case '/api/review/queue?deck_id=8':
-      case '/api/review/queue?deck_id=8&mode=weak&limit=10':
+      case '/api/review/queue?deck_id=8&limit=10':
         return Response.json({ items: [{ word_id: 1, intervals: { good: { label: '2d' } } }] })
-      case '/api/review/queue?mode=weak&limit=10':
+      case '/api/review/queue?limit=10':
       case '/api/review/queue': return Response.json({ items: [{ word_id: 99 }] })
       default: return Response.json({ items: [] })
     }
@@ -243,32 +243,30 @@ it('loads extras after the pack, refreshes them on unchanged progress and clears
   expect(getSavedSentenceId('Hoi!')).toBeUndefined()
 })
 
-it('partitions review prefetch by mode, limit and deck while sharing equivalent defaults', async () => {
-  const weak = { mode: 'weak', limit: 10 } as const
-  prefetchReviewSession(weak)
-  const session = await getReviewSessionCached({ ...weak })
-  expect(peekReviewSession(weak)).toBe(session)
-  expect(peekReviewSession({ limit: 10 })).toBeUndefined()
-  expect(peekReviewSession({ mode: 'weak', limit: 20 })).toBeUndefined()
-  expect(peekReviewSession({ ...weak, deckId: 8 })).toBeUndefined()
-  expect(getReviewSessionCached(8)).toBe(getReviewSessionCached({ deckId: 8, mode: 'due', limit: 0 }))
+it('partitions review prefetch by limit and deck while sharing equivalent defaults', async () => {
+  const batch = { limit: 10 } as const
+  prefetchReviewSession(batch)
+  const session = await getReviewSessionCached({ ...batch })
+  expect(peekReviewSession(batch)).toBe(session)
+  expect(peekReviewSession({ limit: 20 })).toBeUndefined()
+  expect(peekReviewSession({ ...batch, deckId: 8 })).toBeUndefined()
+  expect(getReviewSessionCached(8)).toBe(getReviewSessionCached({ deckId: 8, limit: 0 }))
   await getReviewSessionCached(8)
-  await getReviewSessionCached({ mode: 'due', limit: 10 })
   expect(requestedPaths()).toEqual([
-    '/api/review/session?mode=weak&limit=10', '/api/review/session?deck_id=8', '/api/review/session?limit=10',
+    '/api/review/session?limit=10', '/api/review/session?deck_id=8',
   ])
 })
 
-it('preserves weak mode and limit through local hydration and missing-word fallback', async () => {
+it('preserves the batch limit through local hydration and missing-word fallback', async () => {
   await warmPack()
   request.mockClear()
-  const weak = { mode: 'weak', limit: 10 } as const
-  const session = await getReviewSessionCached({ ...weak, deckId: 8 })
+  const batch = { limit: 10 } as const
+  const session = await getReviewSessionCached({ ...batch, deckId: 8 })
   expect(session.items[0].word.id).toBe(1)
-  await getReviewSessionCached(weak)
+  await getReviewSessionCached(batch)
   expect(requestedPaths()).toEqual([
-    '/api/review/queue?deck_id=8&mode=weak&limit=10', '/api/review/queue?mode=weak&limit=10',
-    '/api/review/session?mode=weak&limit=10',
+    '/api/review/queue?deck_id=8&limit=10', '/api/review/queue?limit=10',
+    '/api/review/session?limit=10',
   ])
 })
 

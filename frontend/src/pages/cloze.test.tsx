@@ -34,7 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('runs separable-verb cloze without calling sprint finish and forwards attempts', async () => {
+it('runs separable-verb cloze and records one sprint finish', async () => {
   request.mockImplementation(async url => {
     if (String(url).startsWith('/api/practice/cloze')) {
       return Response.json({
@@ -58,7 +58,7 @@ it('runs separable-verb cloze without calling sprint finish and forwards attempt
         }],
       })
     }
-    return Response.json({ recorded: true, already_recorded: false, target_id: 4, skill: 'cloze', mistake_state: '' })
+    return Response.json({ recorded: true, already_recorded: false, study_seconds: 1 })
   })
 
   render(
@@ -76,21 +76,15 @@ it('runs separable-verb cloze without calling sprint finish and forwards attempt
   fireEvent.click(screen.getByRole('button', { name: 'Check' }))
 
   expect(screen.getByText('Correct')).toBeVisible()
-  await waitFor(() => expect(request.mock.calls.some(([u]) => u === '/api/practice/attempts')).toBe(true))
-  const attemptCall = request.mock.calls.find(([u]) => u === '/api/practice/attempts')!
-  expect(JSON.parse(String(attemptCall[1]?.body))).toMatchObject({
-    target_kind: 'word',
-    target_key: 'word:opbellen',
-    word_id: 20,
-    skill: 'cloze',
-    exercise_type: 'cloze',
-    prompt_hash: 'cloze-hash-1',
-    correct: true,
-  })
+  expect(request).toHaveBeenCalledTimes(1)
 
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
   await screen.findByRole('heading', { name: '1 / 1' })
-  expect(request.mock.calls.some(([u]) => String(u).includes('/sprint/finish'))).toBe(false)
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  const [url, init] = request.mock.calls[1]
+  expect(url).toBe('/api/practice/sprint/finish')
+  expect(new Headers(init?.headers).get('Idempotency-Key')).toBeTruthy()
+  expect(JSON.parse(String(init?.body))).toEqual({ total: 1, correct: 1, duration_ms: expect.any(Number) })
 })
 
 it('shows clean empty state with Saved sentences action', async () => {

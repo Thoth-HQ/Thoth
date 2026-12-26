@@ -19,9 +19,7 @@ interface ClozeFormProps {
   replay: () => void
   starButton?: ReactNode
   starError?: ReactNode
-  extraFeedback?: ReactNode
-  secondaryAction?: ReactNode
-  onSubmit: (result: { correct: boolean; hintUsed: boolean; revealed: boolean; errorCode?: string }) => void
+  onSubmit: (correct: boolean) => void
 }
 
 function blankLabel(blank: ClozeBlank, index: number, total: number) {
@@ -33,7 +31,7 @@ function blankLabel(blank: ClozeBlank, index: number, total: number) {
 
 export function DrillClozeForm({
   nl, en, blanks, audioUrl, lemma, article, index, replay,
-  starButton, starError, extraFeedback, secondaryAction, onSubmit,
+  starButton, starError, onSubmit,
 }: ClozeFormProps) {
   const formId = useId()
   const inputRefs = useRef<(HTMLInputElement | null)[]>([])
@@ -51,7 +49,6 @@ export function DrillClozeForm({
 
   const allFilled = blanks.length > 0 && inputs.every(value => value.trim().length > 0)
   const anyHintLeft = blanks.some((blank, i) => (hintLevels[i] ?? 0) < maxSpellingHints(blank.answer))
-  const hintUsed = hintLevels.some(level => level > 0)
 
   function revealHint() {
     const preferred = activeBlank < blanks.length && (hintLevels[activeBlank] ?? 0) < maxSpellingHints(blanks[activeBlank].answer)
@@ -67,7 +64,7 @@ export function DrillClozeForm({
     const correct = !revealed && checked.correct
     const errorCode = correct ? undefined : (revealed ? 'wrong_cloze' : checked.errorCode)
     setResult({ ...checked, correct, revealed, errorCode })
-    onSubmit({ correct, hintUsed, revealed, errorCode })
+    onSubmit(correct)
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>, blankIndex: number) {
@@ -89,7 +86,6 @@ export function DrillClozeForm({
                 (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
                 {result.correct ? 'Correct' : 'Missed'}
               </span>
-              {extraFeedback}
             </div>
             {starButton}
           </div>
@@ -205,7 +201,6 @@ export function DrillClozeForm({
             <Icon name="bulb" size={16} /> Hint
           </button>
           <div className="flex items-center gap-2">
-            {secondaryAction}
             <button type="button" onClick={() => submit(true)}
               className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
               Show answer

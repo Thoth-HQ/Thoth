@@ -80,7 +80,7 @@ function candidate(id: number, sameDeck = false, article: string | null = 'de') 
   return { word, sameDeck }
 }
 
-it('samples synchronously by weak, seen, active deck and remaining words', () => {
+it('samples synchronously by seen, active deck and remaining words', () => {
   vi.mocked(getCachedActiveDeckId).mockReturnValue(8)
   vi.mocked(getAllCachedWords).mockReturnValue([
     candidate(1), candidate(2, true), candidate(3), candidate(4, false, 'het'), candidate(5),
@@ -89,24 +89,24 @@ it('samples synchronously by weak, seen, active deck and remaining words', () =>
     if (id < 3) return
     return {
       word_id: id, status: id === 5 ? 'mastered' : 'learned', is_favorite: false, due_at: null,
-      reps: 3, lapses: 3, consecutive_lapses: id === 3 ? 1 : 2, sync_seq: 10, updated_at: '2026-01-03',
+      reps: 3, lapses: 3, sync_seq: 10, updated_at: '2026-01-03',
     }
   })
   const items = sampleLocalSpelling(7)!
   expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)
-  expect(items[0]).toEqual({
+  expect(items.find(item => item.word_id === 4)).toEqual({
     word_id: 4, lemma: 'word4', variants: [], article: 'het', syllables: null,
     pos: 'noun', en: 'meaning4', audio_word_url: '/word4',
   })
-  expect(items.slice(1, 3).map(i => i.word_id).sort()).toEqual([3, 5])
+  expect(items.slice(0, 3).map(i => i.word_id).sort()).toEqual([3, 4, 5])
   expect(items.slice(3).map(i => i.word_id)).toEqual([2, 1])
 })
 
-it('prioritizes a weak word beyond the first 250 active deck words', () => {
+it('prioritizes a seen word beyond the first 250 active deck words', () => {
   const pool = Array.from({ length: 301 }, (_, i) => candidate(i + 1, true))
   vi.mocked(getAllCachedWords).mockReturnValue(pool)
   vi.mocked(getCachedProgress).mockImplementation((_, id) => id === 301
-    ? { status: 'learned', consecutive_lapses: 2 } as ProgressItem : undefined)
+    ? { status: 'learned' } as ProgressItem : undefined)
   expect(sampleLocalSpelling(7, 1)?.[0].word_id).toBe(301)
 })
 

@@ -2,7 +2,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { getClozePractice } from '../api/client'
 import { DrillClozeCard } from '../components/DrillCloze'
 import { DrillSession } from '../components/DrillSession'
-import { buildClozeAttempt, reportPracticeAttempt } from '../session/practice'
 import type { ClozeItem, ClozeQueryOptions, ClozeSource } from '../types/api'
 
 function positiveInt(raw: string | null): number | undefined {
@@ -44,13 +43,11 @@ export function ClozePage({ userId }: { userId: number }) {
     <DrillSession<ClozeItem>
       key={params.toString()}
       userId={userId}
-      exerciseType="cloze"
       title="Sentence Cloze"
       emptyTitle="No cloze sentences yet"
       missedHeading="Missed sentences"
       backTo={backTo}
       backLabel={backLabel}
-      skipSprintFinish
       emptyAction={
         <Link to="/library?view=sentences" className="frost frost-strong flex min-h-[44px] items-center rounded-md px-5 text-sm font-semibold">
           Saved sentences
@@ -68,7 +65,6 @@ export function ClozePage({ userId }: { userId: number }) {
           {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
         </>
       )}
-      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildClozeAttempt(item, attempt))}
       Card={DrillClozeCard}
     />
   )

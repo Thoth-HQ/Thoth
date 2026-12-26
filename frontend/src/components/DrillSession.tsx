@@ -12,27 +12,12 @@ import { LoadState, useLoad } from './LoadState'
 import { primary, useShortcuts } from './StudySession'
 import { ArticlePill } from './WordDetail'
 
-type DrillExerciseType = 'choice' | 'typing' | 'cloze' | 'token_order'
-
-export interface DrillAttempt<TItem = unknown> {
-  item: TItem
-  wordId: number | null
-  exerciseType: DrillExerciseType
-  correct: boolean
-  hintUsed: boolean
-  revealed: boolean
-  errorCode?: string
-  durationMs?: number
-}
-
-type Answer = Pick<DrillAttempt, 'correct' | 'hintUsed' | 'revealed' | 'errorCode'>
-
 export interface DrillCardProps<T> {
   item: T
   index: number
   inFeedback: boolean
   syllableBreaks: boolean
-  answer: (result: Answer, mode?: 'advance' | 'feedback') => void
+  answer: (isCorrect: boolean, mode?: 'advance' | 'feedback') => void
   replay: () => void
   starButton: ReactNode
   starError: ReactNode
@@ -47,9 +32,7 @@ interface DrillSessionProps<T> {
   continueLabel?: string
   backTo?: string
   backLabel?: string
-  skipSprintFinish?: boolean
   countdownMs?: number
-  exerciseType: DrillExerciseType
   sampleLocal: (userId: number) => T[] | null
   fetchRemote: () => Promise<T[]>
   getWordId: (item: T) => number | null
@@ -59,7 +42,6 @@ interface DrillSessionProps<T> {
   Card: ComponentType<DrillCardProps<T>>
   renderMissedContent: (item: T) => ReactNode
   emptyAction?: ReactNode
-  onAttempt?: (attempt: DrillAttempt<T>) => void
 }
 
 export function DrillSession<T>(props: DrillSessionProps<T>) {
@@ -134,7 +116,7 @@ function useSessionFinish(finished: boolean, answered: number, correct: number) 
     if (finished && answered > 0) void sendFinish()
   }, [finished, answered, sendFinish])
 
-  return { timerRef, finishError, sendFinish }
+  return { finishError, sendFinish }
 }
 
 function useStars<T>({ userId, items, getWordId, getLemma }:
@@ -193,8 +175,8 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
 
 function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   const { items, title, countdownMs, emptyTitle, emptyAction, saveErrorText = 'Could not save session.', missedHeading,
-    backTo = '/practice', backLabel = 'Back to Practice', skipSprintFinish = false,
-    exerciseType, Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, renderMissedContent, onAttempt } = props
+    backTo = '/practice', backLabel = 'Back to Practice',
+    Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, renderMissedContent } = props
   const { autoPlay, syllableBreaks } = usePreferences()
   const [index, setIndex] = useState(0)
   const [remainingMs, setRemainingMs] = useState(countdownMs ?? 0)
@@ -203,14 +185,13 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   const [streak, setStreak] = useState(0)
   const [bestStreak, setBestStreak] = useState(0)
   const [missed, setMissed] = useState<T[]>([])
-  const itemStartMs = useRef(0)
   const keyOf = (item: T) => (getItemKey ? getItemKey(item) : getWordId(item))
   const answered = index + Number(inFeedback)
   const timed = countdownMs !== undefined
   const finished = index >= items.length || (timed && remainingMs <= 0)
   const current = items[index]
   const url = finished ? null : getAudioUrl(current)
-  const { timerRef, finishError, sendFinish } = useSessionFinish(finished && !skipSprintFinish, answered, correct)
+  const { finishError, sendFinish } = useSessionFinish(finished, answered, correct)
   const { starButton, starError, clearStarError } = useStars(props)
 
   useEffect(() => {
@@ -235,23 +216,15 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   }
 
   function advance() {
-    if (onAttempt && inFeedback && index + 1 < items.length) itemStartMs.current = timerRef.current?.readMs() ?? 0
     clearStarError()
     setInFeedback(false)
     setIndex(index + 1)
   }
 
-  function answer(result: Answer, mode: 'advance' | 'feedback' = 'feedback') {
+  function answer(isCorrect: boolean, mode: 'advance' | 'feedback' = 'feedback') {
     if (finished || inFeedback) return
     audioPlayer.unlock()
-    const wordId = getWordId(current)
-    if (onAttempt) {
-      const elapsed = timerRef.current?.readMs() ?? 0
-      const durationMs = Math.max(0, elapsed - itemStartMs.current)
-      itemStartMs.current = elapsed
-      onAttempt({ item: current, wordId, exerciseType, ...result, durationMs })
-    }
-    if (result.correct) {
+    if (isCorrect) {
       setCorrect(correct + 1)
       setStreak(streak + 1)
       setBestStreak(Math.max(bestStreak, streak + 1))
@@ -299,7 +272,7 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
               <span>{accuracy}% accuracy</span>
               <span>Best streak {bestStreak}</span>
             </div>
-            {!skipSprintFinish && finishError && (
+            {finishError && (
               <p role="alert" className="mt-3 text-sm text-[var(--accent-danger)]">
                 {saveErrorText}{' '}
                 <button type="button" className="font-semibold underline" onClick={() => void sendFinish()}>Retry</button>

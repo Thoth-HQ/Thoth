@@ -1,7 +1,6 @@
 import { DrillSession } from '../components/DrillSession'
 import { DrillTokenOrderCard } from '../components/DrillTokenOrder'
 import { formatGrammarSentence, getGrammarPack, type GrammarPackId, type GrammarTokenOrderItem } from '../session/grammar'
-import { buildGrammarAttempt, reportPracticeAttempt } from '../session/practice'
 
 function GrammarPracticeSession({ userId, packId }: { userId: number; packId: GrammarPackId }) {
   const pack = getGrammarPack(packId)
@@ -9,11 +8,9 @@ function GrammarPracticeSession({ userId, packId }: { userId: number; packId: Gr
     <DrillSession<GrammarTokenOrderItem>
       key={pack.id}
       userId={userId}
-      exerciseType="token_order"
       title={pack.title}
       emptyTitle="No grammar prompts yet"
       missedHeading="Missed sentences"
-      skipSprintFinish
       sampleLocal={() => pack.items}
       fetchRemote={async () => pack.items}
       getWordId={() => null}
@@ -28,7 +25,6 @@ function GrammarPracticeSession({ userId, packId }: { userId: number; packId: Gr
           <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
         </>
       )}
-      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildGrammarAttempt(item, attempt))}
       Card={DrillTokenOrderCard}
     />
   )

@@ -6,21 +6,19 @@
 
 Thoth is a self-hosted Dutch vocabulary trainer. Learn when *eten* means “to eat” and when it means “food,” practice the past tense, and come back when the next review is due. Install the PWA on your phone or use it in a desktop browser.
 
-**[Try the live demo](https://thothlang.app)** — Select **Try Demo** on the login page. No sign-up is required. The shared demo starts with the 100-word **Dutch Essentials** deck, review history, and mistakes to retry. It blocks uploads and paid API calls. It resets automatically on the next demo login after 15 minutes of inactivity, or immediately from **Me → Reset demo**.
+**[Try the live demo](https://thothlang.app)** — Select **Try Demo** on the login page. No sign-up is required. The shared demo starts with the 100-word **Dutch Essentials** deck, review history, and saved sentences. It blocks uploads and paid API calls. It resets automatically on the next demo login after 15 minutes of inactivity, or immediately from **Me → Reset demo**.
 
 ## Screenshots
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="240" alt="Home with today's Learn and Review counts">
   <img src="docs/screenshots/learn-detail.png" width="240" alt="The verb eten and the noun het eten with conjugations and bilingual examples">
-  <img src="docs/screenshots/practice-mistakes.png" width="240" alt="Practicing the separable verb opstaan in Mistakes">
 </p>
 
 ## Key features
 
 - **Learn and review.** Each new word gets three rounds of practice. Choose its meaning, then recall it twice in context. FSRS v4 schedules reviews across days. Progress follows the word across decks.
 - **Dutch drills.** Choose `de` or `het` in Article Sprint, practice verb conjugation with separable verbs, and type what you hear in Audio Spelling. Turn saved sentences into Cloze exercises. Word Order drills cover verb-second (V2) placement and split verb prefixes.
-- **Mistakes.** The two-step retry loop tracks `open → clearing → resolved`. A correct answer with a hint or the same prompt keeps the item in practice. Answer a different prompt without a hint to resolve it.
 - **Dictionary and corpus.** Tap an inflected word in a sentence to look up its base form. Search the corpus for more examples in context.
 - **Photo Capture.** Extract Dutch text from a menu or sign with on-device OCR. An optional server-side Vision API can refine the result.
 - **Built-in deck.** A fresh instance starts with 100 words, bilingual examples, dictionary entries, and searchable sentences. No import or API key is required.
@@ -78,7 +76,7 @@ flowchart LR
 
 - **Four layers, one Go binary.** Domain rules, application use cases, infrastructure, and HTTP interfaces stay separate. The scheduler can run in tests without a database.
 - **Safe retries.** A transaction takes a user-scoped `pg_advisory_xact_lock` for the `Idempotency-Key`. A matching `request_hash` returns the saved result. A changed payload gets `409 Conflict`.
-- **Targeted indexes.** PostgreSQL partial indexes cover due reviews and active mistakes. GIN indexes support full-text and trigram searches over Dutch sentences.
+- **Targeted indexes.** PostgreSQL partial indexes cover due reviews and favorites. GIN indexes support full-text and trigram searches over Dutch sentences.
 - **Deployment safeguards.** The backend runs as `10001:10001` with a read-only root filesystem and all Linux capabilities dropped. The deployment workflow rolls back to previous images if startup or health checks fail and a prior release is available.
 
 ## Benchmarks & security
@@ -95,11 +93,10 @@ Backend memory peaked at **40.3 / 256 MiB** across all load levels. Above the th
 | Check | Measured result |
 | --- | --- |
 | Idempotency storm, 20 virtual users × 10 retry iterations | 800 / 800 checks passed, 0 duplicate writes, 10 / 10 tampered replays rejected with `409 Conflict`, p95 26.72 ms |
-| Active mistakes, `idx_user_mistakes_active` | 48 kB partial index, 0.056 ms to count, 0.133 ms to list 10 items |
-| [Isolated restore drill](deploy/restore_drill.sh), 100,000 practice attempts | **8.00 s RTO** including verification, 0 invalid constraints, 33 validated foreign keys |
+| [Isolated restore drill](deploy/restore_drill.sh), historical schema | **8.00 s RTO** including verification, 0 invalid constraints, 33 validated foreign keys |
 | [Adversarial security probes](benchmarks/security_probe.py) | **14 / 14 PASS**, 0 hard failures |
 
-Reproduce the run from the repository root with `./benchmarks/run.sh --out-dir /tmp/thoth-bench-out`.
+Run the current benchmark suite from the repository root with `./benchmarks/run.sh --out-dir /tmp/thoth-bench-out`.
 
 ## Tech stack
 

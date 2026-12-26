@@ -21,14 +21,14 @@ func TestExportIsolationAndScopes(t *testing.T) {
 		_, err = s.pool.Exec(ctx, `INSERT INTO user_favorite_examples(user_id,nl) VALUES($1,$2)`, uid, note)
 		check(t, err)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO user_progress(user_id,word_id,status,is_favorite,lapses,consecutive_lapses)
+	_, err := s.pool.Exec(ctx, `INSERT INTO user_progress(user_id,word_id,status,is_favorite,lapses)
  SELECT $1,id,CASE lemma WHEN 'eten' THEN 'learned' WHEN 'leven' THEN 'mastered' ELSE 'new' END,lemma='fiets',
- CASE WHEN lemma='leven' THEN 3 ELSE 0 END,CASE WHEN lemma='eten' THEN 2 ELSE 0 END
+ CASE WHEN lemma='leven' THEN 3 ELSE 0 END
  FROM words WHERE lemma IN ('eten','leven','fiets','wagen')`, a)
 	check(t, err)
 	_, err = s.pool.Exec(ctx, `INSERT INTO user_progress(user_id,word_id,is_favorite) SELECT $1,id,true FROM words WHERE lemma='wagen'`, b)
 	check(t, err)
-	for scope, want := range map[string][]string{"all": {"eten", "fiets", "leven"}, "favorites": {"fiets"}, "learned": {"eten"}, "weak": {"eten"}, "mastered": {"leven"}, "notes": {}, "sentences": {}} {
+	for scope, want := range map[string][]string{"all": {"eten", "fiets", "leven"}, "favorites": {"fiets"}, "learned": {"eten"}, "mastered": {"leven"}, "notes": {}, "sentences": {}} {
 		result, err := s.Export(ctx, a, scope)
 		check(t, err)
 		var got []string
@@ -76,7 +76,6 @@ func TestExportIsolationAndScopes(t *testing.T) {
 		"favorites": {[]string{"wagen"}, 0, 0},
 		"learned":   {nil, 0, 0},
 		"mastered":  {nil, 0, 0},
-		"weak":      {nil, 0, 0},
 		"notes":     {nil, 1, 0},
 		"sentences": {nil, 0, 1},
 	} {

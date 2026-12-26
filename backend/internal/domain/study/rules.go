@@ -82,7 +82,7 @@ func SelectChoices(target Choice, synonyms []string, pool []Candidate) []Choice 
 
 func ValidateDeckSettingsPatch(p DeckSettingsPatch) error {
 	invalid := func(n *int) bool { return n != nil && (*n < 1 || *n > math.MaxInt32) }
-	if p == (DeckSettingsPatch{}) || invalid(p.DailyNewLimit) || invalid(p.DailyReviewLimit) {
+	if p == (DeckSettingsPatch{}) || invalid(p.DailyNewLimit) {
 		return ErrInvalidInput
 	}
 	return nil
@@ -103,7 +103,7 @@ func ValidateWordListQuery(filter string, page, limit int) (int, int, error) {
 		limit = 20
 	}
 	switch filter {
-	case "favorites", "mastered", "learned", "weak":
+	case "favorites", "mastered", "learned":
 		return page, limit, ValidatePage(page, limit)
 	}
 	return page, limit, ErrInvalidInput
@@ -159,14 +159,13 @@ func PlanGraduation(state ProgressSnapshot, learnedToday, dailyNewLimit int, now
 	return result, &next, nil
 }
 
-func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, now time.Time, rating domainsrs.Rating, allowEarly bool, engine *domainsrs.Engine) (ReviewResult, *domainsrs.Result, error) {
+func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, now time.Time, rating domainsrs.Rating, engine *domainsrs.Engine) (ReviewResult, *domainsrs.Result, error) {
 	if state.Status != "learned" {
 		return ReviewResult{}, nil, ErrNotLearned
 	}
-	result := ReviewResult{ConsecutiveLapses: state.ConsecutiveLapses, WordID: state.WordID, Status: state.Status}
-	early := allowEarly && state.ConsecutiveLapses >= 2
-	if state.DueAt == nil || (state.DueAt.After(now) && !early) {
-		if latestSameDayRating == nil || (allowEarly && *latestSameDayRating != domainsrs.RatingAgain) {
+	result := ReviewResult{WordID: state.WordID, Status: state.Status}
+	if state.DueAt == nil || state.DueAt.After(now) {
+		if latestSameDayRating == nil {
 			return ReviewResult{}, nil, ErrNotDue
 		}
 		if *latestSameDayRating != domainsrs.RatingAgain {
@@ -183,9 +182,7 @@ func PlanReview(state ProgressSnapshot, latestSameDayRating *domainsrs.Rating, n
 	if err != nil {
 		return ReviewResult{}, nil, err
 	}
-	result.ConsecutiveLapses = 0
 	if rating == domainsrs.RatingAgain {
-		result.ConsecutiveLapses = state.ConsecutiveLapses + 1
 		preview, err := engine.PreviewIntervals(next.CardJSON, now)
 		if err != nil {
 			return ReviewResult{}, nil, err

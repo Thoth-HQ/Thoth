@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   ALL_GRAMMAR_PACKS, checkTokenOrder, deterministicShuffleTokens,
-  findGrammarItem, formatGrammarSentence, getGrammarPack,
+  formatGrammarSentence, getGrammarPack,
 } from './grammar'
-import { buildGrammarAttempt } from './practice'
 
 function sortedCopy(values: readonly string[]): string[] {
   return [...values].sort()
 }
 
 describe('static Dutch grammar packs', () => {
-  it('validates IDs, keys, transfer pairs, permutations, and sample_prompt sizes', () => {
+  it('validates IDs, keys, transfer pairs and permutations', () => {
     const ids = new Set<string>()
     const keyCounts = new Map<string, number>()
 
@@ -33,10 +32,6 @@ describe('static Dutch grammar packs', () => {
           expect(sortedCopy(alt)).toEqual(sortedCopy(item.tokens))
         }
 
-        const attempt = buildGrammarAttempt(item, { correct: false, hintUsed: false, revealed: false })
-        const sampleBytes = new TextEncoder().encode(JSON.stringify(attempt.sample_prompt)).length
-        expect(sampleBytes).toBeLessThanOrEqual(4096)
-
         keyCounts.set(item.target_key, (keyCounts.get(item.target_key) ?? 0) + 1)
       }
     }
@@ -46,7 +41,7 @@ describe('static Dutch grammar packs', () => {
     }
   })
 
-  it('produces deterministic non-identity shuffles and finds alternate transfer items', () => {
+  it('produces deterministic non-identity shuffles', () => {
     const v2 = getGrammarPack('v2')
     for (const item of v2.items) {
       const a = deterministicShuffleTokens(item.tokens, item.id)
@@ -55,18 +50,10 @@ describe('static Dutch grammar packs', () => {
       expect([...a].sort((x, y) => x - y)).toEqual(item.tokens.map((_, i) => i))
       expect(a.every((idx, pos) => item.tokens[idx] === item.tokens[pos])).toBe(false)
     }
-
-    const first = v2.items[0]
-    const alternate = findGrammarItem(first.target_key, first.id)
-    expect(alternate).not.toBeNull()
-    expect(alternate?.id).not.toBe(first.id)
-    expect(alternate?.target_key).toBe(first.target_key)
-    expect(findGrammarItem('grammar:nl.missing')).toBeNull()
   })
 
   it('checks canonical and accepted orders and formats sentences cleanly', () => {
-    const modal = findGrammarItem('grammar:nl.separable.modal', 'sep-mod-1')!
-    expect(modal.id).toBe('sep-mod-2')
+    const modal = getGrammarPack('separable').items.find(item => item.id === 'sep-mod-2')!
     expect(checkTokenOrder(['moeten', 'het formulier', 'nu', 'invullen'], modal)).toEqual({ correct: true })
     expect(checkTokenOrder(['moeten', 'nu', 'het formulier', 'invullen'], modal)).toEqual({ correct: true })
     expect(checkTokenOrder(['het formulier', 'moeten', 'nu', 'invullen'], modal)).toEqual({

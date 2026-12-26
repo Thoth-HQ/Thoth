@@ -24,9 +24,8 @@ type Feature = {
 }
 
 type PageRoute = { routePath: string; Page: ComponentType<FeaturePageProps> }
-type PracticeLink = { routePath?: never; Page?: never }
 
-export type PracticeModuleItem = Feature & (PageRoute | PracticeLink) & {
+export type PracticeModuleItem = Feature & PageRoute & {
   section: 'practice'
   showInPractice: true
   group: PracticeGroup
@@ -34,7 +33,6 @@ export type PracticeModuleItem = Feature & (PageRoute | PracticeLink) & {
   label: string
   icon: IconName
   iconTone: string
-  badgeKey?: 'weak'
 }
 
 export type FeatureModule = (Feature & PageRoute & { showInPractice?: false }) | PracticeModuleItem
@@ -87,16 +85,6 @@ export const FEATURE_MODULES: readonly FeatureModule[] = [
     routePath: '/practice/cloze', path: '/practice/cloze', surface: 'glass-soft', inSession: true,
     label: 'Sentence Cloze', icon: 'quote', iconTone: 'text-[var(--accent-noun)]',
     Page: lazy(() => import('../pages/ClozePage').then(m => ({ default: m.ClozePage }))),
-  },
-  {
-    id: 'practice-mistakes', section: 'practice',
-    routePath: '/practice/mistakes', surface: 'glass-soft', inSession: true,
-    Page: lazy(() => import('../pages/MistakesPage').then(m => ({ default: m.MistakesPage }))),
-  },
-  {
-    id: 'practice-weak', section: 'practice', group: 'vocabulary', showInPractice: true,
-    path: '/review?mode=weak', surface: 'glass-soft', inSession: true, badgeKey: 'weak',
-    label: 'Weak words', icon: 'refresh', iconTone: 'text-[var(--accent-terracotta)]',
   },
   {
     id: 'practice-grammar-v2', section: 'practice', group: 'grammar', showInPractice: true,

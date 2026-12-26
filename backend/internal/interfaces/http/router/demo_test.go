@@ -112,13 +112,6 @@ func TestRouterDemoSandbox(t *testing.T) {
 		t.Fatalf("unexpected demo home: %+v", home)
 	}
 
-	var mistakes struct {
-		Total int `json:"total"`
-	}
-	demo.request(t, "GET", "practice/mistakes", "", 200, &mistakes)
-	if mistakes.Total == 0 {
-		t.Fatal("expected seeded demo mistakes")
-	}
 	var notes struct {
 		Total int `json:"total"`
 	}

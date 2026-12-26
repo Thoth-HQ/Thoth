@@ -19,7 +19,7 @@ func (p *exportSpy) ExportSnapshot(_ context.Context, _ int64, scope string) (do
 }
 
 func TestExportQueries(t *testing.T) {
-	for scope, want := range map[string]string{"": "all", "all": "all", "favorites": "favorites", "learned": "learned", "weak": "weak", "mastered": "mastered", "notes": "notes", "sentences": "sentences", "bad": ""} {
+	for scope, want := range map[string]string{"": "all", "all": "all", "favorites": "favorites", "learned": "learned", "mastered": "mastered", "notes": "notes", "sentences": "sentences", "bad": ""} {
 		p := &exportSpy{}
 		s := New(nil, p, nil, time.UTC)
 		result, err := s.Export(t.Context(), 1, scope)

@@ -52,7 +52,7 @@ func New() *Metrics {
 		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30},
 	}, []string{"provider"})
 	reg.MustRegister(requests, duration)
-	events := []string{"learn_graduate", "review_submit", "sprint_finish", "practice_attempt"}
+	events := []string{"learn_graduate", "review_submit", "sprint_finish"}
 	m := &Metrics{
 		upstream:         make(map[string]counters),
 		upstreamDuration: make(map[string]prometheus.Observer),

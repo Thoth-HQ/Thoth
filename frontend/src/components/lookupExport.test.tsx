@@ -16,7 +16,7 @@ import { LookupSheet } from './LookupSheet'
 const user: User = { id: 1, email: 'learner@thoth.nl', display_name: 'Learner', role: 'user', created_at: '2026-01-01T00:00:00Z' }
 const deck: DeckSummary = {
   id: 1, slug: 'dutch-general', name: 'General Dutch', is_public: true,
-  daily_new_limit: 20, daily_review_limit: 100, hide_article_before_answer: false,
+  daily_new_limit: 20, hide_article_before_answer: false,
   description: '', total_words: 20, learned_words: 3, mastered_words: 2, is_active: true,
 }
 const customDeck: DeckSummary = {
@@ -137,7 +137,7 @@ it('handles ExportSheet scopes, formats, download, empty scope, errors, and Esca
     notes: [{ word_id: 3, lemma: 'huis', article: 'het', en: 'house', note: 'het huis', updated_at: '' }],
     sentences: [],
   })
-  reply({ exported_at: '2026-12-17T10:00:00Z', scope: 'weak', words: [], notes: [], sentences: [] })
+  reply({ exported_at: '2026-12-17T10:00:00Z', scope: 'learned', words: [], notes: [], sentences: [] })
   reply({}, 500)
 
   render(<ExportSheet defaultScope="notes" onClose={onClose} />)
@@ -153,11 +153,11 @@ it('handles ExportSheet scopes, formats, download, empty scope, errors, and Esca
   expect(clickSpy).toHaveBeenCalledOnce()
   expect(request.mock.calls[0][0]).toBe('/api/export?scope=notes')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Weak' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Learned' }))
   fireEvent.click(screen.getByRole('button', { name: 'Download' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Nothing to export in this scope')
   expect(clickSpy).toHaveBeenCalledOnce()
-  expect(request.mock.calls[1][0]).toBe('/api/export?scope=weak')
+  expect(request.mock.calls[1][0]).toBe('/api/export?scope=learned')
 
   fireEvent.click(screen.getByRole('button', { name: 'Download' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Export failed. Try again.')
@@ -190,7 +190,7 @@ it('searches dictionary inflections lazily, opens LookupSheet from matches and w
   reply({ items: [], total: 0, page: 1, limit: 20 })
 
   render(
-    <MemoryRouter initialEntries={['/library?tab=weak']}>
+    <MemoryRouter initialEntries={['/library?tab=learned']}>
       <Routes>
         <Route path="/library" element={<LibraryPage userId={1} />} />
       </Routes>
@@ -229,7 +229,7 @@ it('searches dictionary inflections lazily, opens LookupSheet from matches and w
 
   fireEvent.click(screen.getByRole('button', { name: 'Export data' }))
   const exportDialog = within(await screen.findByRole('dialog'))
-  expect(exportDialog.getByRole('button', { name: 'Weak' })).toHaveAttribute('aria-pressed', 'true')
+  expect(exportDialog.getByRole('button', { name: 'Learned' })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(exportDialog.getByLabelText('Close'))
 
   fireEvent.click(screen.getByRole('link', { name: 'Back to Library' }))

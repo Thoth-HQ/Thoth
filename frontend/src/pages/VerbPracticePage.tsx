@@ -3,7 +3,7 @@ import { getVerbPractice } from '../api/client'
 import { DrillAudioButton, DrillSession, type DrillCardProps } from '../components/DrillSession'
 import { DrillTypingForm } from '../components/DrillTyping'
 import { getAllCachedWords } from '../session/packStore'
-import { buildVerbAttempt, classifyVerbError, reportPracticeAttempt } from '../session/practice'
+import { classifyVerbError } from '../session/practice'
 import {
   buildVerbCard, buildVerbSession, checkVerbAnswer, primaryVerbTarget, sampleLocalVerbPractice,
   type VerbDrillCard, type VerbTense,
@@ -52,7 +52,6 @@ export function VerbPracticePage({ userId }: { userId: number }) {
     <DrillSession<VerbDrillCard>
       key={focusedWordId ?? 'all'}
       userId={userId}
-      exerciseType="typing"
       title="Verbs"
       emptyTitle="No verb cards yet"
       missedHeading="Missed verbs"
@@ -65,7 +64,6 @@ export function VerbPracticePage({ userId }: { userId: number }) {
       getLemma={card => card.item.lemma}
       getAudioUrl={card => card.item.audio_word_url}
       renderMissedContent={missedVerb}
-      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildVerbAttempt(item, attempt))}
       Card={VerbCard}
     />
   )
@@ -139,7 +137,7 @@ const forms: Array<[VerbTense, string]> = [
   ['present_sg', 'Present'], ['past_sg', 'Past sg.'], ['past_pl', 'Past pl.'], ['past_participle', 'Participle'],
 ]
 
-export function VerbParadigm({ card, correct }: { card: VerbDrillCard; correct: boolean }) {
+function VerbParadigm({ card, correct }: { card: VerbDrillCard; correct: boolean }) {
   const highlight = correct ? ' bg-[var(--surface-teal-soft)]' : ' bg-[var(--surface-terracotta-soft)]'
   return (
     <dl className="grid grid-cols-2 gap-2.5 border-t border-black/10 pt-3">

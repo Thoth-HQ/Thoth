@@ -82,7 +82,6 @@ export function formatExportAnkiTsv(data: ExportResult): string {
   for (const word of data.words) {
     const tags = ['thoth', word.status]
     if (word.is_favorite) tags.push('favorite')
-    if (word.status === 'learned' && word.consecutive_lapses >= 2) tags.push('weak')
     if (word.pos) tags.push(word.pos)
     lines.push(ankiRow(headword(word), word.en, example(word), word.note, tags))
   }

@@ -168,7 +168,7 @@ it('loads Deck source synchronously from IndexedDB pack without remote fetches',
   setCacheUser(1)
   const deck = {
     id: 7, slug: 'dutch-core', name: 'Core', is_public: true, content_version: 1,
-    daily_new_limit: 20, daily_review_limit: 50, hide_article_before_answer: false,
+    daily_new_limit: 20, hide_article_before_answer: false,
   }
   request.mockImplementation(async url => {
     switch (url) {

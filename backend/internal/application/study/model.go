@@ -19,7 +19,6 @@ type ReviewInput struct {
 	UserID, WordID int64
 	Rating         domainsrs.Rating
 	DurationMS     *int
-	AllowEarly     bool
 	OccurredAt     time.Time
 	OperationKey   string
 }
@@ -43,9 +42,8 @@ type ReviewItem struct {
 }
 
 type ReviewSessionResult struct {
-	DailyReviewLimit int
-	TodayReviewed    int
-	Items            []ReviewItem
+	TodayReviewed int
+	Items         []ReviewItem
 }
 
 type WordListResult struct {

@@ -108,5 +108,5 @@ export function hydrateReviewQueueLocally(userId: number, queue: ReviewQueueResu
     if (!word) return null
     items.push({ word: hydrateWordWithProgress(word, getCachedProgress(userId, word_id)), intervals })
   }
-  return { daily_review_limit: queue.daily_review_limit, today_reviewed: queue.today_reviewed, items }
+  return { today_reviewed: queue.today_reviewed, items }
 }

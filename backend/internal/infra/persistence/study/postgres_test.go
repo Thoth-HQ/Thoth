@@ -113,7 +113,7 @@ func TestActiveDeck(t *testing.T) {
 		if d.IsActive {
 			active++
 		}
-		if d.DailyNewLimit != 20 || d.DailyReviewLimit != 100 || d.HideArticleBeforeAnswer || i > 0 && decks[i-1].ID >= d.ID {
+		if d.DailyNewLimit != 20 || d.HideArticleBeforeAnswer || i > 0 && decks[i-1].ID >= d.ID {
 			t.Fatal(d)
 		}
 	}
@@ -346,9 +346,7 @@ func TestReviewSessionRetests(t *testing.T) {
 	ctx, u := t.Context(), user(t, s)
 	general := idFor(t, s, "dutch-general")
 	eten, fiets := idFor(t, s, "eten"), idFor(t, s, "fiets")
-	_, err := s.UpdateDeckSettings(ctx, u, general, domainstudy.DeckSettingsPatch{DailyReviewLimit: new(2)})
-	check(t, err)
-	for _, id := range []int64{eten, fiets, idFor(t, s, "wagen")} {
+	for _, id := range []int64{eten, fiets} {
 		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id, HadErrors: false})
 		check(t, err)
 	}
@@ -367,7 +365,7 @@ func TestReviewSessionRetests(t *testing.T) {
 	session, err = s.ReviewSession(ctx, u, &general)
 	check(t, err)
 	if session.TodayReviewed != 2 || len(session.Items) != 1 || session.Items[0].Word.ID != eten {
-		t.Fatal("deck-filtered retest at daily limit", session.TodayReviewed, len(session.Items))
+		t.Fatal("deck-filtered retest", session.TodayReviewed, len(session.Items))
 	}
 	// A card can become due on the same local day when daylight saving time ends.
 	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET due_at=$3 WHERE user_id=$1 AND word_id=$2`, u, eten, now)
@@ -387,7 +385,7 @@ func TestReviewSessionRetests(t *testing.T) {
 	session, err = s.ReviewSession(ctx, u, nil)
 	check(t, err)
 	if session.TodayReviewed != 2 || len(session.Items) != 0 {
-		t.Fatal("resolved retest or over-quota card returned", session.TodayReviewed, len(session.Items))
+		t.Fatal("resolved retest returned", session.TodayReviewed, len(session.Items))
 	}
 }
 
@@ -536,7 +534,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 	a, b, ctx := user(t, s), user(t, s), t.Context()
 	core, general := idFor(t, s, "dutch-core"), idFor(t, s, "dutch-general")
 	fiets, eten := idFor(t, s, "fiets"), idFor(t, s, "eten")
-	_, err := s.UpdateDeckSettings(ctx, a, core, domainstudy.DeckSettingsPatch{IsActive: new(true), DailyReviewLimit: new(1)})
+	_, err := s.UpdateDeckSettings(ctx, a, core, domainstudy.DeckSettingsPatch{IsActive: new(true)})
 	check(t, err)
 	for _, w := range []int64{fiets, eten} {
 		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: w, HadErrors: false})
@@ -563,7 +561,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 	check(t, err)
 	h, err := s.Home(ctx, a)
 	check(t, err)
-	if h.ReviewDue != 1 || h.CheckedInToday {
+	if h.ReviewDue != 2 || h.CheckedInToday {
 		t.Fatal(h)
 	}
 	r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingAgain})
@@ -583,7 +581,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 	check(t, err)
 	h, err = s.Home(ctx, a)
 	check(t, err)
-	if logs != 2 || session.TodayReviewed != 1 || session.Items == nil || len(session.Items) != 0 || h.ReviewDue != 0 || !h.CheckedInToday {
+	if logs != 2 || session.TodayReviewed != 1 || len(session.Items) != 1 || session.Items[0].Word.ID != fiets || h.ReviewDue != 1 || !h.CheckedInToday {
 		t.Fatal(logs, h)
 	}
 	hb, err := s.Home(ctx, b)
@@ -591,7 +589,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 	decks, err := s.ListDecks(ctx, b)
 	check(t, err)
 	for _, d := range decks {
-		if d.LearnedWords != 0 || d.MasteredWords != 0 || d.DailyReviewLimit != 100 || d.IsActive != (d.ID == general) {
+		if d.LearnedWords != 0 || d.MasteredWords != 0 || d.IsActive != (d.ID == general) {
 			t.Fatal(d)
 		}
 	}
@@ -692,7 +690,7 @@ func TestValidation(t *testing.T) {
 	s := testService(t)
 	ctx, u := t.Context(), user(t, s)
 	missing := int64(-1)
-	for _, patch := range []domainstudy.DeckSettingsPatch{{}, {DailyNewLimit: new(0)}, {DailyReviewLimit: new(-1)}} {
+	for _, patch := range []domainstudy.DeckSettingsPatch{{}, {DailyNewLimit: new(0)}} {
 		if _, err := s.UpdateDeckSettings(ctx, u, missing, patch); !errors.Is(err, domainstudy.ErrInvalidInput) {
 			t.Fatal(err)
 		}
@@ -759,9 +757,9 @@ LIMIT 4`, u, s.now(), h0.ActiveDeck.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	// Lower quotas below available counts (1 new, 2 review) and verify Home bounds both cleanly.
+	// Only new words are limited.
 	if _, err := s.pool.Exec(ctx, `UPDATE user_deck_settings
-SET daily_new_limit=1, daily_review_limit=2
+SET daily_new_limit=1
 WHERE user_id=$1 AND deck_id=$2`, u, h0.ActiveDeck.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -769,11 +767,10 @@ WHERE user_id=$1 AND deck_id=$2`, u, h0.ActiveDeck.ID); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h1.LearnRemaining != 1 || h1.ReviewDue != 2 {
-		t.Fatalf("want LearnRemaining=1 ReviewDue=2, got %d %d", h1.LearnRemaining, h1.ReviewDue)
+	if h1.LearnRemaining != 1 || h1.ReviewDue != 4 {
+		t.Fatalf("want LearnRemaining=1 ReviewDue=4, got %d %d", h1.LearnRemaining, h1.ReviewDue)
 	}
 
-	// Exhaust both daily quotas and verify Home returns 0.
 	date := domainstudy.LocalDay(s.now(), s.loc).Date
 	if _, err := s.pool.Exec(ctx, `INSERT INTO daily_checkins (user_id, checkin_date, learned_count, reviewed_count)
 VALUES ($1, $2, 1, 2)`, u, date); err != nil {
@@ -783,13 +780,13 @@ VALUES ($1, $2, 1, 2)`, u, date); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h2.LearnRemaining != 0 || h2.ReviewDue != 0 {
-		t.Fatalf("want exhausted LearnRemaining=0 ReviewDue=0, got %d %d", h2.LearnRemaining, h2.ReviewDue)
+	if h2.LearnRemaining != 0 || h2.ReviewDue != 4 {
+		t.Fatalf("want exhausted LearnRemaining=0 ReviewDue=4, got %d %d", h2.LearnRemaining, h2.ReviewDue)
 	}
 
 	// Exceed limits (TodayLearned > DailyNewLimit) to verify over-quota stays clamped at 0.
 	if _, err := s.pool.Exec(ctx, `UPDATE daily_checkins
-SET learned_count=2, reviewed_count=3
+SET learned_count=2, reviewed_count=150
 WHERE user_id=$1 AND checkin_date=$2`, u, date); err != nil {
 		t.Fatal(err)
 	}
@@ -797,8 +794,8 @@ WHERE user_id=$1 AND checkin_date=$2`, u, date); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h3.LearnRemaining != 0 || h3.ReviewDue != 0 {
-		t.Fatalf("want over-quota LearnRemaining=0 ReviewDue=0, got %d %d", h3.LearnRemaining, h3.ReviewDue)
+	if h3.LearnRemaining != 0 || h3.ReviewDue != 4 {
+		t.Fatalf("want over-quota LearnRemaining=0 ReviewDue=4, got %d %d", h3.LearnRemaining, h3.ReviewDue)
 	}
 }
 
@@ -853,9 +850,9 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 		}
 	}
 	assertKeys(read("same"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_graduated")
-	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "consecutive_lapses", "already_reviewed")
+	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed")
 	again := read("again")
-	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "consecutive_lapses", "already_reviewed", "intervals")
+	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed", "intervals")
 	var intervals map[string]json.RawMessage
 	check(t, json.Unmarshal(again["intervals"], &intervals))
 	assertKeys(intervals, "good", "hard", "again")
@@ -927,8 +924,6 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 	check(t, err)
 	flags, err := s.UpdateWordFlags(ctx, a, word, domainstudy.WordFlagsPatch{IsFavorite: new(true)})
 	check(t, err)
-	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET consecutive_lapses=4 WHERE user_id=$1 AND word_id=$2`, a, word)
-	check(t, err)
 	input := applicationstudy.GraduateInput{UserID: a, WordID: word, OperationKey: "learn"}
 	g, err := s.GraduateLearn(ctx, input)
 	check(t, err)
@@ -939,7 +934,7 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 		t.Helper()
 		page, err := s.PullProgress(ctx, a, 0, 500)
 		check(t, err)
-		if page.NextSeq != seq || len(page.Items) != 1 || page.Items[0].ConsecutiveLapses != lapses || !page.Items[0].IsFavorite {
+		if page.NextSeq != seq || len(page.Items) != 1 || page.Items[0].Lapses != lapses || !page.Items[0].IsFavorite {
 			t.Fatal(page)
 		}
 		other, err := s.PullProgress(ctx, b, 0, 500)
@@ -967,7 +962,7 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 			t.Fatal(result, replay)
 		}
 		last = result.SyncSeq
-		assertProgress(last, []int{1, 2, 0}[i])
+		assertProgress(last, result.Lapses)
 	}
 	replay, err := s.GraduateLearn(ctx, input)
 	check(t, err)
@@ -1008,35 +1003,32 @@ func TestOwnedFallbackWithoutPublicDecks(t *testing.T) {
 	}
 }
 
-func TestConcurrentReviewLimit(t *testing.T) {
+func TestConcurrentReviewsWithoutActiveDeck(t *testing.T) {
 	s := testService(t)
 	u, ctx := user(t, s), t.Context()
-	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyReviewLimit: new(1)})
-	check(t, err)
 	words := []int64{idFor(t, s, "eten"), idFor(t, s, "fiets")}
 	for _, id := range words {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
+		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
 		check(t, err)
 	}
 	now := s.now().AddDate(0, 1, 0)
 	s.now = func() time.Time { return now }
+	_, err := s.pool.Exec(ctx, "DELETE FROM user_deck_settings WHERE user_id=$1", u)
+	check(t, err)
 	results := make(chan error, 2)
 	for _, id := range words {
 		go func() {
-			r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingAgain})
-			if err == nil && r.ConsecutiveLapses != 1 {
-				err = fmt.Errorf("lapses: %d", r.ConsecutiveLapses)
-			}
+			_, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingAgain})
 			results <- err
 		}()
 	}
 	a, b := <-results, <-results
-	if (a != nil || !errors.Is(b, domainstudy.ErrConflict)) && (b != nil || !errors.Is(a, domainstudy.ErrConflict)) {
+	if a != nil || b != nil {
 		t.Fatal(a, b)
 	}
 	var reviewed, logs int
 	check(t, s.pool.QueryRow(ctx, `SELECT sum(reviewed_count),(SELECT count(*) FROM review_logs WHERE user_id=$1 AND mode='review') FROM daily_checkins WHERE user_id=$1`, u).Scan(&reviewed, &logs))
-	if reviewed != 1 || logs != 1 {
+	if reviewed != 2 || logs != 2 {
 		t.Fatal(reviewed, logs)
 	}
 }
@@ -1070,7 +1062,7 @@ func TestOperationPayloadMismatch(t *testing.T) {
 		changed := review
 		switch i {
 		case 0:
-			changed.AllowEarly = true
+			changed.WordID = idFor(t, s, "fiets")
 		case 1:
 			changed.Rating = domainsrs.RatingAgain
 		case 2:
@@ -1079,41 +1071,5 @@ func TestOperationPayloadMismatch(t *testing.T) {
 		if _, err = s.SubmitReview(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
 			t.Fatal(i, err)
 		}
-	}
-}
-
-func TestAllowEarlyRespectsDailyReviewLimit(t *testing.T) {
-	s := testService(t)
-	u, ctx := user(t, s), t.Context()
-	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyReviewLimit: new(1)})
-	check(t, err)
-	a, b, c := idFor(t, s, "eten"), idFor(t, s, "fiets"), idFor(t, s, "wagen")
-	for _, id := range []int64{a, b, c} {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
-		check(t, err)
-	}
-	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET consecutive_lapses=2 WHERE user_id=$1 AND word_id=$2`, u, c)
-	check(t, err)
-	now := s.now().AddDate(0, 1, 0)
-	s.now = func() time.Time { return now }
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: a, Rating: domainsrs.RatingAgain}); err != nil {
-		t.Fatal(err)
-	}
-	// Non-weak due card cannot bypass exhausted daily_review_limit using allow_early.
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: b, Rating: domainsrs.RatingGood, AllowEarly: true}); !errors.Is(err, domainstudy.ErrConflict) {
-		t.Fatalf("expected ErrConflict for non-weak card past daily limit, got %v", err)
-	}
-	// Same-day retest of an already reviewed card still succeeds.
-	if res, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: a, Rating: domainsrs.RatingGood}); err != nil || res.Reps != 3 {
-		t.Fatalf("same-day retest failed: %+v, err=%v", res, err)
-	}
-	// Weak card (consecutive_lapses >= 2) with allow_early still succeeds past daily limit.
-	if res, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: c, Rating: domainsrs.RatingGood, AllowEarly: true}); err != nil || res.Reps != 2 {
-		t.Fatalf("weak allow_early failed: %+v, err=%v", res, err)
-	}
-	var reviewed int
-	check(t, s.pool.QueryRow(ctx, `SELECT coalesce(sum(reviewed_count),0) FROM daily_checkins WHERE user_id=$1`, u).Scan(&reviewed))
-	if reviewed != 2 {
-		t.Fatalf("unexpected reviewed count: %d", reviewed)
 	}
 }

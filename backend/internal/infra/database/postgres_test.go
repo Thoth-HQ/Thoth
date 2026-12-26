@@ -92,7 +92,7 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes learning_targets practice_attempts user_mistakes schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
@@ -556,7 +556,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 9 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 10 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {
@@ -642,5 +642,22 @@ func TestPracticeMistakesMigration(t *testing.T) {
 				t.Fatal(query, err)
 			}
 		})
+	}
+
+	exec(`INSERT INTO user_progress(user_id,word_id,lapses,consecutive_lapses) VALUES (1,1,5,2);
+		INSERT INTO sprint_sessions(user_id,operation_key,total,correct,duration_ms) VALUES (1,'sprint',5,4,3000)`)
+	for range 2 {
+		apply("010_retire_mistakes_and_weak_words.sql")
+	}
+	err = pool.QueryRow(ctx, `SELECT
+		to_regclass('user_mistakes') IS NULL AND to_regclass('practice_attempts') IS NULL
+		AND to_regclass('learning_targets') IS NULL AND to_regclass('idx_progress_user_weak') IS NULL
+		AND NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema()
+			AND (table_name,column_name) IN (('user_progress','consecutive_lapses'),('user_deck_settings','daily_review_limit')))
+		AND (SELECT lapses=5 FROM user_progress WHERE user_id=1 AND word_id=1)
+		AND (SELECT duration_ms=3000 FROM sprint_sessions WHERE user_id=1 AND operation_key='sprint')
+		AND (SELECT count(*)=2 FROM user_favorite_examples WHERE user_id=1 AND target_forms='[]')`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("retirement or preserved study data", err)
 	}
 }

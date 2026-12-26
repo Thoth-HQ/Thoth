@@ -16,7 +16,6 @@ type progressStub struct {
 	rating    domainsrs.Rating
 	hadErrors bool
 	today     domainstudy.Checkin
-	caps      [][2]int
 	queue     domainstudy.ReviewQueueQuery
 }
 
@@ -68,7 +67,7 @@ func TestRejectInvalidWritesBeforePersistence(t *testing.T) {
 }
 
 func (p *progressStub) EnsureActiveDeck(context.Context, int64) (domainstudy.ActiveDeck, error) {
-	return domainstudy.ActiveDeck{ID: 1, DailyNewLimit: 1, DailyReviewLimit: 3}, nil
+	return domainstudy.ActiveDeck{ID: 1, DailyNewLimit: 1}, nil
 }
 
 func (p *progressStub) Today(context.Context, int64, string) (domainstudy.Checkin, error) {
@@ -79,9 +78,8 @@ func (p *progressStub) StreakDays(context.Context, int64, string) (int, error) {
 	return 2, nil
 }
 
-func (p *progressStub) CountHomeBounded(_ context.Context, _, _ int64, _ time.Time, learn, review int) (int, int, error) {
-	p.caps = append(p.caps, [2]int{learn, review})
-	return learn, review, nil
+func (p *progressStub) CountHomeBounded(_ context.Context, _, _ int64, _ time.Time, learn int) (int, int, error) {
+	return learn, 150, nil
 }
 
 func (p *progressStub) ReviewQueue(_ context.Context, q domainstudy.ReviewQueueQuery) ([]domainstudy.ReviewCandidate, error) {
@@ -89,12 +87,12 @@ func (p *progressStub) ReviewQueue(_ context.Context, q domainstudy.ReviewQueueQ
 	return nil, nil
 }
 
-func TestExhaustedQuotas(t *testing.T) {
+func TestExhaustedLearnQuotaStillShowsReviews(t *testing.T) {
 	p := &progressStub{today: domainstudy.Checkin{LearnedCount: 2, ReviewedCount: 3}}
 	s := New(nil, p, domainsrs.New(), time.UTC)
 	ctx := t.Context()
 	h, err := s.Home(ctx, 5)
-	if err != nil || len(p.caps) != 0 || !h.CheckedInToday || h.StreakDays != 2 || h.LearnRemaining != 0 || h.ReviewDue != 0 {
+	if err != nil || !h.CheckedInToday || h.StreakDays != 2 || h.LearnRemaining != 0 || h.ReviewDue != 150 {
 		t.Fatal(h, err)
 	}
 	learn, err := s.LearnSession(ctx, 5)
@@ -102,13 +100,8 @@ func TestExhaustedQuotas(t *testing.T) {
 		t.Fatal(learn, err)
 	}
 	review, err := s.ReviewSession(ctx, 5, nil)
-	if err != nil || review.Items == nil || len(review.Items) != 0 || p.queue.UserID != 5 || p.queue.Remaining != 0 || p.queue.DailyReviewLimit != 3 {
+	if err != nil || review.Items == nil || len(review.Items) != 0 || p.queue.UserID != 5 {
 		t.Fatal(review, p.queue, err)
-	}
-	p.today.ReviewedCount = 1
-	h, err = s.Home(ctx, 5)
-	if err != nil || len(p.caps) != 1 || p.caps[0] != [2]int{0, 2} || h.ReviewDue != 2 {
-		t.Fatal(h, p.caps, err)
 	}
 }
 
@@ -230,9 +223,9 @@ func TestReviewOptionsAndTiming(t *testing.T) {
 	for _, tc := range []struct {
 		mode        string
 		limit, want int
-	}{{"weak", 0, 3}, {"weak", 50, 50}, {"due", 2, 2}, {"due", 0, 0}} {
+	}{{"due", 2, 2}, {"due", 0, 0}} {
 		_, err := s.Review(ctx, 10, ReviewOptions{DeckID: new(int64(9)), Mode: tc.mode, Limit: tc.limit, Compact: true})
-		if err != nil || p.queue.Mode != tc.mode || p.queue.Limit != tc.want || p.queue.Remaining != 1 || !p.queue.Compact {
+		if err != nil || p.queue.Limit != tc.want || !p.queue.Compact {
 			t.Fatal(p.queue, err)
 		}
 	}
@@ -240,8 +233,8 @@ func TestReviewOptionsAndTiming(t *testing.T) {
 	if err != nil || p.op.StudySeconds != 2 || *p.op.DurationMS != 1500 {
 		t.Fatal(p.op, err)
 	}
-	_, err = s.SubmitReview(ctx, ReviewInput{UserID: 10, WordID: 7, Rating: domainsrs.RatingGood, AllowEarly: true, DurationMS: new(499)})
-	if err != nil || p.op.StudySeconds != 0 || *p.op.DurationMS != 499 || !p.op.AllowEarly {
+	_, err = s.SubmitReview(ctx, ReviewInput{UserID: 10, WordID: 7, Rating: domainsrs.RatingGood, DurationMS: new(499)})
+	if err != nil || p.op.StudySeconds != 0 || *p.op.DurationMS != 499 {
 		t.Fatal(p.op, err)
 	}
 }

@@ -3,14 +3,12 @@ import { DrillAudioButton, DrillPanel, DrillSession, missedWord, type DrillCardP
 import { useShortcuts } from '../components/StudySession'
 import { ArticlePill } from '../components/WordDetail'
 import { getArticleHint, sampleLocalArticleSprint } from '../session/articleRules'
-import { buildArticleAttempt, reportPracticeAttempt } from '../session/practice'
 import type { ArticlePracticeItem } from '../types/api'
 
 export function ArticleSprintPage({ userId }: { userId: number }) {
   return (
     <DrillSession<ArticlePracticeItem>
       userId={userId}
-      exerciseType="choice"
       title="de/het Sprint"
       countdownMs={30_000}
       continueLabel="Continue"
@@ -23,7 +21,6 @@ export function ArticleSprintPage({ userId }: { userId: number }) {
       getLemma={item => item.lemma}
       getAudioUrl={item => item.audio_word_url}
       renderMissedContent={missedWord}
-      onAttempt={({ item, ...attempt }) => reportPracticeAttempt(buildArticleAttempt(item, attempt))}
       Card={ArticleCard}
     />
   )
@@ -35,10 +32,7 @@ function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: Drill
 
   function pick(choice: 'de' | 'het') {
     const correct = choice === item.article
-    answer({
-      correct, hintUsed: false, revealed: false,
-      errorCode: correct ? undefined : 'wrong_article',
-    }, correct ? 'advance' : 'feedback')
+    answer(correct, correct ? 'advance' : 'feedback')
   }
 
   useShortcuts(inFeedback, {

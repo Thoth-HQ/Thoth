@@ -95,22 +95,22 @@ function candidate(id: number, sameDeck = false) {
   return { word, sameDeck }
 }
 
-it('prioritizes weak, seen, active deck and other verbs without replacement', () => {
+it('prioritizes seen, active deck and other verbs without replacement', () => {
   vi.mocked(getCachedActiveDeckId).mockReturnValue(8)
   vi.mocked(getAllCachedWords).mockReturnValue([
     candidate(1), candidate(2, true), candidate(3), candidate(4), candidate(5),
   ])
   vi.mocked(getCachedProgress).mockImplementation((_, id) => id < 3 ? undefined : {
-    word_id: id, status: id === 5 ? 'mastered' : 'learned', consecutive_lapses: id === 3 ? 1 : 2,
+    word_id: id, status: id === 5 ? 'mastered' : 'learned',
     reps: 3, lapses: 2, is_favorite: false, due_at: null, sync_seq: 1, updated_at: '',
   })
   const items = sampleLocalVerbPractice(7)!
   expect(getAllCachedWords).toHaveBeenCalledWith(7, 8)
   expect(getCachedProgress).toHaveBeenCalledWith(7, 4)
-  expect(items[0]).toMatchObject({ word_id: 4, lemma: 'wagen', en: 'to risk', audio_word_url: null })
-  expect(items.slice(1, 3).map(i => i.word_id).sort()).toEqual([3, 5])
+  expect(items.find(item => item.word_id === 4)).toMatchObject({ word_id: 4, lemma: 'wagen', en: 'to risk', audio_word_url: null })
+  expect(items.slice(0, 3).map(i => i.word_id).sort()).toEqual([3, 4, 5])
   expect(items.slice(3).map(i => i.word_id)).toEqual([2, 1])
-  expect(sampleLocalVerbPractice(7, 1)?.[0].word_id).toBe(4)
+  expect([3, 4, 5]).toContain(sampleLocalVerbPractice(7, 1)?.[0].word_id)
 })
 
 it('finds a complete verb beyond the first 250 active deck words', () => {

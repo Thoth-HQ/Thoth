@@ -136,7 +136,7 @@ test('learn three-stage graduation persists across reload', async ({ page }) => 
   errors.assertClean()
 })
 
-test('review FSRS submission completes and persists across reload', async ({ page }) => {
+test('a due word is reviewable after 150 reviews and stays complete across reload', async ({ page }) => {
   const email = process.env.E2E_REVIEW_EMAIL
   const password = process.env.E2E_REVIEW_PASSWORD
   expect(email, 'E2E_REVIEW_EMAIL must be set').toBeTruthy()
@@ -145,7 +145,9 @@ test('review FSRS submission completes and persists across reload', async ({ pag
   await page.setViewportSize({ width: 402, height: 874 })
   const errors = watchErrors(page)
 
+  const home = page.waitForResponse(res => res.url().endsWith('/api/home') && res.ok())
   await signInViaUI(page, email!, password!)
+  expect(await (await home).json()).toMatchObject({ today_reviewed: 150, review_due: 1 })
   await expect(page.getByRole('button', { name: /Review\s*1/ })).toBeVisible()
   await page.getByRole('button', { name: /Review\s*1/ }).click()
   await expect(page).toHaveURL(/\/review$/)
@@ -244,7 +246,19 @@ test('verb practice saves three correct answers and retries the exact missed car
   errors.assertClean()
 })
 
-test('mistake two-step clearing, dismiss, and separable-verb cloze flow', async ({ page }) => {
+async function finishDrill(page: Page, total: number, correct: number) {
+  const finish = page.waitForResponse(res =>
+    res.request().method() === 'POST' && res.url().endsWith('/api/practice/sprint/finish'))
+  await page.getByRole('button', { name: 'Finish' }).click()
+  const response = await finish
+  expect(response.status()).toBe(200)
+  expect(response.request().headers()['idempotency-key']).toBeTruthy()
+  expect(response.request().postDataJSON()).toEqual({ total, correct, duration_ms: expect.any(Number) })
+  expect(await response.json()).toMatchObject({ recorded: true, already_recorded: false })
+  await expect(page.getByRole('heading', { name: `${correct} / ${total}` })).toBeVisible()
+}
+
+test('separable-verb cloze records a completed round from a saved sentence', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
   const errors = watchErrors(page, { strictAudio: true })
   const silence = Buffer.from(createSilentWavDataUrl(100).split(',')[1], 'base64')
@@ -279,65 +293,13 @@ test('mistake two-step clearing, dismiss, and separable-verb cloze flow', async 
   await expect(page.getByLabel('Verb particle')).toBeVisible()
   await page.getByLabel('Verb stem').fill('bel')
   await page.getByLabel('Verb particle').fill('op')
-  const clozeAttempt = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
   await page.getByRole('button', { name: 'Check' }).click()
-  await clozeAttempt
   await expect(page.getByText('Correct', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Finish' }).click()
-  await expect(page.getByRole('heading', { name: '1 / 1' })).toBeVisible()
-
-  // Seed one active mistake via the verb drill, then verify clearing and dismiss on MistakesPage.
-  const forms: Record<string, Record<string, string>> = {
-    eten: { Present: 'eet', 'Past sg.': 'at', 'Past pl.': 'aten', Participle: 'gegeten' },
-    leven: { Present: 'leeft', 'Past sg.': 'leefde', 'Past pl.': 'leefden', Participle: 'geleefd' },
-    wagen: { Present: 'waagt', 'Past sg.': 'waagde', 'Past pl.': 'waagden', Participle: 'gewaagd' },
-    opbellen: { Present: 'belt op', 'Past sg.': 'belde op', 'Past pl.': 'belden op', Participle: 'opgebeld' },
-  }
-  await page.goto('/practice/verbs')
-  await expect(page.getByText('1 / 4', { exact: true })).toBeVisible()
-  const verbAttempt = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
-  await page.getByRole('button', { name: 'Show answer' }).click()
-  const verbRes = await verbAttempt
-  expect(await verbRes.json()).toMatchObject({ mistake_state: 'open' })
-
-  await page.goto('/practice')
-  const mistakesCard = page.getByRole('link', { name: /Mistakes\s*1\s*Start/i })
-  await expect(mistakesCard).toBeVisible()
-  await mistakesCard.click()
-  await expect(page).toHaveURL('/practice/mistakes')
-
-  for (const vp of [{ width: 375, height: 812 }, { width: 402, height: 874 }, { width: 1280, height: 800 }]) {
-    await page.setViewportSize(vp)
-    const overflow = await page.getByRole('main').evaluate(main => Math.max(
-      document.documentElement.scrollWidth - window.innerWidth,
-      main.scrollWidth - main.clientWidth,
-    ))
-    expect(overflow, `/practice/mistakes at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(0)
-  }
-  await page.setViewportSize({ width: 402, height: 874 })
-
-  const mistakeLemma = (await page.getByRole('heading', { level: 1 }).innerText()).trim()
-  const mistakeTense = (await page.getByText(/^(Present|Past sg\.|Past pl\.|Participle)$/).innerText()).trim()
-  const expectedForm = forms[mistakeLemma]?.[mistakeTense]
-  expect(expectedForm, `unexpected mistake form for ${mistakeLemma} (${mistakeTense})`).toBeTruthy()
-  await page.getByRole('textbox', { name: 'Conjugate ' + mistakeLemma }).fill(expectedForm)
-  const clearingRes = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
-  await page.getByRole('button', { name: 'Check' }).click()
-  expect(await (await clearingRes).json()).toMatchObject({ mistake_state: 'clearing' })
-  await expect(page.getByText('Cleared once', { exact: true })).toBeVisible()
-
-  const dismissRes = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/mistakes/dismiss') && res.status() === 200)
-  await page.getByRole('button', { name: 'Dismiss' }).click()
-  await dismissRes
-  await expect(page.getByRole('heading', { name: 'Mistakes cleared' })).toBeVisible()
-
-  await page.getByRole('link', { name: 'Back to Practice' }).click()
-  await expect(page).toHaveURL('/practice')
-  await expect(page.getByRole('link', { name: /Mistakes/i })).toBeHidden()
+  await finishDrill(page, 1, 1)
   errors.assertClean()
 })
 
-test('grammar word order resolves via transfer sentence and keeps FSRS isolated', async ({ page }) => {
+test('grammar word order records duration and keeps FSRS isolated', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 })
   const errors = watchErrors(page)
 
@@ -364,25 +326,14 @@ test('grammar word order resolves via transfer sentence and keeps FSRS isolated'
   for (const token of ['ik', 'ga', 'naar', 'Amsterdam']) {
     await bank.getByRole('button', { name: token, exact: true }).click()
   }
-  const missReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
   await page.getByRole('button', { name: 'Check' }).click()
-  const missRes = await missReq
-  expect(missRes.request().postDataJSON()).not.toHaveProperty('word_id')
-  expect(await missRes.json()).toMatchObject({ mistake_state: 'open' })
   await expect(page.getByText('Verb stays in second position', { exact: true })).toBeVisible()
 
-  await page.goto('/practice')
-  await page.getByRole('link', { name: /Mistakes\s*1\s*Start/i }).click()
-  await expect(page).toHaveURL('/practice/mistakes')
-  await expect(page.getByText('Vanavond', { exact: true })).toBeVisible()
-  const transferBank = page.getByRole('group', { name: 'Available words' })
-  for (const token of ['eten', 'we', 'thuis']) {
-    await transferBank.getByRole('button', { name: token, exact: true }).click()
+  for (let i = 1; i < 10; i++) {
+    await page.getByRole('button', { name: 'Next' }).click()
+    await page.getByRole('button', { name: 'Show answer' }).click()
   }
-  const resolveReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
-  await page.getByRole('button', { name: 'Check' }).click()
-  expect(await (await resolveReq).json()).toMatchObject({ mistake_state: 'resolved' })
-  await expect(page.getByText('Resolved', { exact: true })).toBeVisible()
+  await finishDrill(page, 10, 0)
 
   await page.goto('/practice/grammar/separable')
   await expect(page.getByText('Ik', { exact: true })).toBeVisible()
@@ -390,9 +341,7 @@ test('grammar word order resolves via transfer sentence and keeps FSRS isolated'
   for (const token of ['bel', 'je', 'morgen', 'op']) {
     await sepBank.getByRole('button', { name: token, exact: true }).click()
   }
-  const sepReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/practice/attempts') && res.status() === 200)
   await page.getByRole('button', { name: 'Check' }).click()
-  expect((await sepReq).status()).toBe(200)
   await expect(page.getByText('Correct', { exact: true })).toBeVisible()
   await expect(page.getByText('Ik bel je morgen op.', { exact: true })).toBeVisible()
 
@@ -518,7 +467,6 @@ test('Try Demo one-click login, golden state, responsive layout, and reset', asy
   await assertNoOverflow('/ after Try Demo at 402x874')
 
   await page.goto('/practice')
-  await expect(page.getByRole('link', { name: /Mistakes/ })).toBeVisible()
   await assertNoOverflow('/practice at 402x874')
 
   for (const viewport of viewports) {

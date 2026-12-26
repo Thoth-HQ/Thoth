@@ -14,7 +14,6 @@ import type { DeckSettingsPatch, DeckSummary, ReviewBatchSize, StatsResult, User
 const batches: readonly [ReviewBatchSize, string][] = [[0, 'All'], [10, '10'], [20, '20'], [50, '50']]
 const limits = [
   ['daily_new_limit', 'Daily new', 5, 100],
-  ['daily_review_limit', 'Daily review', 10, 300],
 ] as const
 const weekLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 

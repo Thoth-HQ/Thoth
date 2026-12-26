@@ -62,29 +62,16 @@ export default function () {
       tags: { route: routeTag },
     });
   } else if (roll < 0.70) {
-    routeTag = 'practice_attempts';
-    const key = `cap-att-${__VU}-${__ITER}-${Date.now()}`;
-    const isCorrect = (__ITER % 2) === 0;
-    const body = JSON.stringify({
-      target_kind: 'word',
-      target_key: word.target_key,
-      word_id: word.word_id,
-      skill: 'article',
-      exercise_type: 'choice',
-      prompt_hash: `cap-p-${(__ITER % 4)}-${word.word_id}`,
-      correct: isCorrect,
-      hint_used: false,
-      error_code: isCorrect ? '' : 'wrong_article',
-      duration_ms: 1100,
-      sample_prompt: { lemma: word.lemma },
-    });
-    res = http.post(`${BASE_URL}/api/practice/attempts`, body, {
+    routeTag = 'sprint_finish';
+    const key = `cap-sprint-${__VU}-${__ITER}-${Date.now()}`;
+    const body = JSON.stringify({ total: 10, correct: 8, duration_ms: 1100 });
+    res = http.post(`${BASE_URL}/api/practice/sprint/finish`, body, {
       headers: Object.assign({}, headers, { 'Idempotency-Key': key }),
       tags: { route: routeTag },
     });
   } else if (roll < 0.80) {
-    routeTag = 'practice_mistakes';
-    res = http.get(`${BASE_URL}/api/practice/mistakes?limit=10`, { headers, tags: { route: routeTag } });
+    routeTag = 'practice_articles';
+    res = http.get(`${BASE_URL}/api/practice/articles?limit=10`, { headers, tags: { route: routeTag } });
   } else if (roll < 0.90) {
     routeTag = 'corpus_search';
     const q = (__ITER % 2 === 0)

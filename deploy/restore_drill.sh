@@ -124,7 +124,8 @@ required_tables=(
     schema_migrations users decks words deck_words user_deck_settings
     user_progress review_logs daily_checkins dict_entries dict_forms
     corpus_sentences user_captures capture_words
-    learning_targets practice_attempts user_mistakes
+    study_operations user_preferences user_word_notes user_favorite_examples
+    sprint_sessions capture_daily_usage capture_commit_operations capture_pending_deletes
 )
 for tbl in "${required_tables[@]}"; do
     exists="$(psql_query "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '$tbl')")"
@@ -154,9 +155,6 @@ cnt_daily_checkins="$(count_table daily_checkins)"
 cnt_dict_entries="$(count_table dict_entries)"
 cnt_corpus_sentences="$(count_table corpus_sentences)"
 cnt_user_captures="$(count_table user_captures)"
-cnt_learning_targets="$(count_table learning_targets)"
-cnt_practice_attempts="$(count_table practice_attempts)"
-cnt_user_mistakes="$(count_table user_mistakes)"
 
 (( cnt_users >= MIN_USERS )) || { echo "users count $cnt_users is below minimum $MIN_USERS" >&2; exit 1; }
 (( cnt_words >= MIN_WORDS )) || { echo "words count $cnt_words is below minimum $MIN_WORDS" >&2; exit 1; }
@@ -243,9 +241,6 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
         --argjson dict_entries "$cnt_dict_entries" \
         --argjson corpus_sentences "$cnt_corpus_sentences" \
         --argjson user_captures "$cnt_user_captures" \
-        --argjson learning_targets "$cnt_learning_targets" \
-        --argjson practice_attempts "$cnt_practice_attempts" \
-        --argjson user_mistakes "$cnt_user_mistakes" \
         '{
             status: $status,
             dump_file: $dump_file,
@@ -272,10 +267,7 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
                 daily_checkins: $daily_checkins,
                 dict_entries: $dict_entries,
                 corpus_sentences: $corpus_sentences,
-                user_captures: $user_captures,
-                learning_targets: $learning_targets,
-                practice_attempts: $practice_attempts,
-                user_mistakes: $user_mistakes
+                user_captures: $user_captures
             }
         }'
 else
@@ -290,6 +282,5 @@ Counts:
   users=$cnt_users  decks=$cnt_decks  words=$cnt_words  deck_words=$cnt_deck_words
   user_progress=$cnt_user_progress  review_logs=$cnt_review_logs  daily_checkins=$cnt_daily_checkins
   dict_entries=$cnt_dict_entries  corpus_sentences=$cnt_corpus_sentences  user_captures=$cnt_user_captures
-  learning_targets=$cnt_learning_targets  practice_attempts=$cnt_practice_attempts  user_mistakes=$cnt_user_mistakes
 EOF
 fi

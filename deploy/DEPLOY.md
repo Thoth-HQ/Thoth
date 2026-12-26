@@ -194,7 +194,9 @@ deploy/restore_drill.sh --dump data/backups/thoth_YYYYMMDD_HHMMSS.dump --min-use
 deploy/restore_drill.sh --json --metrics-dir data/metrics
 ```
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (24 business tables + `schema_migrations` across migrations `001`–`009`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 33 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
+
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (21 business tables + `schema_migrations` across migrations `001`–`010`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 28 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 

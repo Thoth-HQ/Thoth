@@ -33,12 +33,7 @@ it('assembles, removes, clears, hints, and checks token order sentences', () => 
   fireEvent.click(bank.getByRole('button', { name: 'Amsterdam' }))
   fireEvent.click(screen.getByRole('button', { name: 'Check' }))
 
-  expect(onSubmit).toHaveBeenCalledWith({
-    correct: true,
-    hintUsed: true,
-    revealed: false,
-    errorCode: undefined,
-  })
+  expect(onSubmit).toHaveBeenCalledWith(true)
   expect(screen.getByText('Correct')).toBeVisible()
   expect(screen.getByText('Morgen ga ik naar Amsterdam.')).toBeVisible()
 })
@@ -54,12 +49,7 @@ it('shows specific diagnostic feedback on wrong order and handles Show answer', 
   }
   fireEvent.click(screen.getByRole('button', { name: 'Check' }))
 
-  expect(onSubmit).toHaveBeenCalledWith({
-    correct: false,
-    hintUsed: false,
-    revealed: false,
-    errorCode: 'v2_order',
-  })
+  expect(onSubmit).toHaveBeenCalledWith(false)
   expect(screen.getByText('Missed')).toBeVisible()
   expect(screen.getByText('Verb stays in second position')).toBeVisible()
   expect(screen.getByText('Morgen ik ga naar Amsterdam.')).toBeVisible()
@@ -68,11 +58,6 @@ it('shows specific diagnostic feedback on wrong order and handles Show answer', 
   const onReveal = vi.fn()
   render(<DrillTokenOrderForm item={item} onSubmit={onReveal} />)
   fireEvent.click(screen.getByRole('button', { name: 'Show answer' }))
-  expect(onReveal).toHaveBeenCalledWith({
-    correct: false,
-    hintUsed: false,
-    revealed: true,
-    errorCode: 'v2_order',
-  })
+  expect(onReveal).toHaveBeenCalledWith(false)
   expect(screen.getByText('Morgen ga ik naar Amsterdam.')).toBeVisible()
 })

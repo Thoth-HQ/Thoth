@@ -115,7 +115,6 @@ def main() -> int:
     ap.add_argument("--victim-deck-id", type=int, required=True)
     ap.add_argument("--victim-capture-id", type=int, required=True)
     ap.add_argument("--victim-word-id", type=int, required=True)
-    ap.add_argument("--victim-target-key", required=True)
     ap.add_argument("--victim-email", default="bench003@example.invalid")
     ap.add_argument("--output-json", required=True)
     args = ap.parse_args()
@@ -342,7 +341,7 @@ def main() -> int:
     # Oversized JSON, strict JSON unknown field, oversized upload, PNG decompression bomb.
     huge_json = b'{"x":"' + (b"a" * (1536 * 1024)) + b'"}'
     s_big_json = http_req(
-        args.caddy_url, "POST", "/api/practice/attempts", huge_json,
+        args.caddy_url, "POST", "/api/practice/sprint/finish", huge_json,
         {**att_hdr, "Idempotency-Key": "probe-big-json"},
     )[0]
     s_unk = http_req(
@@ -370,26 +369,14 @@ def main() -> int:
 
     # Idempotency key payload tampering.
     tamper_key = f"probe-tamper-{int(time.time())}"
-    base_payload = {
-        "target_kind": "word",
-        "target_key": args.victim_target_key,
-        "word_id": args.victim_word_id,
-        "skill": "article",
-        "exercise_type": "choice",
-        "prompt_hash": "probe-tamper-hash",
-        "correct": True,
-        "hint_used": False,
-        "error_code": "",
-        "duration_ms": 500,
-        "sample_prompt": {"lemma": "eten"},
-    }
+    base_payload = {"total": 10, "correct": 8, "duration_ms": 500}
     s_orig = http_req(
-        args.caddy_url, "POST", "/api/practice/attempts", json.dumps(base_payload).encode(),
+        args.caddy_url, "POST", "/api/practice/sprint/finish", json.dumps(base_payload).encode(),
         {**att_hdr, "Idempotency-Key": tamper_key},
     )[0]
-    tampered = dict(base_payload, correct=False, error_code="wrong_article")
+    tampered = dict(base_payload, correct=7)
     s_tamp = http_req(
-        args.caddy_url, "POST", "/api/practice/attempts", json.dumps(tampered).encode(),
+        args.caddy_url, "POST", "/api/practice/sprint/finish", json.dumps(tampered).encode(),
         {**att_hdr, "Idempotency-Key": tamper_key},
     )[0]
     tamper_ok = (s_orig == 200 and s_tamp == 409)
