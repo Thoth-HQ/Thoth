@@ -11,13 +11,12 @@ function positiveInt(raw: string | null): number | undefined {
 }
 
 function parseSource(raw: string | null): ClozeSource {
-  return raw === 'sentences' || raw === 'captures' ? raw : 'all'
+  return raw === 'sentences' ? raw : 'all'
 }
 
 function backTarget(from: string | null): [string, string] {
   switch (from) {
     case 'library-sentences': return ['/library?view=sentences', 'Back to Sentences']
-    case 'library-captures': return ['/library?view=captures', 'Back to Captures']
     case 'library': return ['/library', 'Back to Library']
     default: return ['/practice', 'Back to Practice']
   }
@@ -27,7 +26,6 @@ export function ClozePage({ userId }: { userId: number }) {
   const [params] = useSearchParams()
   const source = parseSource(params.get('source'))
   const sentenceId = positiveInt(params.get('sentence_id'))
-  const captureId = positiveInt(params.get('capture_id'))
   const wordId = positiveInt(params.get('word_id'))
   const [backTo, backLabel] = backTarget(params.get('from'))
 
@@ -35,7 +33,6 @@ export function ClozePage({ userId }: { userId: number }) {
     source,
     limit: 10,
     sentence_id: sentenceId,
-    capture_id: captureId,
     word_id: wordId,
   }
 
@@ -59,6 +56,8 @@ export function ClozePage({ userId }: { userId: number }) {
       getWordId={item => item.word_id}
       getLemma={item => item.lemma}
       getAudioUrl={item => item.audio_url}
+      getAudioText={() => null}
+      getMissedAudioText={item => item.nl}
       renderMissedContent={item => (
         <>
           <p lang="nl" className="text-sm font-semibold text-[var(--ink)]">{item.nl}</p>

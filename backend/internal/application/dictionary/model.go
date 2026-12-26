@@ -3,6 +3,7 @@ package applicationdictionary
 import "context"
 
 type AudioStore interface {
+	AudioExists(audioURL string) bool
 	Cached(filename string) bool
 	Write(filename string, data []byte) error
 }

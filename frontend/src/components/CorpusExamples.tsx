@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { audioPlayer } from '../audio/player'
 import { toggleSavedSentence, useSavedSentenceId } from '../session/extrasStore'
 import type { CorpusRegister, CorpusSentence } from '../types/api'
+import { AudioStatus } from './AudioStatus'
 import { TokenizedSentence, type Lookup } from './ExampleSentence'
 import { Icon } from './Icons'
 
@@ -137,7 +139,7 @@ function CorpusRow({ item, wordId, onLookup }: {
   }
 
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 py-3">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2 py-3 [&_[role=status]]:col-span-full">
       <div className="min-w-0 break-words">
         <TokenizedSentence nl={item.nl} targetForms={item.highlights} onLookup={onLookup} className="text-base leading-7" />
         <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
@@ -148,6 +150,11 @@ function CorpusRow({ item, wordId, onLookup }: {
         )}
         {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">Could not save. Try again.</p>}
       </div>
+      <button type="button" aria-label="Play example"
+        onClick={() => void audioPlayer.play(null, { text: item.nl })}
+        className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-muted)]">
+        <Icon name="sound" size={18} />
+      </button>
       <button type="button"
         aria-label={savedId ? 'Remove saved sentence' : 'Save sentence'}
         aria-pressed={!!savedId}
@@ -157,6 +164,7 @@ function CorpusRow({ item, wordId, onLookup }: {
           (savedId ? 'text-[var(--accent-noun)] [&_svg]:fill-[var(--accent-noun)]' : 'text-[var(--ink-muted)]')}>
         <Icon name="bookmark" size={18} />
       </button>
+      <AudioStatus text={item.nl} />
     </li>
   )
 }

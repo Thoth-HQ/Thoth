@@ -20,7 +20,7 @@ func TestDemoGuardAndBlockDemo(t *testing.T) {
 	})))
 
 	// Normal user passes through untouched.
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures/enhance", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey{}, int64(7)))
 	w := httptest.NewRecorder()
 	guarded.ServeHTTP(w, req)
@@ -29,7 +29,7 @@ func TestDemoGuardAndBlockDemo(t *testing.T) {
 	}
 
 	// Demo user is marked, activity touched, and blocked on BlockDemo routes.
-	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/captures/enhance", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey{}, int64(42)))
 	w = httptest.NewRecorder()
 	guarded.ServeHTTP(w, req)

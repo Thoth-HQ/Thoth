@@ -20,7 +20,7 @@ chmod 600 .env
 - `LOG_LEVEL` supports `debug`, `info` (default), `warn`, and `error`. `LOG_FORMAT` supports `json` (default) and `text`. Logs write to stdout. Every HTTP request receives a 24-hex-character `request_id` returned via `X-Request-Id`. 5xx errors log `error_kind` and available `sqlstate`. `client_ip` on 401/403/429 and rate-limit events stays in VPS logs only. Successful health checks and raw request errors log at `debug`.
 - Keep `ALLOW_REGISTRATION=false` for closed registration. Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the initial admin account (startup never overwrites an existing password).
 - Set `DOMAIN` to the bare hostname without scheme or path. Optionally configure `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (online lookup TTS is disabled when omitted).
-- Optional cloud Vision enhancement uses `VISION_API_KEY` (disabled when empty), with optional `VISION_BASE_URL` and `VISION_MODEL`. `CAPTURE_DAILY_LIMIT` defaults to 20 (deducted before the upstream call; failed calls are not refunded). `CAPTURE_MAX_PER_USER` caps stored captures per account (default 500, range 1–10000).
+- Optional cloud Vision enhancement uses `VISION_API_KEY` (disabled when empty), with optional `VISION_BASE_URL` and `VISION_MODEL`. `CAPTURE_DAILY_LIMIT` defaults to 20 (deducted before the upstream call; failed calls are not refunded). Capture photos and history are stored locally in the browser for 7 days and are never persisted on the server.
 - Inside Compose, the backend sets `TRUST_CADDY=true` to read only the `X-Real-IP` header set by Caddy. Never expose the backend port directly to the public internet. Keep `TRUST_CADDY` disabled when running standalone directly facing clients.
 
 ## 3. Initial Deployment
@@ -28,11 +28,11 @@ chmod 600 .env
 `thoth-backend` runs as non-root `10001:10001` with `read_only: true` (`/tmp` mounted as `tmpfs`), `cap_drop: [ALL]`, and `no-new-privileges:true`; `thoth-caddy` also enforces `no-new-privileges:true`. Ensure writable bind mounts are owned by `10001:10001` before starting (use a temporary container if host `sudo` is unavailable):
 
 ```bash
-mkdir -p data/pgdata data/audio/lookup data/backups data/captures data/packs
-chown -R 10001:10001 data/captures data/audio/lookup && chmod 0700 data/captures && chmod 0755 data/audio/lookup
+mkdir -p data/pgdata data/audio/lookup data/backups data/packs
+chown -R 10001:10001 data/audio/lookup && chmod 0755 data/audio/lookup
 # Or via a temporary container without host sudo:
-# docker run --rm --user 0:0 -v "$PWD/data/captures:/data/captures" -v "$PWD/data/audio:/data/audio" alpine:3.24 \
-#   sh -ec 'mkdir -p /data/audio/lookup && chmod 0700 /data/captures && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/captures /data/audio/lookup'
+# docker run --rm --user 0:0 -v "$PWD/data/audio:/data/audio" alpine:3.24 \
+#   sh -ec 'mkdir -p /data/audio/lookup && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/audio/lookup'
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
@@ -116,9 +116,9 @@ Example daily cron at 03:15 host time (for `/opt/thoth`):
 15 3 * * * /opt/thoth/deploy/backup.sh
 ```
 
-When `data/captures/` is non-empty, the script also creates a matching `thoth_captures_YYYYMMDD_HHMMSS.tar.gz` (root `captures/`), verified via `tar -tzf`, with the same retention window. Database dump and file archiving are not mutually atomic; pause writes for strict cross-store consistency. Store both archives, `data/audio/`, and `.env` encrypted offsite and test restores periodically in isolation.
+Store database dumps, `data/audio/`, and `.env` encrypted offsite and test restores periodically in isolation.
 
-**Restoring replaces the target database and captures directory.** Verify the dump, matching software/migration version, and audio assets, pause writes, and place the dump outside pruned directories. The following procedure stops `thoth-backend`, takes a pre-restore backup, restores into a clean `${POSTGRES_DB}_restore` database in a single transaction, swaps database names atomically, and restores captures:
+**Restoring replaces the target database.** Verify the dump, matching software/migration version, and audio assets, pause writes, and place the dump outside pruned directories. The following procedure stops `thoth-backend`, takes a pre-restore backup, restores into a clean `${POSTGRES_DB}_restore` database in a single transaction, and swaps database names atomically:
 
 ```bash
 (
@@ -145,21 +145,6 @@ ALTER DATABASE :"target" RENAME TO :"prev";
 ALTER DATABASE :"restore" RENAME TO :"target";
 SQL
   ' < "$DUMP"
-  ARCHIVE="${DUMP%/*}/thoth_captures_${DUMP##*/thoth_}"
-  ARCHIVE="${ARCHIVE%.dump}.tar.gz"
-  restore=$(mktemp -d data/restore.XXXXXXXX)
-  if [[ -f "$ARCHIVE" ]]; then
-    tar -tzf "$ARCHIVE" >/dev/null
-    tar -xzf "$ARCHIVE" -C "$restore" --no-same-owner
-  else
-    test "$("${compose[@]}" exec -T thoth-db sh -c 'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM user_captures"')" = 0
-    mkdir "$restore/captures"
-  fi
-  test -d "$restore/captures"
-  if [[ -d data/captures ]]; then mv data/captures "$restore/previous"; fi
-  mv "$restore/captures" data/captures
-  docker run --rm --user 0:0 -v "$PWD/data/captures:/data/captures" alpine:3.24 \
-    sh -ec 'chmod 0700 /data/captures && chown -R 10001:10001 /data/captures'
 )
 ```
 
@@ -169,7 +154,7 @@ SQL
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate thoth-backend
 ```
 
-Re-run Section 4 checks after recovery, then drop `${POSTGRES_DB}_prev` and prune `data/restore.*/previous`.
+Re-run Section 4 checks after recovery, then drop `${POSTGRES_DB}_prev`.
 
 ### 5.1 Public Deck Packs
 
@@ -183,7 +168,7 @@ Verify `manifest.json` `deck_id` and `content_version` entries match the target 
 
 ### 5.2 Offsite Encrypted Backups (Optional)
 
-Setting `BACKUP_OFFSITE_REMOTE` (e.g., an `rclone` `crypt` remote such as `thoth-crypt:backups` backed by Cloudflare R2 or Backblaze B2) uploads verified `.dump` and `.tar.gz` archives automatically and prunes expired remote files matching `thoth_*.dump` / `thoth_captures_*.tar.gz` after `BACKUP_OFFSITE_KEEP_DAYS` (defaults to `KEEP_DAYS`). Set `RCLONE_CONFIG` if using a custom config path. When `METRICS_DIR` is enabled, `thoth_backup.prom` also emits `thoth_backup_offsite_last_success_timestamp_seconds` and `thoth_backup_offsite_duration_seconds`.
+Setting `BACKUP_OFFSITE_REMOTE` (e.g., an `rclone` `crypt` remote such as `thoth-crypt:backups` backed by Cloudflare R2 or Backblaze B2) uploads verified `.dump` archives automatically and prunes expired remote files matching `thoth_*.dump` after `BACKUP_OFFSITE_KEEP_DAYS` (defaults to `KEEP_DAYS`). Set `RCLONE_CONFIG` if using a custom config path. When `METRICS_DIR` is enabled, `thoth_backup.prom` also emits `thoth_backup_offsite_last_success_timestamp_seconds` and `thoth_backup_offsite_duration_seconds`.
 
 ### 5.3 Isolated Restore Drill & RTO Verification
 
@@ -196,11 +181,21 @@ deploy/restore_drill.sh --json --metrics-dir data/metrics
 
 Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (21 business tables + `schema_migrations` across migrations `001`–`011`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 28 validated FKs on full schema), and row-count checks. If a matching `thoth_captures_*.tar.gz` exists, it verifies every non-empty `user_captures.image_path` file (pass `--allow-missing-captures` to override). With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`012`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 
-Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/captures` and `data/audio/lookup` are owned by `10001:10001`.
+Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/audio/lookup` is owned by `10001:10001`.
+
+### Migration 012 and device-local capture history
+
+Back up the database (and any legacy `data/captures/` directory if you want to retain historical exports) before upgrading to migration `012`. Migration `012` permanently drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures` while retaining `capture_daily_usage`. To roll back, restore the pre-upgrade dump (and legacy `data/captures/` archive if needed) with the matching backend version.
+
+Remove obsolete `CAPTURES_DIR` and `CAPTURE_MAX_PER_USER` entries from `.env`, reload the PWA to fetch the local-storage capture client, and delete the unused host `data/captures/` directory manually once you confirm the upgrade is healthy:
+
+```bash
+rm -rf data/captures
+```
 
 ### Migration 011 and study clients
 
@@ -223,7 +218,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml pull &&
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --no-build
 ```
 
-Preserve `data/pgdata/`, `data/audio/`, `data/captures/`, `data/packs/`, and the Caddy certificate volume. Keep `-f deploy/docker-compose.proxy.yml` when using a shared host proxy. Repeat Section 4 verification after upgrading.
+Preserve `data/pgdata/`, `data/audio/`, `data/packs/`, and the Caddy certificate volume. Keep `-f deploy/docker-compose.proxy.yml` when using a shared host proxy. Repeat Section 4 verification after upgrading.
 
 ## 7. CI/CD Build & Automated Deployment
 
@@ -274,7 +269,7 @@ ssh-copy-id -i ~/.ssh/thoth_deploy.pub -p "${DEPLOY_PORT:-22}" \
 
 1. Snapshots current `THOTH_BACKEND_IMAGE` and `THOTH_WEB_IMAGE` from `.env`.
 2. Pulls target images via inline environment variables (preserving `.env` if pull fails).
-3. Ensures `data/captures` (`0700`) and `data/audio/lookup` (`0755`) ownership is `10001:10001`.
+3. Ensures `data/audio/lookup` (`0755`) ownership is `10001:10001`.
 4. Atomically updates `.env` image tags and runs `up -d --no-build`.
 5. Polls `DEPLOY_HEALTH_URL` every 2 s (up to 30 attempts) requiring `status == "ok"` and `db == "ok"`.
 

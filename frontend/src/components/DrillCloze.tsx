@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { audioPlayer } from '../audio/player'
 import { checkClozeAnswers, sliceClozeSegments, type ClozeCheckResult } from '../session/cloze'
 import { formatErrorDiagnostic } from '../session/practice'
 import { buildSpellingHint, maxSpellingHints } from '../session/spelling'
@@ -127,11 +128,9 @@ export function DrillClozeForm({
             </div>
           )}
           {en && <p lang="en" className="text-base text-[var(--ink-muted)] wrap-anywhere">{en}</p>}
-          {audioUrl && (
-            <div className="flex flex-wrap items-center gap-3">
-              <DrillAudioButton url={audioUrl} lemma={lemma} replay={replay} />
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <DrillAudioButton url={audioUrl} text={nl} lemma={lemma} replay={() => void audioPlayer.play(audioUrl, { text: nl })} />
+          </div>
           {starError}
         </div>
       </DrillPanel>

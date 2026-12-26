@@ -15,7 +15,7 @@ E2E_BACKEND_URL="http://127.0.0.1:${E2E_BACKEND_PORT}"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/thoth-e2e.XXXXXX")"
 BIN="$TMP_DIR/thoth-server"
-mkdir -p "$TMP_DIR/packs" "$TMP_DIR/audio" "$TMP_DIR/captures"
+mkdir -p "$TMP_DIR/packs" "$TMP_DIR/audio"
 
 BACKEND_PID=""
 PREVIEW_PID=""
@@ -51,7 +51,6 @@ fi
   DEMO_USER_EMAIL="${DEMO_USER_EMAIL:-e2e-demo@example.invalid}" \
   PACKS_DIR="$TMP_DIR/packs" \
   AUDIO_DIR="$TMP_DIR/audio" \
-  CAPTURES_DIR="$TMP_DIR/captures" \
   exec "$BIN"
 ) > "$TMP_DIR/backend.log" 2>&1 &
 BACKEND_PID=$!

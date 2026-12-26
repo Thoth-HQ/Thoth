@@ -1,3 +1,4 @@
+import { clearUserCaptures } from '../session/captureStore'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getStats, resetDemo, updateDeckSettings } from '../api/client'
@@ -274,6 +275,7 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
     setResetError('')
     try {
       await resetDemo()
+      await clearUserCaptures(user.id).catch(() => {})
       invalidateLearnSession()
       void clearUserPackData(user.id)
       retry()

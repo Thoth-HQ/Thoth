@@ -29,9 +29,9 @@ export function ArticlePill({ article }: { article: string }) {
   )
 }
 
-type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void; onShowPhoto?: () => void }
+type HeadProps = { word: Word; lit?: Mastery; detail?: boolean; showArticle?: boolean; onAddToDeck?: () => void }
 
-export function WordHead({ word, lit, detail, showArticle, onAddToDeck, onShowPhoto }: HeadProps) {
+export function WordHead({ word, lit, detail, showArticle, onAddToDeck }: HeadProps) {
   const { syllableBreaks } = usePreferences()
   const url = word.audio_word_url
   const headword = detail && syllableBreaks && word.syllables ? word.syllables : word.lemma
@@ -44,20 +44,16 @@ export function WordHead({ word, lit, detail, showArticle, onAddToDeck, onShowPh
       </div>
       {detail && !!word.variants?.length && <p lang="nl" className="mt-2">{word.variants.join(', ')}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-3 text-[var(--ink-muted)]">
-        {url && <button aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url)}
+        <button aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url, { text: word.lemma })}
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-[var(--ink)]">
           <Icon name="sound" size={16} /> NL
-        </button>}
+        </button>
         {detail && onAddToDeck && <button type="button" aria-label="Add to deck" onClick={onAddToDeck}
           className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink)]">
           <Icon name="plus" size={16} /> Deck
         </button>}
-        {detail && onShowPhoto && <button type="button" aria-label="Photo context" onClick={onShowPhoto}
-          className="frost frost-strong flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--accent-terracotta)]">
-          <Icon name="photo" size={16} /> Photo
-        </button>}
         {word.ipa && <span className="text-sm text-[var(--ink-muted)]">{word.ipa}</span>}
-        <AudioStatus url={url} />
+        <AudioStatus url={url} text={word.lemma} />
       </div>
     </div>
   )
@@ -294,11 +290,11 @@ function WordCorpusPanel({ wordId, hasStaticExamples, onLookup }: {
   )
 }
 
-export function WordDetail({ word, lit, onLookup, onAddToDeck, onShowPhoto }: HeadProps & { onLookup: Lookup }) {
+export function WordDetail({ word, lit, onLookup, onAddToDeck }: HeadProps & { onLookup: Lookup }) {
   const inRouter = useInRouterContext()
   return (
     <div className={scrollArea}>
-      <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} onShowPhoto={onShowPhoto} />
+      <WordHead word={word} lit={lit} detail showArticle onAddToDeck={onAddToDeck} />
       {inRouter && word.id > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-2">
           {word.conjugations && (

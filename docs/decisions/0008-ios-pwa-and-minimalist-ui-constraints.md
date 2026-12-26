@@ -17,7 +17,7 @@ Thoth is primarily used one-handed as an installed iOS Safari standalone PWA as 
    - Maintain a single global `<audio>` element (`frontend/src/audio/player.ts`) unlocked synchronously on the first user gesture and reused across word transitions (never `new Audio()` per word).
    - Enforce Service Worker `NetworkOnly` (`cache: 'no-store'`) and Caddy `Cache-Control: no-store` for `/api/*` to prevent cross-account cache leakage; cache `/audio/*` with `CacheFirst` (max 500 entries, 30-day expiry).
 3. **Minimalist English UI guardrails**: Concise English UI chrome (Dutch reserved for target words, `de`/`het` articles, grammar, and examples); zero secondary filler subtitles; no `xxx · xxx` concatenated metadata (middle dots only for authentic Dutch syllable breaks); no internal/technical terms (`Europe/Amsterdam`, `Stage 0`, `FSRS`, pack versions, byte sizes).
-4. **Unified pronunciation fallback (Phase 5 target)**: Expose a play action for all words and examples using a fixed fallback chain: existing audio file → device `nl-NL` TTS → other device `nl-*` TTS → configured server TTS (disabled in Demo) → unavailable notice. Never read Dutch with non-Dutch voices.
+4. **Unified pronunciation fallback (implemented)**: Expose a play action for all words and examples using a fixed fallback chain: existing audio file → device `nl-NL` TTS → other device `nl-*` TTS → configured server TTS (disabled in Demo) → unavailable notice. Never read Dutch with non-Dutch voices.
 
 ## Alternatives Considered
 

@@ -7,101 +7,9 @@ package sqlcdb
 
 import (
 	"context"
-	"encoding/json"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
-
-const addCapturedWords = `-- name: AddCapturedWords :execrows
-INSERT INTO deck_words(deck_id,word_id,sort_order)
-SELECT d.id, cw.word_id, (coalesce((SELECT max(dw.sort_order) FROM deck_words dw WHERE dw.deck_id=d.id),0)
- +row_number() OVER (ORDER BY cw.sort_order,cw.lemma))::int
-FROM decks d JOIN capture_words cw ON cw.user_id=d.owner_user_id
-WHERE d.owner_user_id=$1 AND NOT d.is_public AND d.id=$2 AND cw.capture_id=$3 AND cw.in_words AND cw.word_id=ANY($4::bigint[])
-ON CONFLICT DO NOTHING
-`
-
-type AddCapturedWordsParams struct {
-	OwnerUserID *int64
-	ID          int64
-	CaptureID   int64
-	WordIds     []int64
-}
-
-func (q *Queries) AddCapturedWords(ctx context.Context, arg AddCapturedWordsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, addCapturedWords,
-		arg.OwnerUserID,
-		arg.ID,
-		arg.CaptureID,
-		arg.WordIds,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const bumpCaptureDeck = `-- name: BumpCaptureDeck :one
-UPDATE decks SET content_version=content_version+1 WHERE owner_user_id=$1 AND id=$2 AND NOT is_public RETURNING content_version
-`
-
-type BumpCaptureDeckParams struct {
-	OwnerUserID *int64
-	ID          int64
-}
-
-func (q *Queries) BumpCaptureDeck(ctx context.Context, arg BumpCaptureDeckParams) (int32, error) {
-	row := q.db.QueryRow(ctx, bumpCaptureDeck, arg.OwnerUserID, arg.ID)
-	var content_version int32
-	err := row.Scan(&content_version)
-	return content_version, err
-}
-
-const captureAnchors = `-- name: CaptureAnchors :many
-SELECT cw.capture_id,c.category,cw.surface_form,cw.context_sentence,c.created_at
-FROM capture_words cw JOIN user_captures c ON c.id=cw.capture_id AND c.user_id=cw.user_id
-WHERE cw.user_id=$1 AND cw.word_id=$2::bigint ORDER BY c.created_at DESC,c.id DESC LIMIT 5
-`
-
-type CaptureAnchorsParams struct {
-	UserID int64
-	WordID int64
-}
-
-type CaptureAnchorsRow struct {
-	CaptureID       int64
-	Category        string
-	SurfaceForm     string
-	ContextSentence string
-	CreatedAt       time.Time
-}
-
-func (q *Queries) CaptureAnchors(ctx context.Context, arg CaptureAnchorsParams) ([]CaptureAnchorsRow, error) {
-	rows, err := q.db.Query(ctx, captureAnchors, arg.UserID, arg.WordID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CaptureAnchorsRow{}
-	for rows.Next() {
-		var i CaptureAnchorsRow
-		if err := rows.Scan(
-			&i.CaptureID,
-			&i.Category,
-			&i.SurfaceForm,
-			&i.ContextSentence,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
 
 const captureUsage = `-- name: CaptureUsage :one
 SELECT coalesce((SELECT enhance_count FROM capture_daily_usage WHERE user_id=$1 AND usage_date=$2),0)::int
@@ -119,48 +27,64 @@ func (q *Queries) CaptureUsage(ctx context.Context, arg CaptureUsageParams) (int
 	return column_1, err
 }
 
-const captureWords = `-- name: CaptureWords :many
-SELECT cw.lemma,cw.word_id,cw.surface_form,cw.context_sentence,cw.added_deck_id,
+const matchCaptureWords = `-- name: MatchCaptureWords :many
+WITH tokens AS (
+ SELECT unnest($1::text[]) AS token, unnest($2::text[]) AS surface,
+ unnest($3::text[]) AS sentence,generate_subscripts($1::text[],1) AS ord
+), candidates AS (
+ SELECT t.token, t.surface, t.sentence, t.ord,t.token AS lemma FROM tokens t
+ UNION ALL SELECT t.token, t.surface, t.sentence, t.ord,f.lemma FROM tokens t JOIN dict_forms f ON lower(f.form)=t.token
+), hits AS (
+ SELECT DISTINCT ON (a.lemma) a.lemma,a.surface,a.sentence,a.ord,coalesce(w.id,0)::bigint AS word_id,
  coalesce(w.article,d.article,'')::text AS article,coalesce(w.pos,d.pos,'')::text AS pos,
- coalesce(w.senses->0->>'en',d.en_meaning,'')::text AS en,coalesce(up.status,'new')::text AS status
-FROM capture_words cw LEFT JOIN words w ON w.id=cw.word_id LEFT JOIN dict_entries d ON d.lemma=cw.lemma
-LEFT JOIN user_progress up ON up.user_id=$1 AND up.word_id=cw.word_id
-WHERE cw.user_id=$1 AND cw.capture_id=$2
-ORDER BY cw.word_id IS NULL,coalesce(up.status,'new')<>'new',cw.sort_order,cw.lemma
+ coalesce(w.senses->0->>'en',d.en_meaning,'')::text AS en,coalesce(up.status,'new')::text AS status,
+ CASE WHEN w.id IS NULL THEN 2 WHEN coalesce(up.status,'new')='new' THEN 0 ELSE 1 END AS priority
+ FROM candidates a LEFT JOIN words w ON w.lemma=a.lemma LEFT JOIN dict_entries d ON d.lemma=a.lemma
+ LEFT JOIN user_progress up ON up.user_id=$4 AND up.word_id=w.id
+ WHERE (w.id IS NOT NULL OR d.lemma IS NOT NULL) AND char_length(a.lemma) BETWEEN 1 AND 100
+ ORDER BY a.lemma,a.ord
+)
+SELECT lemma::text, surface::text, sentence::text, word_id, article, pos, en, status
+FROM hits ORDER BY priority,ord,lemma LIMIT 80
 `
 
-type CaptureWordsParams struct {
+type MatchCaptureWordsParams struct {
+	Tokens    []string
+	Surfaces  []string
+	Sentences []string
 	UserID    int64
-	CaptureID int64
 }
 
-type CaptureWordsRow struct {
-	Lemma           string
-	WordID          *int64
-	SurfaceForm     string
-	ContextSentence string
-	AddedDeckID     *int64
-	Article         string
-	POS             string
-	EN              string
-	Status          string
+type MatchCaptureWordsRow struct {
+	Lemma    string
+	Surface  string
+	Sentence string
+	WordID   int64
+	Article  string
+	POS      string
+	EN       string
+	Status   string
 }
 
-func (q *Queries) CaptureWords(ctx context.Context, arg CaptureWordsParams) ([]CaptureWordsRow, error) {
-	rows, err := q.db.Query(ctx, captureWords, arg.UserID, arg.CaptureID)
+func (q *Queries) MatchCaptureWords(ctx context.Context, arg MatchCaptureWordsParams) ([]MatchCaptureWordsRow, error) {
+	rows, err := q.db.Query(ctx, matchCaptureWords,
+		arg.Tokens,
+		arg.Surfaces,
+		arg.Sentences,
+		arg.UserID,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []CaptureWordsRow{}
+	items := []MatchCaptureWordsRow{}
 	for rows.Next() {
-		var i CaptureWordsRow
+		var i MatchCaptureWordsRow
 		if err := rows.Scan(
 			&i.Lemma,
+			&i.Surface,
+			&i.Sentence,
 			&i.WordID,
-			&i.SurfaceForm,
-			&i.ContextSentence,
-			&i.AddedDeckID,
 			&i.Article,
 			&i.POS,
 			&i.EN,
@@ -174,468 +98,6 @@ func (q *Queries) CaptureWords(ctx context.Context, arg CaptureWordsParams) ([]C
 		return nil, err
 	}
 	return items, nil
-}
-
-const clearCapturedDeckWord = `-- name: ClearCapturedDeckWord :exec
-UPDATE capture_words SET added_deck_id = NULL
-WHERE user_id = $1 AND added_deck_id = $2 AND word_id = $3
-`
-
-type ClearCapturedDeckWordParams struct {
-	UserID      int64
-	AddedDeckID *int64
-	WordID      *int64
-}
-
-func (q *Queries) ClearCapturedDeckWord(ctx context.Context, arg ClearCapturedDeckWordParams) error {
-	_, err := q.db.Exec(ctx, clearCapturedDeckWord, arg.UserID, arg.AddedDeckID, arg.WordID)
-	return err
-}
-
-const countUserCaptures = `-- name: CountUserCaptures :one
-SELECT count(*) FROM user_captures WHERE user_id = $1
-`
-
-func (q *Queries) CountUserCaptures(ctx context.Context, userID int64) (int64, error) {
-	row := q.db.QueryRow(ctx, countUserCaptures, userID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const createCapture = `-- name: CreateCapture :one
-INSERT INTO user_captures(user_id,image_path,category,extracted_text,context,enhanced)
-VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at
-`
-
-type CreateCaptureParams struct {
-	UserID        int64
-	ImagePath     string
-	Category      string
-	ExtractedText string
-	Context       string
-	Enhanced      bool
-}
-
-func (q *Queries) CreateCapture(ctx context.Context, arg CreateCaptureParams) (UserCapture, error) {
-	row := q.db.QueryRow(ctx, createCapture,
-		arg.UserID,
-		arg.ImagePath,
-		arg.Category,
-		arg.ExtractedText,
-		arg.Context,
-		arg.Enhanced,
-	)
-	var i UserCapture
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ImagePath,
-		&i.Category,
-		&i.ExtractedText,
-		&i.Context,
-		&i.Enhanced,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const defaultCaptureDeck = `-- name: DefaultCaptureDeck :one
-INSERT INTO decks(owner_user_id,slug,name,is_public,series,level,source_type)
-VALUES ($1,$2,'Captured',false,'user-custom','mixed','user')
-ON CONFLICT(slug) DO UPDATE SET slug=excluded.slug WHERE decks.owner_user_id=$1 AND NOT decks.is_public
-RETURNING id,name,content_version
-`
-
-type DefaultCaptureDeckParams struct {
-	OwnerUserID *int64
-	Slug        string
-}
-
-type DefaultCaptureDeckRow struct {
-	ID             int64
-	Name           string
-	ContentVersion int32
-}
-
-func (q *Queries) DefaultCaptureDeck(ctx context.Context, arg DefaultCaptureDeckParams) (DefaultCaptureDeckRow, error) {
-	row := q.db.QueryRow(ctx, defaultCaptureDeck, arg.OwnerUserID, arg.Slug)
-	var i DefaultCaptureDeckRow
-	err := row.Scan(&i.ID, &i.Name, &i.ContentVersion)
-	return i, err
-}
-
-const deleteCapture = `-- name: DeleteCapture :one
-DELETE FROM user_captures WHERE user_id=$1 AND id=$2 RETURNING image_path
-`
-
-type DeleteCaptureParams struct {
-	UserID int64
-	ID     int64
-}
-
-func (q *Queries) DeleteCapture(ctx context.Context, arg DeleteCaptureParams) (string, error) {
-	row := q.db.QueryRow(ctx, deleteCapture, arg.UserID, arg.ID)
-	var image_path string
-	err := row.Scan(&image_path)
-	return image_path, err
-}
-
-const deleteCaptureCommits = `-- name: DeleteCaptureCommits :exec
-DELETE FROM capture_commit_operations WHERE user_id = $1 AND capture_id = $2
-`
-
-type DeleteCaptureCommitsParams struct {
-	UserID    int64
-	CaptureID int64
-}
-
-func (q *Queries) DeleteCaptureCommits(ctx context.Context, arg DeleteCaptureCommitsParams) error {
-	_, err := q.db.Exec(ctx, deleteCaptureCommits, arg.UserID, arg.CaptureID)
-	return err
-}
-
-const enqueueCaptureDelete = `-- name: EnqueueCaptureDelete :one
-INSERT INTO capture_pending_deletes (user_id, image_path) VALUES ($1, $2) RETURNING id
-`
-
-type EnqueueCaptureDeleteParams struct {
-	UserID    int64
-	ImagePath string
-}
-
-func (q *Queries) EnqueueCaptureDelete(ctx context.Context, arg EnqueueCaptureDeleteParams) (int64, error) {
-	row := q.db.QueryRow(ctx, enqueueCaptureDelete, arg.UserID, arg.ImagePath)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const ensureCaptureSettings = `-- name: EnsureCaptureSettings :exec
-INSERT INTO user_deck_settings(user_id,deck_id,is_active) VALUES ($1,$2,false) ON CONFLICT DO NOTHING
-`
-
-type EnsureCaptureSettingsParams struct {
-	UserID int64
-	DeckID int64
-}
-
-func (q *Queries) EnsureCaptureSettings(ctx context.Context, arg EnsureCaptureSettingsParams) error {
-	_, err := q.db.Exec(ctx, ensureCaptureSettings, arg.UserID, arg.DeckID)
-	return err
-}
-
-const findCaptureCommit = `-- name: FindCaptureCommit :one
-SELECT request_hash, response FROM capture_commit_operations
-WHERE user_id = $1 AND operation_key = $2
-`
-
-type FindCaptureCommitParams struct {
-	UserID       int64
-	OperationKey string
-}
-
-type FindCaptureCommitRow struct {
-	RequestHash string
-	Response    json.RawMessage
-}
-
-func (q *Queries) FindCaptureCommit(ctx context.Context, arg FindCaptureCommitParams) (FindCaptureCommitRow, error) {
-	row := q.db.QueryRow(ctx, findCaptureCommit, arg.UserID, arg.OperationKey)
-	var i FindCaptureCommitRow
-	err := row.Scan(&i.RequestHash, &i.Response)
-	return i, err
-}
-
-const finishCaptureDelete = `-- name: FinishCaptureDelete :exec
-DELETE FROM capture_pending_deletes WHERE user_id = $1 AND id = $2
-`
-
-type FinishCaptureDeleteParams struct {
-	UserID int64
-	ID     int64
-}
-
-func (q *Queries) FinishCaptureDelete(ctx context.Context, arg FinishCaptureDeleteParams) error {
-	_, err := q.db.Exec(ctx, finishCaptureDelete, arg.UserID, arg.ID)
-	return err
-}
-
-const getCapture = `-- name: GetCapture :one
-SELECT id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at FROM user_captures WHERE user_id=$1 AND id=$2
-`
-
-type GetCaptureParams struct {
-	UserID int64
-	ID     int64
-}
-
-func (q *Queries) GetCapture(ctx context.Context, arg GetCaptureParams) (UserCapture, error) {
-	row := q.db.QueryRow(ctx, getCapture, arg.UserID, arg.ID)
-	var i UserCapture
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ImagePath,
-		&i.Category,
-		&i.ExtractedText,
-		&i.Context,
-		&i.Enhanced,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const insertCaptureCommit = `-- name: InsertCaptureCommit :exec
-INSERT INTO capture_commit_operations (user_id, operation_key, capture_id, request_hash, response)
-VALUES ($1, $2, $3, $4, $5)
-`
-
-type InsertCaptureCommitParams struct {
-	UserID       int64
-	OperationKey string
-	CaptureID    int64
-	RequestHash  string
-	Response     json.RawMessage
-}
-
-func (q *Queries) InsertCaptureCommit(ctx context.Context, arg InsertCaptureCommitParams) error {
-	_, err := q.db.Exec(ctx, insertCaptureCommit,
-		arg.UserID,
-		arg.OperationKey,
-		arg.CaptureID,
-		arg.RequestHash,
-		arg.Response,
-	)
-	return err
-}
-
-const listCaptures = `-- name: ListCaptures :many
-WITH matches AS (
- SELECT c.id,c.category,left(c.extracted_text,160) AS excerpt,c.enhanced,c.created_at
- FROM user_captures c WHERE c.user_id=$1 AND ($2::text='' OR c.category=$2)
- AND ($3::text='' OR strpos(lower(c.extracted_text||' '||c.context),lower($3))>0 OR EXISTS (
- SELECT 1 FROM capture_words cw WHERE cw.user_id=$1 AND cw.capture_id=c.id AND strpos(lower(cw.lemma),lower($3))>0))
-), page AS (SELECT id, category, excerpt, enhanced, created_at FROM matches ORDER BY created_at DESC,id DESC LIMIT $5 OFFSET $4)
-SELECT coalesce(p.id,0)::bigint AS id,coalesce(p.category,'')::text AS category,coalesce(p.excerpt,'')::text AS excerpt,
- coalesce(p.enhanced,false)::boolean AS enhanced,coalesce(p.created_at,now())::timestamptz AS created_at,
- counts.total,
- (SELECT count(*) FROM capture_words cw WHERE cw.user_id=$1 AND cw.capture_id=p.id) AS word_count,
- (SELECT count(*) FROM capture_words cw WHERE cw.user_id=$1 AND cw.capture_id=p.id AND cw.added_deck_id IS NOT NULL) AS added_count
-FROM (SELECT count(*) AS total FROM matches) counts LEFT JOIN page p ON true ORDER BY p.created_at DESC,p.id DESC
-`
-
-type ListCapturesParams struct {
-	UserID     int64
-	Category   string
-	Search     string
-	PageOffset int32
-	PageSize   int32
-}
-
-type ListCapturesRow struct {
-	ID         int64
-	Category   string
-	Excerpt    string
-	Enhanced   bool
-	CreatedAt  time.Time
-	Total      int64
-	WordCount  int64
-	AddedCount int64
-}
-
-func (q *Queries) ListCaptures(ctx context.Context, arg ListCapturesParams) ([]ListCapturesRow, error) {
-	rows, err := q.db.Query(ctx, listCaptures,
-		arg.UserID,
-		arg.Category,
-		arg.Search,
-		arg.PageOffset,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListCapturesRow{}
-	for rows.Next() {
-		var i ListCapturesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Category,
-			&i.Excerpt,
-			&i.Enhanced,
-			&i.CreatedAt,
-			&i.Total,
-			&i.WordCount,
-			&i.AddedCount,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPendingCaptureDeletes = `-- name: ListPendingCaptureDeletes :many
-SELECT id, user_id, image_path FROM capture_pending_deletes WHERE id > $1 ORDER BY id LIMIT 100
-`
-
-type ListPendingCaptureDeletesRow struct {
-	ID        int64
-	UserID    int64
-	ImagePath string
-}
-
-// Startup maintenance only. Each file and acknowledgement is scoped to the queued owner.
-func (q *Queries) ListPendingCaptureDeletes(ctx context.Context, id int64) ([]ListPendingCaptureDeletesRow, error) {
-	rows, err := q.db.Query(ctx, listPendingCaptureDeletes, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListPendingCaptureDeletesRow{}
-	for rows.Next() {
-		var i ListPendingCaptureDeletesRow
-		if err := rows.Scan(&i.ID, &i.UserID, &i.ImagePath); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockCapture = `-- name: LockCapture :one
-SELECT id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at FROM user_captures WHERE user_id=$1 AND id=$2 FOR UPDATE
-`
-
-type LockCaptureParams struct {
-	UserID int64
-	ID     int64
-}
-
-func (q *Queries) LockCapture(ctx context.Context, arg LockCaptureParams) (UserCapture, error) {
-	row := q.db.QueryRow(ctx, lockCapture, arg.UserID, arg.ID)
-	var i UserCapture
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ImagePath,
-		&i.Category,
-		&i.ExtractedText,
-		&i.Context,
-		&i.Enhanced,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const lockCaptureCapacity = `-- name: LockCaptureCapacity :exec
-SELECT pg_advisory_xact_lock(hashtext('thoth.user_captures'), hashtext($1::bigint::text))
-`
-
-func (q *Queries) LockCaptureCapacity(ctx context.Context, userID int64) error {
-	_, err := q.db.Exec(ctx, lockCaptureCapacity, userID)
-	return err
-}
-
-const lockCaptureDeck = `-- name: LockCaptureDeck :one
-SELECT id,name,content_version FROM decks WHERE owner_user_id=$1 AND id=$2 AND NOT is_public FOR UPDATE
-`
-
-type LockCaptureDeckParams struct {
-	OwnerUserID *int64
-	ID          int64
-}
-
-type LockCaptureDeckRow struct {
-	ID             int64
-	Name           string
-	ContentVersion int32
-}
-
-func (q *Queries) LockCaptureDeck(ctx context.Context, arg LockCaptureDeckParams) (LockCaptureDeckRow, error) {
-	row := q.db.QueryRow(ctx, lockCaptureDeck, arg.OwnerUserID, arg.ID)
-	var i LockCaptureDeckRow
-	err := row.Scan(&i.ID, &i.Name, &i.ContentVersion)
-	return i, err
-}
-
-const markCapturedWords = `-- name: MarkCapturedWords :execrows
-UPDATE capture_words SET added_deck_id=$3 WHERE user_id=$1 AND capture_id=$2 AND in_words AND word_id=ANY($4::bigint[])
-`
-
-type MarkCapturedWordsParams struct {
-	UserID      int64
-	CaptureID   int64
-	AddedDeckID *int64
-	WordIds     []int64
-}
-
-func (q *Queries) MarkCapturedWords(ctx context.Context, arg MarkCapturedWordsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markCapturedWords,
-		arg.UserID,
-		arg.CaptureID,
-		arg.AddedDeckID,
-		arg.WordIds,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const refreshCaptureWords = `-- name: RefreshCaptureWords :exec
-WITH tokens AS (
- SELECT unnest($3::text[]) AS token, unnest($4::text[]) AS surface,
- unnest($5::text[]) AS sentence,generate_subscripts($3::text[],1) AS ord
-), candidates AS (
- SELECT t.token, t.surface, t.sentence, t.ord,t.token AS lemma FROM tokens t
- UNION ALL SELECT t.token, t.surface, t.sentence, t.ord,f.lemma FROM tokens t JOIN dict_forms f ON lower(f.form)=t.token
-), hits AS (
- SELECT DISTINCT ON (a.lemma) a.lemma,a.surface,a.sentence,a.ord,w.id AS wid,
- CASE WHEN w.id IS NULL THEN 2 WHEN coalesce(up.status,'new')='new' THEN 0 ELSE 1 END AS priority
- FROM candidates a LEFT JOIN words w ON w.lemma=a.lemma LEFT JOIN dict_entries d ON d.lemma=a.lemma
- LEFT JOIN user_progress up ON up.user_id=$1 AND up.word_id=w.id
- WHERE (w.id IS NOT NULL OR d.lemma IS NOT NULL) AND char_length(a.lemma) BETWEEN 1 AND 100
- ORDER BY a.lemma,a.ord
-), chosen AS (SELECT lemma, surface, sentence, ord, wid, priority FROM hits ORDER BY priority,ord,lemma LIMIT 80),
- saved AS (
- INSERT INTO capture_words(user_id,capture_id,lemma,surface_form,context_sentence,word_id,in_words,sort_order)
- SELECT $1,$2,lemma,surface,sentence,wid,wid IS NOT NULL,ord FROM chosen
- ON CONFLICT(capture_id,lemma) DO UPDATE SET surface_form=excluded.surface_form,context_sentence=excluded.context_sentence,
- word_id=excluded.word_id,in_words=excluded.in_words,sort_order=excluded.sort_order
- WHERE capture_words.user_id=$1 RETURNING lemma
-)
-DELETE FROM capture_words cw WHERE cw.user_id=$1 AND cw.capture_id=$2
- AND NOT EXISTS (SELECT 1 FROM saved s WHERE s.lemma=cw.lemma)
-`
-
-type RefreshCaptureWordsParams struct {
-	UserID    int64
-	CaptureID int64
-	Tokens    []string
-	Surfaces  []string
-	Sentences []string
-}
-
-func (q *Queries) RefreshCaptureWords(ctx context.Context, arg RefreshCaptureWordsParams) error {
-	_, err := q.db.Exec(ctx, refreshCaptureWords,
-		arg.UserID,
-		arg.CaptureID,
-		arg.Tokens,
-		arg.Surfaces,
-		arg.Sentences,
-	)
-	return err
 }
 
 const spendCaptureQuota = `-- name: SpendCaptureQuota :execrows
@@ -656,45 +118,4 @@ func (q *Queries) SpendCaptureQuota(ctx context.Context, arg SpendCaptureQuotaPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const updateCapture = `-- name: UpdateCapture :one
-UPDATE user_captures SET category=coalesce($1,category),
- extracted_text=coalesce($2,extracted_text),
- context=coalesce($3,context), enhanced=enhanced OR $4::boolean,
- updated_at=clock_timestamp()
-WHERE user_id=$5 AND id=$6 RETURNING id, user_id, image_path, category, extracted_text, context, enhanced, created_at, updated_at
-`
-
-type UpdateCaptureParams struct {
-	Category      *string
-	ExtractedText *string
-	Context       *string
-	Enhance       bool
-	UserID        int64
-	ID            int64
-}
-
-func (q *Queries) UpdateCapture(ctx context.Context, arg UpdateCaptureParams) (UserCapture, error) {
-	row := q.db.QueryRow(ctx, updateCapture,
-		arg.Category,
-		arg.ExtractedText,
-		arg.Context,
-		arg.Enhance,
-		arg.UserID,
-		arg.ID,
-	)
-	var i UserCapture
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.ImagePath,
-		&i.Category,
-		&i.ExtractedText,
-		&i.Context,
-		&i.Enhanced,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
 }

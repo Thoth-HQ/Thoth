@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
+import { audioPlayer } from '../audio/player'
 import {
   checkTokenOrder, deterministicShuffleTokens, formatGrammarSentence, longestValidPrefixLength,
   type GrammarTokenOrderItem,
 } from '../session/grammar'
 import { formatErrorDiagnostic } from '../session/practice'
-import { DrillPanel, type DrillCardProps } from './DrillSession'
+import { DrillAudioButton, DrillPanel, type DrillCardProps } from './DrillSession'
 import { Icon } from './Icons'
 import { primary } from './StudySession'
 
@@ -89,6 +90,10 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
           )}
           <p className="text-sm text-[var(--ink-muted)] wrap-anywhere">{item.rule_hint}</p>
           <p lang="en" className="text-sm text-[var(--ink-soft)] wrap-anywhere">{item.en}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <DrillAudioButton url={null} text={expectedSentence} lemma={item.rule_label}
+              replay={() => void audioPlayer.play(null, { text: expectedSentence })} />
+          </div>
         </div>
       </DrillPanel>
     )

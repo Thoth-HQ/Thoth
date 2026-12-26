@@ -90,12 +90,11 @@ fi
 
 # Ensure host bind mounts are writable by non-root UID/GID 10001:10001 without host sudo.
 if [[ "$SKIP_CHOWN" != "1" ]]; then
-    mkdir -p "$DEPLOY_PATH/data/captures" "$DEPLOY_PATH/data/audio"
+    mkdir -p "$DEPLOY_PATH/data/audio"
     docker run --rm --user 0:0 --entrypoint sh \
-        -v "$DEPLOY_PATH/data/captures:/data/captures" \
         -v "$DEPLOY_PATH/data/audio:/data/audio" \
         "$NEW_BACKEND_IMAGE" \
-        -ec 'mkdir -p /data/audio/lookup && chmod 0700 /data/captures && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/captures /data/audio/lookup'
+        -ec 'mkdir -p /data/audio/lookup && chmod 0755 /data/audio/lookup && chown -R 10001:10001 /data/audio/lookup'
 fi
 
 update_env_images() {
@@ -140,8 +139,8 @@ diagnostics() {
                        .client_ip == null and .request_id == null) |
                 select(.msg | IN("config loaded", "server starting", "database pool opening",
                   "database pool ready", "database ready", "migration applied", "migration already applied",
-                  "migrations complete", "seed admin ensured", "capture file cleanup pending",
-                  "pending capture deletes drained", "server listening", "metrics server listening",
+                  "migrations complete", "seed admin ensured",
+                  "server listening", "metrics server listening",
                   "metrics server failed to bind", "metrics server stopped", "server shutdown started",
                   "server stopped", "server failed")) |
                 {time, level, msg, error_kind, sqlstate, version, addr}

@@ -74,12 +74,12 @@ func TestValidateClozeQuery(t *testing.T) {
 	if err != nil || q.Source != "all" || q.Limit != 10 {
 		t.Fatal(q, err)
 	}
-	for _, q := range []ClozeQuery{{Source: "all", Limit: 1}, {Source: "sentences", Limit: 50}, {Source: "captures", Limit: 10, CaptureID: new(int64(1))}} {
+	for _, q := range []ClozeQuery{{Source: "all", Limit: 1}, {Source: "sentences", Limit: 50}} {
 		if got, err := ValidateClozeQuery(q); got != q || err != nil {
 			t.Error(q, got, err)
 		}
 	}
-	for _, q := range []ClozeQuery{{Source: "other"}, {Limit: -1}, {Limit: 51}, {WordID: new(int64(0))}, {SentenceID: new(int64(-1))}, {CaptureID: new(int64(0))}} {
+	for _, q := range []ClozeQuery{{Source: "other"}, {Limit: -1}, {Limit: 51}, {WordID: new(int64(0))}, {SentenceID: new(int64(-1))}, {Source: "captures"}} {
 		if _, err := ValidateClozeQuery(q); !errors.Is(err, ErrInvalidInput) {
 			t.Error(q, err)
 		}

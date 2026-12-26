@@ -72,7 +72,7 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		for _, service := range services {
 			switch svc := service.(type) {
 			case *applicationcapture.Service:
-				interfaceshttpcapture.RegisterWithMetrics(r, slow, svc, metrics)
+				interfaceshttpcapture.Register(r, slow, svc, metrics, limitSearch)
 			case *applicationcorpus.Service:
 				examples := interfaceshttpcorpus.New(svc)
 				r.With(limitSearch).Get("/api/corpus/search", interfaceshttprespond.Protected(examples.Search))

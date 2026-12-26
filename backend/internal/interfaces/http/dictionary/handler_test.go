@@ -36,7 +36,8 @@ type stubStore struct {
 	writeErr error
 }
 
-func (stubStore) Cached(string) bool { return false }
+func (stubStore) AudioExists(url string) bool { return url != "" }
+func (stubStore) Cached(string) bool          { return false }
 func (s stubStore) Write(string, []byte) error {
 	return s.writeErr
 }

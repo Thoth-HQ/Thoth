@@ -487,7 +487,7 @@ type SpellingPracticeWord struct {
 	Article      *string  `json:"article"`
 	POS          string   `json:"pos"`
 	EN           string   `json:"en"`
-	AudioWordURL string   `json:"audio_word_url"`
+	AudioWordURL *string  `json:"audio_word_url"`
 }
 
 type SpellingPracticeResult struct {

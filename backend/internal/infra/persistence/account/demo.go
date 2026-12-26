@@ -101,7 +101,6 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 			`DELETE FROM daily_checkins WHERE user_id = $1`,
 			`DELETE FROM user_word_notes WHERE user_id = $1`,
 			`DELETE FROM user_favorite_examples WHERE user_id = $1`,
-			`DELETE FROM user_captures WHERE user_id = $1`,
 			`DELETE FROM capture_daily_usage WHERE user_id = $1`,
 			`DELETE FROM user_progress WHERE user_id = $1`,
 			`DELETE FROM user_deck_settings WHERE user_id = $1`,

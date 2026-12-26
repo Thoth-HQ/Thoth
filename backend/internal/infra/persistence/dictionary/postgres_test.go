@@ -120,7 +120,14 @@ func TestWordAudio(t *testing.T) {
 			t.Error("expected missing audio", err)
 		}
 	}
-	s := applicationdictionary.New(repo, infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
+	root := t.TempDir()
+	if err := os.Mkdir(root+"/words", 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root+"/words/eten.mp3", []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := applicationdictionary.New(repo, infratts.NewLocalAudioStore(root), infratts.NoopProvider{})
 	if got, err := s.LookupAudio(t.Context(), "lopen"); err != nil || got != (applicationdictionary.AudioResult{Lemma: "lopen"}) {
 		t.Fatal(got, err)
 	}

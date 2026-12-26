@@ -353,3 +353,25 @@ func TestAzureSlowRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestWordAudioExists(t *testing.T) {
+	root := t.TempDir()
+	store := NewLocalAudioStore(root)
+	if err := os.Mkdir(filepath.Join(root, "words"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "words", "café.mp3"), []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "empty"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !store.AudioExists("/audio/words/caf%C3%A9.mp3") {
+		t.Fatal("missing word")
+	}
+	for _, path := range []string{"words/café.mp3", "/audio/empty", "/audio/words", "/audio/words/absent.mp3", "/audio/../words/café.mp3", "/audio/words/%2e%2e/words/café.mp3"} {
+		if store.AudioExists(path) {
+			t.Fatal(path)
+		}
+	}
+}

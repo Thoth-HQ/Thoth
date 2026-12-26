@@ -24,9 +24,7 @@ func (r *CatalogRepository) SpellingPractice(ctx context.Context, uid int64, lim
 			WordID: row.WordID, Lemma: row.Lemma, Syllables: row.Syllables,
 			Article: row.Article, POS: row.POS, EN: row.EN,
 		}
-		if row.AudioWordURL != nil {
-			item.AudioWordURL = *row.AudioWordURL
-		}
+		item.AudioWordURL = row.AudioWordURL
 		if len(row.Variants) > 0 {
 			if err := json.Unmarshal(row.Variants, &item.Variants); err != nil {
 				return nil, err

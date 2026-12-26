@@ -56,11 +56,9 @@ function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: Drill
       <div className="frost frost-strong rounded-lg p-6 text-center">
         <h1 lang="nl" className="text-3xl font-bold wrap-anywhere sm:text-4xl">{headword}</h1>
         <p lang="en" className="mt-2 text-lg text-[var(--ink-muted)] wrap-anywhere">{item.en}</p>
-        {item.audio_word_url && (
-          <div className="mt-4 flex flex-col items-center gap-1">
-            <DrillAudioButton url={item.audio_word_url} lemma={item.lemma} replay={replay} />
-          </div>
-        )}
+        <div className="mt-4 flex flex-col items-center gap-1">
+          <DrillAudioButton url={item.audio_word_url} text={item.lemma} lemma={item.lemma} replay={replay} />
+        </div>
       </div>
       {inFeedback && (
         <div className="frost frost-strong rounded-md p-4">

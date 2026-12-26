@@ -113,7 +113,6 @@ def main() -> int:
     ap.add_argument("--attacker-token", required=True)
     ap.add_argument("--flood-token", required=True)
     ap.add_argument("--victim-deck-id", type=int, required=True)
-    ap.add_argument("--victim-capture-id", type=int, required=True)
     ap.add_argument("--victim-word-id", type=int, required=True)
     ap.add_argument("--victim-email", default="bench003@example.invalid")
     ap.add_argument("--output-json", required=True)
@@ -241,7 +240,7 @@ def main() -> int:
     jwt_ok = all(v == 401 for v in jwt_res.values())
     record("jwt_validation", "JWT forgery & header injection", "PASS" if jwt_ok else "FAIL", json.dumps(jwt_res))
 
-    # Cross-tenant IDOR (attacker accesses victim private deck, capture, note).
+    # Cross-tenant IDOR (attacker accesses victim private deck, note).
     att_hdr = {"Authorization": f"Bearer {args.attacker_token}", "Content-Type": "application/json"}
     vic_hdr = {"Authorization": f"Bearer {args.victim_token}"}
     idor_checks = {}
@@ -255,36 +254,21 @@ def main() -> int:
     idor_checks["deck_pack"] = http_req(
         args.caddy_url, "GET", f"/api/decks/{args.victim_deck_id}/pack", headers=att_hdr,
     )[0]
-    idor_checks["capture_get"] = http_req(
-        args.caddy_url, "GET", f"/api/captures/{args.victim_capture_id}", headers=att_hdr,
-    )[0]
-    idor_checks["capture_image"] = http_req(
-        args.caddy_url, "GET", f"/api/captures/{args.victim_capture_id}/image", headers=att_hdr,
-    )[0]
-    idor_checks["capture_delete"] = http_req(
-        args.caddy_url, "DELETE", f"/api/captures/{args.victim_capture_id}", headers=att_hdr,
-    )[0]
     note_st, _, note_body = http_req(
         args.caddy_url, "GET", f"/api/words/{args.victim_word_id}/note", headers=att_hdr,
     )
     note_leaked = b"SECRET VICTIM WORD NOTE" in note_body
     idor_checks["word_note_status"] = note_st
     idor_checks["word_note_leaked"] = note_leaked
-    # Confirm victim's private deck and capture still exist.
+    # Confirm victim's private deck still exists.
     vic_deck_alive = http_req(args.caddy_url, "GET", f"/api/decks/{args.victim_deck_id}/pack", headers=vic_hdr)[0]
-    vic_cap_alive = http_req(args.caddy_url, "GET", f"/api/captures/{args.victim_capture_id}", headers=vic_hdr)[0]
     idor_checks["victim_deck_alive"] = vic_deck_alive
-    idor_checks["victim_cap_alive"] = vic_cap_alive
     idor_ok = (
         idor_checks["deck_patch"] == 404
         and idor_checks["deck_delete"] == 404
         and idor_checks["deck_pack"] == 404
-        and idor_checks["capture_get"] == 404
-        and idor_checks["capture_image"] == 404
-        and idor_checks["capture_delete"] == 404
         and not note_leaked
         and vic_deck_alive == 200
-        and vic_cap_alive == 200
     )
     record("tenant_idor", "Cross-tenant IDOR isolation", "PASS" if idor_ok else "FAIL", json.dumps(idor_checks))
 
@@ -316,7 +300,6 @@ def main() -> int:
         ("/packs/../../etc/passwd", {}, "caddy_static"),
         ("/audio/%2e%2e/%2e%2e/etc/passwd", {}, "caddy_static"),
         ("/packs/%2e%2e/%2e%2e/etc/passwd", {}, "caddy_static"),
-        ("/api/captures/..", att_hdr, "api_list_fallback"),
     ]
     trav_res = {}
     trav_leak = False
@@ -350,14 +333,14 @@ def main() -> int:
         {**att_hdr, "Idempotency-Key": "probe-unknown-field"},
     )[0]
     boundary = "----ThothBenchBoundary99"
-    big_mp = multipart_body(boundary, [("extracted_text", "oversized")], ("big.png", "image", "image/png", b"\x89PNG" + b"0" * (5600 * 1024)))
+    big_mp = multipart_body(boundary, [], ("big.png", "image", "image/png", b"\x89PNG" + b"0" * (5600 * 1024)))
     s_big_up = http_req(
-        args.caddy_url, "POST", "/api/captures", big_mp,
+        args.caddy_url, "POST", "/api/captures/enhance", big_mp,
         {"Authorization": f"Bearer {args.attacker_token}", "Content-Type": f"multipart/form-data; boundary={boundary}"},
     )[0]
-    bomb_mp = multipart_body(boundary, [("extracted_text", "bomb")], ("bomb.png", "image", "image/png", make_bomb_png(5000, 5000)))
+    bomb_mp = multipart_body(boundary, [], ("bomb.png", "image", "image/png", make_bomb_png(5000, 5000)))
     s_bomb = http_req(
-        args.caddy_url, "POST", "/api/captures", bomb_mp,
+        args.caddy_url, "POST", "/api/captures/enhance", bomb_mp,
         {"Authorization": f"Bearer {args.attacker_token}", "Content-Type": f"multipart/form-data; boundary={boundary}"},
     )[0]
     payload_ok = (s_big_json == 400 and s_unk == 400 and s_big_up in (400, 413) and s_bomb == 400)

@@ -11,38 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type CaptureCommitOperation struct {
-	UserID       int64
-	OperationKey string
-	CaptureID    int64
-	RequestHash  string
-	Response     json.RawMessage
-	CreatedAt    time.Time
-}
-
 type CaptureDailyUsage struct {
 	UserID       int64
 	UsageDate    pgtype.Date
 	EnhanceCount int32
-}
-
-type CapturePendingDelete struct {
-	ID        int64
-	UserID    int64
-	ImagePath string
-	CreatedAt time.Time
-}
-
-type CaptureWord struct {
-	CaptureID       int64
-	UserID          int64
-	Lemma           string
-	WordID          *int64
-	SurfaceForm     string
-	ContextSentence string
-	InWords         bool
-	AddedDeckID     *int64
-	SortOrder       int32
 }
 
 type CorpusSentence struct {
@@ -137,18 +109,6 @@ type User struct {
 	Role                string
 	CreatedAt           time.Time
 	LearnSessionVersion int64
-}
-
-type UserCapture struct {
-	ID            int64
-	UserID        int64
-	ImagePath     string
-	Category      string
-	ExtractedText string
-	Context       string
-	Enhanced      bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
 }
 
 type UserDeckSetting struct {

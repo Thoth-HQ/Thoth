@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useInRouterContext, useNavigate } from 'react-router-dom'
 import {
-  ApiError, commitCaptureWords, createCapture, deleteCapture, enhanceCapture, getDecks, newIdempotencyKey, updateCapture,
+  ApiError, addDeckWord, createDeck, enhanceCaptureImage, getDecks,
 } from '../api/client'
-import { audioPlayer } from '../audio/player'
+import { deleteCapture, saveCapture, type LocalCapture } from '../session/captureStore'
+import { matchText } from '../session/captureMatch'
 import { invalidateStudyCache } from '../session/cache'
 import {
   compressCaptureImage, formatCaptureCategory, runLocalDutchOcr, selectDefaultCaptureWordIds,
 } from '../session/captureMedia'
 import { evictPrivateDeckPack } from '../session/packStore'
-import type { CaptureCapabilities, CaptureCategory, CaptureDetail } from '../types/api'
-import { AuthorizedImage } from './AuthorizedImage'
+import type { CaptureCapabilities, CaptureCategory, CaptureAnalysis } from '../types/api'
+import { CaptureImage } from './CaptureImage'
 import { Icon } from './Icons'
 import { useLoad } from './LoadState'
 import { LookupSheet } from './LookupSheet'
@@ -24,34 +24,36 @@ function formatShortDate(iso: string) {
   return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-function captureErrorMessage(error: unknown, fallback: string, storageCapFallback = false) {
+function captureErrorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) {
     if (error.status === 403) return 'Unavailable in demo mode'
     if (error.status === 413) return 'Photo is too large'
-    if (error.status === 409) return 'Capture changed. Reopen to refresh.'
-    if (error.status === 429) {
-      return storageCapFallback || error.message.toLowerCase().includes('storage')
-        ? 'Capture limit reached. Delete old captures to save more.'
-        : 'Daily limit reached'
-    }
+    if (error.status === 429) return 'Daily limit reached'
     if (error.status === 503) return 'Enhance unavailable right now'
+  }
+  if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+    return 'Storage full. Delete old captures to save more.'
+  }
+  if (error instanceof Error && error.message === 'Storage unavailable') {
+    return 'Storage unavailable on this device'
   }
   return fallback
 }
 
 type NewProps = {
+  userId: number
   file: File
   capabilities: CaptureCapabilities | null
-  onCreated: (detail: CaptureDetail) => void
+  onCreated: (detail: LocalCapture) => void
   onClose: () => void
 }
 
-export function NewCaptureSheet({ file, capabilities, onCreated, onClose }: NewProps) {
+export function NewCaptureSheet({ userId, file, capabilities, onCreated, onClose }: NewProps) {
   return <NewDialog key={file.name + ':' + file.size + ':' + file.lastModified}
-    file={file} capabilities={capabilities} onCreated={onCreated} onClose={onClose} />
+    userId={userId} file={file} capabilities={capabilities} onCreated={onCreated} onClose={onClose} />
 }
 
-function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
+function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
@@ -139,16 +141,13 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
     setSaving(true)
     setSaveError('')
     try {
-      const detail = await createCapture({
-        image: compressed,
-        extractedText: text,
-        category,
-        enhance: enhance || undefined,
-        filename: 'capture.jpg',
-      })
+      const analysis = enhance ? await enhanceCaptureImage(compressed) : {
+        category, extracted_text: text, context: '', words: await matchText(userId, text),
+      }
+      const detail = await saveCapture(userId, { ...analysis, imageBlob: compressed, enhanced: enhance })
       onCreated(detail)
     } catch (error) {
-      setSaveError(captureErrorMessage(error, 'Could not save capture. Try again.', !enhance))
+      setSaveError(captureErrorMessage(error, 'Could not save capture. Try again.'))
     } finally {
       setSaving(false)
     }
@@ -231,11 +230,11 @@ function NewDialog({ file, capabilities, onCreated, onClose }: NewProps) {
 }
 
 type DetailProps = {
-  capture: CaptureDetail
+  capture: LocalCapture
   capabilities: CaptureCapabilities | null
-  userId?: number
-  onUpdated: (detail: CaptureDetail) => void
-  onDeleted: (id: number) => void
+  userId: number
+  onUpdated: (detail: LocalCapture) => void
+  onDeleted: (id: string) => void
   onClose: () => void
 }
 
@@ -248,12 +247,10 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
-  const pendingCommitRef = useRef<{ signature: string; key: string } | null>(null)
-  const inRouter = useInRouterContext()
   const decks = useLoad(getDecks)
 
   const seed = useMemo(() => (
-    `${capture.id}:${capture.updated_at}:${capture.words.map(w => `${w.word_id ?? w.lemma}:${w.added_deck_id ?? ''}`).join(',')}`
+    `${capture.id}:${capture.updatedAt}:${capture.words.map(w => `${w.word_id ?? w.lemma}:${w.added_deck_id ?? ''}`).join(',')}`
   ), [capture])
 
   const [lastSeed, setLastSeed] = useState(seed)
@@ -304,15 +301,22 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
   }, [close, lookupToken])
 
   const customDecks = useMemo(
-    () => (decks.data?.decks ?? []).filter(d => d.is_public === false && !(d.slug ? /^user-\d+-captured$/.test(d.slug) : d.name === 'Captured')),
-    [decks.data],
+    () => (decks.data?.decks ?? []).filter(d => d.is_public === false && d.slug !== `user-${userId}-captured` && d.name !== 'Captured'),
+    [decks.data, userId],
   )
   const canEnhance = !capture.enhanced && Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
-  const dateLabel = formatShortDate(capture.created_at)
+  const dateLabel = formatShortDate(new Date(capture.createdAt).toISOString())
   const newCount = capture.words.filter(w => w.in_words && w.status === 'new' && w.added_deck_id === null).length
 
   function toggleWord(wordId: number) {
     setSelectedIds(current => current.includes(wordId) ? current.filter(id => id !== wordId) : [...current, wordId])
+  }
+
+  function update(patch: Partial<CaptureAnalysis> & { enhanced?: boolean }) {
+    const words = patch.words?.map(word => ({
+      ...word, added_deck_id: word.added_deck_id ?? capture.words.find(old => old.lemma === word.lemma)?.added_deck_id ?? null,
+    })) ?? capture.words
+    return saveCapture(userId, { ...capture, ...patch, words }, capture)
   }
 
   async function changeCategory(nextCategory: CaptureCategory) {
@@ -320,7 +324,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     setBusy(true)
     setError('')
     try {
-      const updated = await updateCapture(capture.id, { category: nextCategory })
+      const updated = await update({ category: nextCategory })
       onUpdated(updated)
     } catch {
       setError('Could not update capture. Try again.')
@@ -334,7 +338,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     setBusy(true)
     setError('')
     try {
-      const updated = await updateCapture(capture.id, { extracted_text: draftText })
+      const updated = await update({ extracted_text: draftText, words: await matchText(userId, draftText) })
       setEditingText(false)
       onUpdated(updated)
     } catch {
@@ -350,7 +354,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     setError('')
     setStatus('')
     try {
-      const updated = await enhanceCapture(capture.id)
+      const updated = await update({ ...await enhanceCaptureImage(capture.imageBlob), enhanced: true })
       setEditingText(false)
       setDraftText(updated.extracted_text)
       setShowPhoto(false)
@@ -364,26 +368,40 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
 
   async function commitSelected() {
     if (busy || !selectedIds.length) return
-    const sortedIds = [...selectedIds].sort((a, b) => a - b)
-    const signature = `${capture.id}:${targetDeckId}:${sortedIds.join(',')}`
-    if (pendingCommitRef.current?.signature !== signature) {
-      pendingCommitRef.current = { signature, key: newIdempotencyKey() }
-    }
     setBusy(true)
     setError('')
     setStatus('')
     try {
-      const res = await commitCaptureWords(
-        capture.id,
-        sortedIds,
-        targetDeckId ? Number(targetDeckId) : undefined,
-        pendingCommitRef.current.key,
-      )
-      pendingCommitRef.current = null
-      if (userId !== undefined) await evictPrivateDeckPack(userId, res.deck_id)
-      invalidateStudyCache()
-      onUpdated(res.capture)
-      setStatus(`Added to ${res.deck_name}`)
+      const privateDecks = (await getDecks()).decks.filter(deck => !deck.is_public)
+      const deck = targetDeckId
+        ? privateDecks.find(d => d.id === Number(targetDeckId))
+        : privateDecks.find(d => d.slug === `user-${userId}-captured`) ??
+          privateDecks.find(d => d.name === 'Captured') ?? await createDeck({ name: 'Captured' })
+      if (!deck) throw new Error('Deck unavailable')
+      const addedIds = new Set<number>()
+      let firstError: unknown = null
+      try {
+        for (const id of selectedIds) {
+          try {
+            await addDeckWord(deck.id, id)
+            addedIds.add(id)
+          } catch (reason) {
+            firstError = reason
+            break
+          }
+        }
+      } finally {
+        if (addedIds.size > 0) {
+          invalidateStudyCache()
+          await evictPrivateDeckPack(userId, deck.id)
+        }
+      }
+      if (addedIds.size > 0) {
+        onUpdated(await update({ words: capture.words.map(word => word.word_id && addedIds.has(word.word_id)
+          ? { ...word, added_deck_id: deck.id } : word) }))
+      }
+      if (firstError) throw firstError
+      setStatus(`Added to ${deck.name}`)
     } catch (reason) {
       setError(captureErrorMessage(reason, 'Could not add words. Try again.'))
     } finally {
@@ -396,7 +414,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     setBusy(true)
     setError('')
     try {
-      await deleteCapture(capture.id)
+      await deleteCapture(userId, capture.id)
       onDeleted(capture.id)
     } catch {
       setError('Could not delete capture. Try again.')
@@ -423,9 +441,6 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
             </button>
             <h2 id={title} className="text-base font-semibold">Capture</h2>
             <div className="flex items-center gap-1.5">
-              {inRouter && capture.words.some(w => w.context_sentence && w.surface_form) && (
-                <CaptureClozeButton captureId={capture.id} onClose={close} />
-              )}
               {capture.enhanced ? (
                 <span className="inline-flex min-h-[32px] items-center rounded-pill bg-[var(--surface-teal-soft)] px-3 text-xs font-semibold text-[var(--accent-teal-ink)]">
                   Enhanced
@@ -460,7 +475,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 pb-3">
             {capture.enhanced && !showPhoto ? (
               <section className="paper-card flex items-center gap-3 rounded-md p-2.5">
-                <AuthorizedImage src={capture.image_url} alt={capture.extracted_text || 'Capture'}
+                <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || 'Capture'}
                   className="h-12 w-16 shrink-0 rounded-sm object-cover" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -478,7 +493,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
             ) : (
               <>
                 <div className="overflow-hidden rounded-md border border-[var(--border-subtle)] bg-white">
-                  <AuthorizedImage src={capture.image_url} alt={capture.extracted_text || 'Capture'}
+                  <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || 'Capture'}
                     className="max-h-52 w-full object-cover" />
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -635,19 +650,5 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       </dialog>
       {lookupToken && <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')} />}
     </>
-  )
-}
-
-function CaptureClozeButton({ captureId, onClose }: { captureId: number; onClose: () => void }) {
-  const navigate = useNavigate()
-  return (
-    <button type="button" onClick={() => {
-      audioPlayer.unlock()
-      onClose()
-      navigate(`/practice/cloze?source=captures&capture_id=${captureId}&from=library-captures`)
-    }}
-      className="inline-flex min-h-[36px] items-center rounded-pill border border-black/10 bg-white px-3 text-xs font-semibold text-[var(--accent-noun)]">
-      Cloze
-    </button>
   )
 }

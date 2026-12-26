@@ -160,12 +160,6 @@
           "expr": "thoth_backup_db_size_bytes",
           "legendFormat": "Database",
           "range": true
-        },
-        {
-          "refId": "B",
-          "expr": "thoth_backup_captures_size_bytes",
-          "legendFormat": "Captures",
-          "range": true
         }
       ]
     },

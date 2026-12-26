@@ -67,11 +67,11 @@ func (s *Service) lookupAudio(ctx context.Context, rawLemma string, allowSynthes
 		slog.DebugContext(ctx, "lookup audio resolved", "source", source, "shared", shared, "duration_ms", time.Since(start).Milliseconds())
 	}()
 	url, err := s.repo.FindWordAudio(ctx, lemma)
-	if err == nil {
+	if err == nil && s.store.AudioExists(url) {
 		source = "word_audio"
 		return AudioResult{Lemma: lemma, AudioURL: url, Available: true, Cached: true}, nil
 	}
-	if !errors.Is(err, domaindictionary.ErrNotFound) {
+	if err != nil && !errors.Is(err, domaindictionary.ErrNotFound) {
 		return AudioResult{}, err
 	}
 

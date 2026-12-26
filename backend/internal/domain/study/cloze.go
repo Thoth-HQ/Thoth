@@ -16,9 +16,9 @@ type ClozeBlank struct {
 }
 
 type ClozeQuery struct {
-	Source                        string
-	Limit                         int
-	SentenceID, CaptureID, WordID *int64
+	Source             string
+	Limit              int
+	SentenceID, WordID *int64
 }
 
 type ClozeItem struct {
@@ -41,10 +41,10 @@ func ValidateClozeQuery(q ClozeQuery) (ClozeQuery, error) {
 	if q.Limit == 0 {
 		q.Limit = 10
 	}
-	if (q.Source != "all" && q.Source != "sentences" && q.Source != "captures") || q.Limit < 1 || q.Limit > 50 {
+	if (q.Source != "all" && q.Source != "sentences") || q.Limit < 1 || q.Limit > 50 {
 		return ClozeQuery{}, ErrInvalidInput
 	}
-	for _, id := range []*int64{q.SentenceID, q.CaptureID, q.WordID} {
+	for _, id := range []*int64{q.SentenceID, q.WordID} {
 		if id != nil && *id <= 0 {
 			return ClozeQuery{}, ErrInvalidInput
 		}

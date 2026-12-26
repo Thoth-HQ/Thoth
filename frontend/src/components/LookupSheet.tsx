@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
-import { ApiError, lookupAudio, lookupWord, searchCorpus, updateWordFlags } from '../api/client'
+import { ApiError, lookupWord, searchCorpus, updateWordFlags } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { recordStudyMutation } from '../session/cache'
 import { getCachedProgress } from '../session/packStore'
@@ -231,39 +231,16 @@ function LookupPracticeActions({ wordId, isVerb, onClose }: {
 }
 
 function Pronunciation({ result }: { result: LookupResult }) {
-  const [url, setUrl] = useState(result.audio_url)
-  const [status, setStatus] = useState<'ready' | 'loading' | 'missing'>('ready')
-  const active = useRef(true)
-  useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-      audioPlayer.stop()
-    }
-  }, [])
-
-  async function play() {
-    audioPlayer.unlock()
-    if (url) return audioPlayer.play(url)
-    setStatus('loading')
-    try {
-      const audio = await lookupAudio(result.lemma)
-      if (!active.current) return
-      if (audio.available && audio.audio_url) {
-        setUrl(audio.audio_url)
-        setStatus('ready')
-        return audioPlayer.play(audio.audio_url)
-      }
-      setStatus('missing')
-    } catch {
-      if (active.current) setStatus('missing')
-    }
-  }
-
-  return status === 'missing' ? <span role="status">No audio available</span> :
+  const url = result.audio_url ?? null
+  useEffect(() => audioPlayer.stop, [])
+  return (
     <>
-      <button type="button" aria-label={'Play ' + result.lemma} disabled={status === 'loading'} className="grid place-items-center disabled:opacity-50"
-        onClick={play}><Icon name="sound" /></button>
-      <AudioStatus url={url} />
+      <button type="button" aria-label={'Play ' + result.lemma} className="grid place-items-center"
+        onClick={() => {
+          audioPlayer.unlock()
+          void audioPlayer.play(url, { text: result.lemma })
+        }}><Icon name="sound" /></button>
+      <AudioStatus url={url} text={result.lemma} />
     </>
+  )
 }

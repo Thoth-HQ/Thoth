@@ -121,11 +121,9 @@ function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children 
         {gloss && <p lang="en" className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{gloss}</p>}
       </div>
       {children}
-      {word.audio_word_url && (
-        <div className="flex flex-wrap items-center gap-3">
-          <DrillAudioButton url={word.audio_word_url} lemma={word.lemma} replay={session.replay} />
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <DrillAudioButton url={word.audio_word_url} text={word.lemma} lemma={word.lemma} replay={session.replay} />
+      </div>
       {session.starError}
     </div>
   )

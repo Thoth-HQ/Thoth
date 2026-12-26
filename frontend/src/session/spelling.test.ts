@@ -110,7 +110,7 @@ it('prioritizes a seen word beyond the first 250 active deck words', () => {
   expect(sampleLocalSpelling(7, 1)?.[0].word_id).toBe(301)
 })
 
-it('requires five playable words or the smaller requested limit', () => {
+it('includes words without audio URLs when sampling locally', () => {
   const absent = candidate(5)
   absent.word.audio_word_url = null
   const empty = candidate(6)
@@ -118,8 +118,8 @@ it('requires five playable words or the smaller requested limit', () => {
   vi.mocked(getAllCachedWords).mockReturnValue([
     absent, empty, candidate(1), candidate(2), candidate(3), candidate(4, false, null),
   ])
-  expect(sampleLocalSpelling(7)).toBeNull()
+  expect(sampleLocalSpelling(7)).toHaveLength(6)
   expect(getAllCachedWords).toHaveBeenCalledWith(7, 0)
-  expect(sampleLocalSpelling(7, 4)?.map(i => i.word_id).sort()).toEqual([1, 2, 3, 4])
+  expect(sampleLocalSpelling(7, 4)).toHaveLength(4)
   expect(sampleLocalSpelling(7, 2)).toHaveLength(2)
 })

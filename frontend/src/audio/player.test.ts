@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createAudioPlayer, createSilentWavDataUrl } from './player'
+import { audioTargetKey, createAudioPlayer, createSilentWavDataUrl } from './player'
 
 function setup() {
   const element = {
@@ -187,4 +187,152 @@ it.each([[1, 800], [1200, 9600], [6000, 40000]])('encodes clamped PCM silence fo
   expect(wav.toString('ascii', 36, 40)).toBe('data')
   expect(wav.readUInt32LE(40)).toBe(size)
   expect(wav.subarray(44).every(sample => sample === 128)).toBe(true)
+})
+
+function setupFallback(options: {
+  voices?: Partial<SpeechSynthesisVoice>[]
+  lookupServerTts?: (word: string) => Promise<{ audio_url: string; available: boolean }>
+  voiceWaitMs?: number
+} = {}) {
+  const element = {
+    playbackRate: 1, src: '', currentTime: 0, ended: false, error: null as MediaError | null,
+    onended: null as (() => void) | null, onerror: null as (() => void) | null,
+    pause: vi.fn(), play: vi.fn(async () => {}),
+  }
+  const utterances: Array<{
+    text: string; lang: string; voice: SpeechSynthesisVoice | null; rate: number
+    onend: (() => void) | null; onerror: ((event: unknown) => void) | null
+  }> = []
+  let voiceList = (options.voices ?? []).map(v => ({
+    lang: 'en-US', localService: false, default: false, name: v.lang ?? 'voice', voiceURI: v.lang ?? 'voice', ...v,
+  } as SpeechSynthesisVoice))
+  const listeners = new Set<() => void>()
+  const synth = {
+    speaking: false, pending: false, paused: false, onvoiceschanged: null as (() => void) | null,
+    getVoices: vi.fn(() => voiceList),
+    speak: vi.fn((u: typeof utterances[number]) => { synth.speaking = true; utterances.push(u) }),
+    cancel: vi.fn(() => { synth.speaking = false; synth.pending = false }),
+    pause: vi.fn(), resume: vi.fn(),
+    addEventListener: vi.fn((type: string, fn: () => void) => { if (type === 'voiceschanged') listeners.add(fn) }),
+    removeEventListener: vi.fn((type: string, fn: () => void) => { if (type === 'voiceschanged') listeners.delete(fn) }),
+  }
+  const emitVoices = (next: Partial<SpeechSynthesisVoice>[]) => {
+    voiceList = next.map(v => ({
+      lang: 'en-US', localService: false, default: false, name: v.lang ?? 'voice', voiceURI: v.lang ?? 'voice', ...v,
+    } as SpeechSynthesisVoice))
+    listeners.forEach(fn => fn())
+  }
+  const lookupServerTts = options.lookupServerTts ? vi.fn(options.lookupServerTts) : vi.fn(async () => ({ audio_url: '', available: false }))
+  const player = createAudioPlayer(() => element as unknown as HTMLAudioElement, {
+    speechSynthesis: synth as unknown as SpeechSynthesis,
+    createUtterance: text => ({ text, lang: '', voice: null, rate: 1, onend: null, onerror: null } as unknown as SpeechSynthesisUtterance),
+    lookupServerTts,
+    voiceWaitMs: options.voiceWaitMs ?? 50,
+  })
+  return { element, synth, utterances, lookupServerTts, emitVoices, player }
+}
+
+it('builds stable audio target keys for URL and TTS fallbacks', () => {
+  expect(audioTargetKey('/audio/fiets.mp3', 'fiets')).toBe('/audio/fiets.mp3')
+  expect(audioTargetKey('  ', 'fiets')).toBe('tts:fiets')
+  expect(audioTargetKey(null, '  ')).toBeNull()
+})
+
+it('falls back from missing or failed MP3 to local nl-NL voice before calling server TTS', async () => {
+  const { player, element, synth, utterances, lookupServerTts } = setupFallback({
+    voices: [
+      { lang: 'en-US', localService: true, default: true },
+      { lang: 'nl-BE', localService: true, default: true },
+      { lang: 'nl-NL', localService: false, default: true, name: 'remote' },
+      { lang: 'nl-NL', localService: true, default: false, name: 'local' },
+    ],
+  })
+  await player.play(null, { text: 'fiets' })
+  expect(lookupServerTts).not.toHaveBeenCalled()
+  expect(synth.speak).toHaveBeenCalledOnce()
+  expect(utterances[0].voice?.name).toBe('local')
+  expect(player.getState()).toEqual({ status: 'playing', currentUrl: 'tts:fiets' })
+  utterances[0].onend?.()
+  expect(player.getState()).toEqual(idle)
+
+  element.play.mockRejectedValueOnce(new DOMException('', 'NotSupportedError'))
+  await player.play('/missing.mp3', { text: 'huis' })
+  await Promise.resolve()
+  expect(lookupServerTts).not.toHaveBeenCalled()
+  expect(synth.speak).toHaveBeenCalledTimes(2)
+  expect(player.getState()).toEqual({ status: 'playing', currentUrl: '/missing.mp3' })
+})
+
+it('uses nl-* when nl-NL is absent, skips non-Dutch voices, and prevents duplicate failed server URLs', async () => {
+  const belgian = setupFallback({ voices: [{ lang: 'nl_BE', localService: true }] })
+  await belgian.player.play(null, { text: 'appel' })
+  expect(belgian.synth.speak).toHaveBeenCalledOnce()
+  expect(belgian.lookupServerTts).not.toHaveBeenCalled()
+
+  const englishOnly = setupFallback({
+    voices: [{ lang: 'en-US', localService: true, default: true }, { lang: 'de-DE', localService: true }],
+    lookupServerTts: async () => ({ audio_url: '/audio/lookup/fiets.mp3', available: true }),
+  })
+  await englishOnly.player.play(null, { text: 'fiets' })
+  expect(englishOnly.synth.speak).not.toHaveBeenCalled()
+  expect(englishOnly.lookupServerTts).toHaveBeenCalledWith('fiets')
+  expect(englishOnly.element.src).toBe('/audio/lookup/fiets.mp3')
+  expect(englishOnly.player.getState()).toEqual({ status: 'playing', currentUrl: 'tts:fiets' })
+
+  const sameUrl = setupFallback({
+    voices: [{ lang: 'en-US' }],
+    lookupServerTts: async () => ({ audio_url: '/bad.mp3', available: true }),
+  })
+  sameUrl.element.play.mockRejectedValueOnce(new DOMException('', 'NotSupportedError'))
+  await sameUrl.player.play('/bad.mp3', { text: 'fiets' })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(sameUrl.lookupServerTts).toHaveBeenCalledOnce()
+  expect(sameUrl.element.play).toHaveBeenCalledOnce()
+  expect(sameUrl.player.getState()).toEqual({ status: 'error', currentUrl: '/bad.mp3' })
+
+  const tooLong = setupFallback({ voices: [{ lang: 'en-US' }] })
+  await tooLong.player.play(null, { text: 'a'.repeat(301) })
+  expect(tooLong.lookupServerTts).not.toHaveBeenCalled()
+  expect(tooLong.player.getState()).toEqual({ status: 'error', currentUrl: 'tts:' + 'a'.repeat(301) })
+})
+
+it('waits briefly for async voiceschanged and preserves NotAllowedError as blocked', async () => {
+  const asyncVoices = setupFallback({ voices: [], voiceWaitMs: 200 })
+  const pending = asyncVoices.player.play(null, { text: 'trein' })
+  queueMicrotask(() => asyncVoices.emitVoices([{ lang: 'nl-NL', localService: true }]))
+  await pending
+  expect(asyncVoices.synth.speak).toHaveBeenCalledOnce()
+  expect(asyncVoices.lookupServerTts).not.toHaveBeenCalled()
+
+  const blocked = setupFallback({ voices: [{ lang: 'nl-NL', localService: true }] })
+  blocked.element.play.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  expect(await blocked.player.playAndWait('/audio/fiets.mp3', { text: 'fiets' })).toBe('blocked')
+  expect(blocked.synth.speak).not.toHaveBeenCalled()
+  expect(blocked.lookupServerTts).not.toHaveBeenCalled()
+  expect(blocked.player.getState()).toEqual({ status: 'blocked', currentUrl: '/audio/fiets.mp3' })
+})
+
+it('cancels active SpeechSynthesis on switch, stop, and pause, and restarts on resume', async () => {
+  const { player, synth, utterances } = setupFallback({ voices: [{ lang: 'nl-NL', localService: true }] })
+  const waiting = player.playAndWait(null, { text: 'fiets', rate: 1.2 })
+  await Promise.resolve()
+  expect(player.getState()).toEqual({ status: 'playing', currentUrl: 'tts:fiets' })
+  player.pause()
+  expect(synth.cancel).toHaveBeenCalledTimes(1)
+  expect(player.getState()).toEqual({ status: 'paused', currentUrl: 'tts:fiets' })
+  expect(await player.resume()).toBe(true)
+  expect(synth.speak).toHaveBeenCalledTimes(2)
+  utterances[0].onend?.()
+  expect(player.getState()).toEqual({ status: 'playing', currentUrl: 'tts:fiets' })
+  synth.speaking = false
+  utterances[1].onend?.()
+  expect(await waiting).toBe('ended')
+  expect(player.getState()).toEqual(idle)
+
+  const second = player.playAndWait(null, { text: 'huis' })
+  await Promise.resolve()
+  player.stop()
+  expect(synth.cancel).toHaveBeenCalledTimes(2)
+  expect(await second).toBe('stopped')
 })

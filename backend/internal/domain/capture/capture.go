@@ -4,17 +4,13 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
 var (
 	ErrInvalid     = errors.New("invalid capture")
-	ErrMissing     = errors.New("capture or deck not found")
 	ErrUnavailable = errors.New("vision unavailable")
-	ErrConflict    = errors.New("capture conflict")
 	ErrQuota       = errors.New("capture limit reached")
-	ErrStorageFull = errors.New("capture storage limit reached")
 	ErrTooLarge    = errors.New("image too large")
 )
 
@@ -27,38 +23,8 @@ type Analysis struct {
 
 type Word struct {
 	Token
-	WordID, AddedDeckID      *int64
+	WordID                   *int64
 	Article, POS, EN, Status string
-}
-
-type Capture struct {
-	ID                            int64
-	Path, Category, Text, Context string
-	Enhanced                      bool
-	CreatedAt, UpdatedAt          time.Time
-	Words                         []Word
-}
-
-type Summary struct {
-	ID                    int64
-	Category, Excerpt     string
-	Enhanced              bool
-	CreatedAt             time.Time
-	WordCount, AddedCount int64
-}
-
-type Anchor struct {
-	CaptureID                              int64
-	Category, SurfaceForm, ContextSentence string
-	CreatedAt                              time.Time
-}
-
-type Commit struct {
-	DeckID  int64
-	Name    string
-	Added   int64
-	Version int32
-	Capture Capture
 }
 
 func Category(s string) bool {

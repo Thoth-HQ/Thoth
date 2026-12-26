@@ -22,15 +22,16 @@ export function useStudy(word: Word | undefined, revealed: boolean, userId?: num
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const url = word?.audio_word_url
+  const lemma = word?.lemma
 
   function replay() {
-    if (url) void audioPlayer.play(url)
+    if (lemma) void audioPlayer.play(url, { text: lemma })
   }
 
   useEffect(() => {
-    if (url && autoPlay === 'all') void audioPlayer.play(url)
+    if (lemma && autoPlay === 'all') void audioPlayer.play(url, { text: lemma })
     return audioPlayer.stop
-  }, [word?.id, url, revealed, autoPlay])
+  }, [word?.id, url, lemma, revealed, autoPlay])
 
   async function save(action: () => Promise<void>, onConflict?: () => void | Promise<void>) {
     if (locked.current) return

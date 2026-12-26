@@ -1,5 +1,5 @@
 import { getLearnSession, listWords } from '../api/client'
-import { audioPlayer, createSilentWavDataUrl } from '../audio/player'
+import { audioPlayer, audioTargetKey, createSilentWavDataUrl } from '../audio/player'
 import type { LexicalWord, Word } from '../types/api'
 import { getCachedActiveDeckId, getHomeCached, syncHomePacks } from './cache'
 import { getAllCachedWords, getCachedDeckPack, getCachedProgress, isUserProgressSynced } from './packStore'
@@ -14,8 +14,8 @@ export interface AudioWalkTrack {
   syllables: string | null
   article: string | null
   en: string
-  audio_word_url: string
-  example: { nl: string; en: string; audio_url: string } | null
+  audio_word_url: string | null
+  example: { nl: string; en: string; audio_url: string | null } | null
   is_favorite: boolean
 }
 
@@ -29,13 +29,12 @@ export interface AudioWalkState {
   activeUrl: string | null
 }
 
-export function buildAudioWalkTrack(word: LexicalWord, isFavorite: boolean): AudioWalkTrack | null {
-  if (!word.audio_word_url?.trim()) return null
-  const example = word.examples.find(item => item.audio_url?.trim())
+export function buildAudioWalkTrack(word: LexicalWord, isFavorite: boolean): AudioWalkTrack {
+  const example = word.examples.find(item => item.audio_url?.trim()) ?? word.examples[0]
   return {
     word_id: word.id, lemma: word.lemma, syllables: word.syllables, article: word.article,
-    en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url, is_favorite: isFavorite,
-    example: example?.audio_url ? { nl: example.nl, en: example.en, audio_url: example.audio_url } : null,
+    en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url?.trim() || null, is_favorite: isFavorite,
+    example: example ? { nl: example.nl, en: example.en, audio_url: example.audio_url?.trim() || null } : null,
   }
 }
 
@@ -155,10 +154,12 @@ export function createAudioWalkController({
     while (id === runId && tracks.length) {
       const track = tracks[index]
       const activeUrl = stage === 'word' ? track.audio_word_url : stage === 'example' ? track.example?.audio_url ?? null : null
-      update({ stage, status: 'playing', activeUrl, ...(stage === 'word' ? { index } : {}) })
+      const activeText = stage === 'word' ? track.lemma : stage === 'example' ? track.example?.nl ?? null : null
+      const activeKey = audioTargetKey(activeUrl, activeText)
+      update({ stage, status: 'playing', activeUrl: activeKey, ...(stage === 'word' ? { index } : {}) })
       if (id !== runId) return
-      const result = activeUrl
-        ? await player.playAndWait(activeUrl)
+      const result = activeKey
+        ? await player.playAndWait(activeUrl, activeText ? { text: activeText } : undefined)
         : await player.playAndWait(createSilentWavDataUrl(stage === 'pause' ? wordPauseMs : trackGapMs), { rate: 1 })
       if (id !== runId) return
       if (result !== 'ended') {

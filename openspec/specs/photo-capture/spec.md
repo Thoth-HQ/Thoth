@@ -10,46 +10,57 @@ Defines on-device OCR photo capture, optional cloud Vision enhancement with per-
 
 ### Requirement: Capture capability discovery and Demo guard
 
-`GET /api/captures/capabilities` SHALL report whether cloud Vision enhancement is enabled for the caller (`vision_enabled`) and current quota/limit metadata. For Demo sessions, `vision_enabled` MUST be `false`, and both `POST /api/captures` and `POST /api/captures/{id}/enhance` MUST be rejected with HTTP `403 Forbidden`.
+`GET /api/captures/capabilities` SHALL report whether cloud Vision enhancement is enabled for the caller (`vision_enabled`) and current daily quota metadata (`daily_limit`, `remaining_today`). For Demo sessions, `vision_enabled` MUST be `false` with zeroed quota fields, and `POST /api/captures/enhance` MUST be rejected with HTTP `403 Forbidden`.
 
 #### Scenario: Demo user sees Vision disabled and cannot upload captures
 
-- **WHEN** an authenticated Demo user calls `GET /api/captures/capabilities` or `POST /api/captures`
-- **THEN** capabilities report `vision_enabled: false` and upload returns HTTP `403 Forbidden`
-
-### Requirement: Per-user capture lifecycle and authenticated image serving (As-Is)
-
-Non-demo users SHALL be able to create (`POST /api/captures`, max 500 per user), list (`GET /api/captures`), read (`GET /api/captures/{id}`), update (`PATCH /api/captures/{id}`), delete (`DELETE /api/captures/{id}`), fetch raw images (`GET /api/captures/{id}/image`), and view word anchors (`GET /api/words/{id}/captures`) scoped to their `user_id`. Raw images MUST be served only via the authenticated backend endpoint, and deletes MUST enqueue `capture_pending_deletes` for orphan cleanup.
-
-#### Scenario: Cross-user capture image access is denied
-
-- **WHEN** User B requests `GET /api/captures/{id}/image` or `GET /api/captures/{id}` for a capture owned by User A
-- **THEN** the system returns HTTP `404 Not Found` without leaking image bytes or metadata
-
-#### Scenario: Capture storage cap prevents unbounded uploads
-
-- **WHEN** a user already holds 500 stored captures and attempts `POST /api/captures`
-- **THEN** the system rejects the upload with HTTP `409 Conflict` or `422`/`400` without storing an orphaned file
+- **WHEN** an authenticated Demo user calls `GET /api/captures/capabilities` or `POST /api/captures/enhance`
+- **THEN** capabilities return `{vision_enabled: false, daily_limit: 0, remaining_today: 0}` and `POST /api/captures/enhance` returns HTTP `403 Forbidden`
 
 ### Requirement: Optional cloud Vision enhancement with attempt-based daily quota
 
-When cloud Vision is configured, `POST /api/captures/{id}/enhance` SHALL deduct the user's daily quota (`capture_daily_usage`, default 20/day) in a short transaction **before** invoking the external Vision API outside any database transaction. Local OCR, unconfigured Vision, and pre-call validation failures MUST NOT deduct quota; once an external Vision call is initiated, quota remains deducted even if the upstream provider fails.
+When cloud Vision is configured, stateless `POST /api/captures/enhance` SHALL validate and re-encode the uploaded image in memory, deduct `capture_daily_usage` in a short transaction **before** calling the external Vision API outside any database transaction, and discard the image without persisting it. Local OCR, unconfigured Vision, and pre-call validation failures MUST NOT deduct quota; once an external call begins, quota stays deducted even if upstream fails.
 
 #### Scenario: Vision quota is deducted outside the external HTTP call
 
-- **WHEN** a user triggers `POST /api/captures/{id}/enhance` with remaining daily quota
-- **THEN** the backend atomically increments `capture_daily_usage` before calling the Vision API and closes the DB transaction before the HTTP request begins
+- **WHEN** a non-demo user submits a valid image to `POST /api/captures/enhance` with remaining daily quota
+- **THEN** the backend atomically increments `capture_daily_usage` for the `Europe/Amsterdam` date, closes the database transaction before the external HTTP request starts, returns `{category, extracted_text, context, words}`, and writes no image file or capture row
 
 #### Scenario: Exhausted Vision quota rejects enhancement
 
-- **WHEN** a user has already used their daily Vision quota and calls `POST /api/captures/{id}/enhance`
+- **WHEN** a user has exhausted their daily Vision quota and calls `POST /api/captures/enhance`
 - **THEN** the system returns HTTP `429 Too Many Requests` without calling the external Vision provider
 
-### Requirement: Committing extracted capture words to a private deck (As-Is)
+#### Scenario: Invalid upload fails before quota deduction and leaves no stored photo
 
-`POST /api/captures/{id}/commit` SHALL add matched words from the user's capture into a user-owned private deck. When an `Idempotency-Key` header is supplied, it MUST be a single valid non-empty key (≤ 128 chars) and replay stored results idempotently via `capture_commit_operations`.
+- **WHEN** a non-demo user uploads an empty, oversized (> 5 MiB), non-image, or over-dimensioned file to `POST /api/captures/enhance`
+- **THEN** the system rejects the request with HTTP `400 Bad Request` or `413 Payload Too Large` without deducting `capture_daily_usage`, calling Vision, or storing any file
 
-#### Scenario: Invalid duplicate Idempotency-Key header on capture commit returns 400
+#### Scenario: Upstream Vision failure keeps quota deducted without persisting image
 
-- **WHEN** a client sends multiple or empty `Idempotency-Key` headers to `POST /api/captures/{id}/commit`
-- **THEN** the system returns HTTP `400 Bad Request`
+- **WHEN** the external Vision provider fails, times out, or returns invalid output after the call has been initiated
+- **THEN** the system returns HTTP `503 Service Unavailable`, keeps the deducted `capture_daily_usage` count, and stores no image or capture history on the server
+
+### Requirement: Device-local 7-day capture history and stateless word matching
+
+Capture photos, OCR text, Vision results, and matched word lists MUST be stored only in browser IndexedDB partitioned by `user_id` with exact 168-hour expiry, read-time expiration filtering, runtime pruning, and manual deletion, visible solely in the Capture UI. Stateless `POST /api/captures/match` (per-user rate-limited) SHALL match submitted Dutch text or lemmas against `words`, `dict_forms`, `dict_entries`, and caller `user_progress` without persisting capture records.
+
+#### Scenario: Expired local captures are hidden immediately and pruned at runtime
+
+- **WHEN** a local capture record reaches 168 hours past creation and the user opens Captures or triggers a read/write cycle
+- **THEN** the expired record is excluded immediately on read and deleted from IndexedDB during runtime pruning
+
+#### Scenario: Local captures remain isolated per authenticated user
+
+- **WHEN** User B signs in on the same browser after User A saved local captures
+- **THEN** User B sees only User B's own non-expired local captures and never sees User A's photos or text
+
+#### Scenario: Stateless matching and private-deck saving persist no capture records on the server
+
+- **WHEN** a user runs on-device OCR, calls `POST /api/captures/match`, and adds matched words to a private deck
+- **THEN** matching returns up to 80 matched word entries scoped to the caller's `user_progress`, saving reuses `POST /api/decks` and `POST /api/decks/{id}/words`, and no capture image or OCR history is written to the server database or disk
+
+#### Scenario: Word detail omits the Photo button
+
+- **WHEN** a learner opens a word detail view during Learn, Review, or Library browsing
+- **THEN** no `Photo` button or capture-anchor sheet is rendered

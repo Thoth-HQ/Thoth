@@ -67,7 +67,7 @@ it('runs spelling dictation flow, keeps syllables hidden until answer, tolerates
   expect(screen.getByRole('link', { name: 'Back to Practice' })).toHaveAttribute('href', '/practice')
   expect(request.mock.calls[0][0]).toBe('/api/practice/spelling?limit=15')
   expect(screen.queryByText('fiets')).toBeNull()
-  await waitFor(() => expect(audioPlayer.play).toHaveBeenCalledWith('/audio/fiets.mp3'))
+  await waitFor(() => expect(audioPlayer.play).toHaveBeenCalledWith('/audio/fiets.mp3', { text: 'fiets' }))
 
   fireEvent.click(screen.getByRole('button', { name: 'Play audio' }))
   expect(audioPlayer.play).toHaveBeenCalledTimes(2)

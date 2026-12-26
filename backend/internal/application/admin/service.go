@@ -16,8 +16,8 @@ type PublicDeck struct {
 }
 
 type Counts struct {
-	Users, PublicDecks, PrivateDecks, Words                           int64
-	DictEntries, CorpusSentences, UserCaptures, CapturePendingDeletes int64
+	Users, PublicDecks, PrivateDecks, Words int64
+	DictEntries, CorpusSentences            int64
 }
 
 type Migrations struct{ Applied, Pending []string }

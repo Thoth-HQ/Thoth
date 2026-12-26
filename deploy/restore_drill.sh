@@ -5,8 +5,6 @@ umask 077
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-$REPO_ROOT/data/backups}"
 DUMP_FILE="${DUMP_FILE:-}"
-CAPTURES_ARCHIVE="${CAPTURES_ARCHIVE:-}"
-ALLOW_MISSING_CAPTURES=0
 MIN_USERS=0
 MIN_WORDS=0
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:16-alpine}"
@@ -19,8 +17,6 @@ Usage: deploy/restore_drill.sh [options]
 
 Options:
   --dump PATH               Database dump file (default: latest thoth_*.dump in BACKUP_DIR)
-  --captures PATH           Captures tar.gz archive (default: matching sibling archive if present)
-  --allow-missing-captures  Do not fail if DB has user_captures rows without a captures archive
   --min-users N             Minimum expected row count in users (default: 0)
   --min-words N             Minimum expected row count in words (default: 0)
   --postgres-image IMG      PostgreSQL image for isolated drill container (default: postgres:16-alpine)
@@ -33,8 +29,6 @@ EOF
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dump) DUMP_FILE="${2:?--dump requires a path}"; shift 2 ;;
-        --captures) CAPTURES_ARCHIVE="${2:?--captures requires a path}"; shift 2 ;;
-        --allow-missing-captures) ALLOW_MISSING_CAPTURES=1; shift ;;
         --min-users) MIN_USERS="${2:?--min-users requires an integer}"; shift 2 ;;
         --min-words) MIN_WORDS="${2:?--min-words requires an integer}"; shift 2 ;;
         --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image requires an image}"; shift 2 ;;
@@ -54,20 +48,6 @@ if [[ -z "$DUMP_FILE" ]]; then
 fi
 [[ -n "$DUMP_FILE" && -f "$DUMP_FILE" && -s "$DUMP_FILE" ]] || { echo "Dump file is missing or empty: ${DUMP_FILE:-<none>}" >&2; exit 1; }
 
-if [[ -z "$CAPTURES_ARCHIVE" ]]; then
-    dump_base="$(basename "$DUMP_FILE")"
-    if [[ "$dump_base" == thoth_*.dump ]]; then
-        candidate="$(dirname "$DUMP_FILE")/thoth_captures_${dump_base#thoth_}"
-        candidate="${candidate%.dump}.tar.gz"
-        if [[ -f "$candidate" ]]; then
-            CAPTURES_ARCHIVE="$candidate"
-        fi
-    fi
-elif [[ ! -f "$CAPTURES_ARCHIVE" ]]; then
-    echo "Captures archive not found: $CAPTURES_ARCHIVE" >&2
-    exit 1
-fi
-
 now_ms() {
     local ts
     ts="$(date +%s%3N 2>/dev/null || true)"
@@ -79,11 +59,9 @@ now_ms() {
 }
 
 CONTAINER_NAME="thoth-restore-drill-$$-$(date +%s)"
-WORK_DIR="$(mktemp -d)"
 PROM_TMP=""
 cleanup() {
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-    rm -rf -- "$WORK_DIR"
     if [[ -n "$PROM_TMP" ]]; then rm -f -- "$PROM_TMP"; fi
 }
 trap cleanup EXIT
@@ -123,9 +101,8 @@ psql_query() {
 required_tables=(
     schema_migrations users decks words deck_words user_deck_settings
     user_progress review_logs daily_checkins dict_entries dict_forms
-    corpus_sentences user_captures capture_words
-    study_operations user_preferences user_word_notes user_favorite_examples
-    sprint_sessions capture_daily_usage capture_commit_operations capture_pending_deletes
+    corpus_sentences study_operations user_preferences user_word_notes
+    user_favorite_examples sprint_sessions capture_daily_usage
 )
 for tbl in "${required_tables[@]}"; do
     exists="$(psql_query "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '$tbl')")"
@@ -154,39 +131,9 @@ cnt_review_logs="$(count_table review_logs)"
 cnt_daily_checkins="$(count_table daily_checkins)"
 cnt_dict_entries="$(count_table dict_entries)"
 cnt_corpus_sentences="$(count_table corpus_sentences)"
-cnt_user_captures="$(count_table user_captures)"
 
 (( cnt_users >= MIN_USERS )) || { echo "users count $cnt_users is below minimum $MIN_USERS" >&2; exit 1; }
 (( cnt_words >= MIN_WORDS )) || { echo "words count $cnt_words is below minimum $MIN_WORDS" >&2; exit 1; }
-
-capture_keys=()
-while IFS= read -r key; do
-    [[ -n "$key" ]] && capture_keys+=("$key")
-done < <(psql_query "SELECT user_id::text || '/' || image_path FROM user_captures WHERE image_path <> '' ORDER BY id")
-
-capture_files_verified=0
-captures_status="none"
-if [[ -n "$CAPTURES_ARCHIVE" ]]; then
-    tar -tzf "$CAPTURES_ARCHIVE" >/dev/null
-    tar -xzf "$CAPTURES_ARCHIVE" -C "$WORK_DIR" --no-same-owner
-    [[ -d "$WORK_DIR/captures" ]] || { echo "Captures archive is missing top-level captures/ directory" >&2; exit 1; }
-    for rel in "${capture_keys[@]}"; do
-        target="$WORK_DIR/captures/$rel"
-        if [[ ! -f "$target" || ! -s "$target" ]]; then
-            echo "Missing or empty capture file in archive for DB entry: $rel" >&2
-            exit 1
-        fi
-        capture_files_verified=$((capture_files_verified + 1))
-    done
-    captures_status="verified"
-elif (( ${#capture_keys[@]} > 0 )); then
-    if [[ "$ALLOW_MISSING_CAPTURES" -eq 1 ]]; then
-        captures_status="skipped_missing"
-    else
-        echo "DB contains ${#capture_keys[@]} user_captures files but no captures archive was found" >&2
-        exit 1
-    fi
-fi
 
 drill_end_ms="$(now_ms)"
 rto_ms=$((drill_end_ms - drill_start_ms))
@@ -218,8 +165,6 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
     jq -n \
         --arg status "PASS" \
         --arg dump_file "$DUMP_FILE" \
-        --arg captures_archive "${CAPTURES_ARCHIVE}" \
-        --arg captures_status "$captures_status" \
         --arg latest_migration "$latest_migration" \
         --argjson dump_bytes "$dump_bytes" \
         --argjson restore_ms "$restore_ms" \
@@ -229,8 +174,6 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
         --argjson migrations_applied "$migrations_applied" \
         --argjson invalid_constraints "$invalid_constraints" \
         --argjson fk_constraints_validated "$fk_constraints_validated" \
-        --argjson capture_files_expected "${#capture_keys[@]}" \
-        --argjson capture_files_verified "$capture_files_verified" \
         --argjson users "$cnt_users" \
         --argjson decks "$cnt_decks" \
         --argjson words "$cnt_words" \
@@ -240,7 +183,6 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
         --argjson daily_checkins "$cnt_daily_checkins" \
         --argjson dict_entries "$cnt_dict_entries" \
         --argjson corpus_sentences "$cnt_corpus_sentences" \
-        --argjson user_captures "$cnt_user_captures" \
         '{
             status: $status,
             dump_file: $dump_file,
@@ -253,10 +195,6 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
             latest_migration: $latest_migration,
             invalid_constraints: $invalid_constraints,
             fk_constraints_validated: $fk_constraints_validated,
-            captures_archive: (if $captures_archive == "" then null else $captures_archive end),
-            captures_status: $captures_status,
-            capture_files_expected: $capture_files_expected,
-            capture_files_verified: $capture_files_verified,
             counts: {
                 users: $users,
                 decks: $decks,
@@ -266,8 +204,7 @@ if [[ "$JSON_OUTPUT" -eq 1 ]]; then
                 review_logs: $review_logs,
                 daily_checkins: $daily_checkins,
                 dict_entries: $dict_entries,
-                corpus_sentences: $corpus_sentences,
-                user_captures: $user_captures
+                corpus_sentences: $corpus_sentences
             }
         }'
 else
@@ -277,10 +214,9 @@ Dump: $DUMP_FILE ($dump_bytes bytes)
 RTO: ${rto_seconds}s (restore=${restore_ms}ms, verify=${verify_ms}ms)
 Migrations: $migrations_applied (latest=${latest_migration:-none})
 Constraints: invalid=$invalid_constraints, validated_fks=$fk_constraints_validated
-Captures: status=$captures_status (verified=$capture_files_verified/${#capture_keys[@]})
 Counts:
   users=$cnt_users  decks=$cnt_decks  words=$cnt_words  deck_words=$cnt_deck_words
   user_progress=$cnt_user_progress  review_logs=$cnt_review_logs  daily_checkins=$cnt_daily_checkins
-  dict_entries=$cnt_dict_entries  corpus_sentences=$cnt_corpus_sentences  user_captures=$cnt_user_captures
+  dict_entries=$cnt_dict_entries  corpus_sentences=$cnt_corpus_sentences
 EOF
 fi

@@ -27,7 +27,10 @@ func TestNormalizeLookupQuery(t *testing.T) {
 }
 
 func TestAudioLemma(t *testing.T) {
-	for _, raw := range []string{"../etc/passwd", "a/b", "/huis", "huis\\", "..huis", "a\nb", "\twoord", "a\x00b", "\xff", "", "?!", strings.Repeat("é", 101)} {
+	if _, err := NormalizeAudioLemma(strings.Repeat("é", 300)); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"../etc/passwd", "a/b", "/huis", "huis\\", "..huis", "a\nb", "\twoord", "a\x00b", "\xff", "", "?!", strings.Repeat("é", 301)} {
 		if _, err := NormalizeAudioLemma(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("accepted %q", raw)
 		}
