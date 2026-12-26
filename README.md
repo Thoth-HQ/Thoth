@@ -6,7 +6,7 @@
 
 Self-hosted Dutch vocabulary trainer built as a mobile-first PWA. Learn words in context, drill articles, conjugations, spelling, cloze, and word order, and schedule long-term reviews with FSRS v4.
 
-**[Try the live demo](https://demo.thothlang.app)** - Click **Try Demo** to explore the built-in 100-word **Dutch Essentials** deck with no sign-up. The shared sandbox resets on the hour and restricts persistent free-text writes and paid external APIs.
+**[Try the live demo](https://demo.thothlang.app)**
 
 ## Screenshots
 
