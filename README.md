@@ -6,7 +6,7 @@
 
 Self-hosted Dutch vocabulary trainer built as a mobile-first PWA. Learn words in context, drill articles, conjugations, spelling, cloze, and word order, and schedule long-term reviews with FSRS v4.
 
-**[Try the live demo](https://demo.thothlang.app)** — Click **Try Demo** to explore the built-in 100-word **Dutch Essentials** deck with no sign-up. The shared sandbox resets on the hour and restricts persistent free-text writes and paid external APIs.
+**[Try the live demo](https://demo.thothlang.app)** - Click **Try Demo** to explore the built-in 100-word **Dutch Essentials** deck with no sign-up. The shared sandbox resets on the hour and restricts persistent free-text writes and paid external APIs.
 
 ## Screenshots
 
@@ -99,11 +99,11 @@ Single-node run through Caddy at commit `c457999` (PostgreSQL 512 MiB / 1.5 vCPU
 
 ## Documentation
 
-- [OpenSpec specifications](openspec/specs/) — behavioral baseline across 13 capabilities
+- [OpenSpec specifications](openspec/specs/) - behavioral baseline across 13 capabilities
 - [Architecture](docs/Architecture.md) — module boundaries, data ownership, transactions, and lock orders
 - [ADRs](docs/decisions/README.md) — architectural decision records
-- [Testing & traceability](docs/testing.md) — capability-to-suite mapping and verification entrypoints
-- [Deployment & recovery](deploy/DEPLOY.md) — configuration, backups, restore drills, rollback, and monitoring
+- [Testing & traceability](docs/testing.md) - capability-to-suite mapping and verification entrypoints
+- [Deployment & recovery](deploy/DEPLOY.md) - configuration, backups, restore drills, rollback, and monitoring
 
 ## License & content
 
