@@ -17,6 +17,8 @@ function GrammarPracticeSession({ userId, packId }: { userId: number; packId: Gr
       getItemKey={item => item.id}
       getLemma={item => item.rule_label}
       getAudioUrl={() => null}
+      getAudioText={() => null}
+      getMissedAudioText={item => formatGrammarSentence(item.starts_with, item.tokens, item.punctuation)}
       renderMissedContent={item => (
         <>
           <p lang="nl" className="text-sm font-semibold text-[var(--ink)]">

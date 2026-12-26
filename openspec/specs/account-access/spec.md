@@ -71,7 +71,7 @@ Every authenticated HTTP endpoint SHALL require a valid `Authorization: Bearer <
 
 ### Requirement: Passwordless Demo sandbox access and abuse guards
 
-When `DEMO_USER_EMAIL` is configured (distinct from `SEED_ADMIN_EMAIL`), the system SHALL allow passwordless login via `POST /api/auth/demo` (30 req/min/IP), returning `{token, user, reset}` with `user.is_demo = true`. Password login (`POST /api/auth/login`) MUST be rejected for the Demo email, Demo sessions MUST block photo capture uploads, Vision enhancement, and uncached online TTS, and Demo seeding MUST NOT create mistake or weak-word records.
+When `DEMO_USER_EMAIL` is configured (distinct from `SEED_ADMIN_EMAIL`), the system SHALL allow passwordless login via `POST /api/auth/demo` (30 req/min/IP), returning `{token, user, reset}` with `user.is_demo = true`. Password login (`POST /api/auth/login`) MUST be rejected for the Demo email, Demo sessions MUST block cloud Vision enhancement and uncached online TTS, and Demo seeding MUST NOT create mistake or weak-word records.
 
 #### Scenario: Password login blocked for Demo email
 
@@ -85,7 +85,7 @@ When `DEMO_USER_EMAIL` is configured (distinct from `SEED_ADMIN_EMAIL`), the sys
 
 #### Scenario: Demo session blocks uploads and paid external APIs
 
-- **WHEN** an authenticated Demo user calls `POST /api/captures` or `POST /api/captures/{id}/enhance`
+- **WHEN** an authenticated Demo user calls `POST /api/captures/enhance`
 - **THEN** the system returns HTTP `403 Forbidden`
 
 ### Requirement: Manual Demo reset restricted to Demo sessions

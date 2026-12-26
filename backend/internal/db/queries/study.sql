@@ -436,18 +436,6 @@ WHERE f.user_id = sqlc.arg(user_id)
   AND (f.word_id IS NOT NULL OR f.target_forms <> '[]'::jsonb)
 ORDER BY f.created_at DESC, f.id DESC LIMIT sqlc.arg(candidate_limit);
 
--- name: ListClozeCaptureCandidates :many
-SELECT cw.capture_id AS source_id, cw.word_id, cw.context_sentence AS nl, cw.surface_form,
-       COALESCE(w.lemma, cw.lemma)::text AS lemma, w.article, w.syllables,
-       COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
-FROM capture_words cw JOIN user_captures c ON c.id = cw.capture_id AND c.user_id = cw.user_id
-LEFT JOIN words w ON w.id = cw.word_id
-WHERE cw.user_id = sqlc.arg(user_id)
-  AND (sqlc.narg(capture_id)::bigint IS NULL OR cw.capture_id = sqlc.narg(capture_id))
-  AND (sqlc.narg(word_id)::bigint IS NULL OR cw.word_id = sqlc.narg(word_id))
-  AND cw.context_sentence <> '' AND cw.surface_form <> ''
-ORDER BY c.created_at DESC, cw.capture_id DESC, cw.sort_order, cw.lemma LIMIT sqlc.arg(candidate_limit);
-
 -- name: DeleteExpiredStudyOperation :exec
 DELETE FROM study_operations WHERE user_id = $1 AND operation_key = $2 AND created_at < $3;
 

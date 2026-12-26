@@ -408,7 +408,7 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 		check(t, err)
 		seen := map[string]bool{}
 		for _, w := range items {
-			if w.AudioWordURL == "" || w.Variants == nil || seen[w.Lemma] {
+			if (w.Lemma == "wagen" && w.AudioWordURL != nil) || w.Variants == nil || seen[w.Lemma] {
 				t.Fatal(w)
 			}
 			if w.Lemma == "leven" && !slices.Equal(w.Variants, []string{"levens"}) {
@@ -416,7 +416,7 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 			}
 			seen[w.Lemma] = true
 		}
-		if seen["fiets"] != (uid == a) || seen["wagen"] || seen["opbellen"] || !seen["uitspraak"] || !seen["eten"] || !seen["leven"] {
+		if seen["fiets"] != (uid == a) || !seen["wagen"] || !seen["opbellen"] || !seen["uitspraak"] || !seen["eten"] || !seen["leven"] {
 			t.Fatal(uid, seen)
 		}
 		if uid == a {

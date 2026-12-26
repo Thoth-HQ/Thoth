@@ -6,7 +6,7 @@ import { getCachedActiveDeckId, getHomeCached, syncHomePacks } from './cache'
 import { getAllCachedWords, getCachedDeckPack, getCachedProgress, isUserProgressSynced } from './packStore'
 import { buildAudioWalkTrack, createAudioWalkController, loadAudioWalkTracks, sampleLocalAudioWalkTracks } from './audioWalk'
 
-vi.mock('../api/client', () => ({ getLearnSession: vi.fn(), listWords: vi.fn() }))
+vi.mock('../api/client', () => ({ getLearnSession: vi.fn(), listWords: vi.fn(), lookupAudio: vi.fn() }))
 vi.mock('./cache', () => ({ getCachedActiveDeckId: vi.fn(), getHomeCached: vi.fn(), syncHomePacks: vi.fn() }))
 vi.mock('./packStore', () => ({
   getAllCachedWords: vi.fn(), getCachedDeckPack: vi.fn(), getCachedProgress: vi.fn(), isUserProgressSynced: vi.fn(),
@@ -36,10 +36,15 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-it('requires word audio and selects the first voiced example', () => {
-  expect(buildAudioWalkTrack({ ...word(1), audio_word_url: ' ' }, false)).toBeNull()
+it('keeps words without audio files and selects a voiced example first or falls back to the first example', () => {
+  expect(buildAudioWalkTrack({ ...word(1), audio_word_url: ' ' }, false)).toMatchObject({
+    word_id: 1, audio_word_url: null, example: { nl: 'Een fiets', en: 'A bike', audio_url: 'e1' },
+  })
   expect(buildAudioWalkTrack(word(1), true)).toMatchObject({
     word_id: 1, en: 'bike', is_favorite: true, example: { nl: 'Een fiets', en: 'A bike', audio_url: 'e1' },
+  })
+  expect(buildAudioWalkTrack({ ...word(1), examples: [{ id: 1, nl: 'Zonder audio', en: 'No audio', target_forms: [], audio_url: null }] }, false)).toMatchObject({
+    example: { nl: 'Zonder audio', en: 'No audio', audio_url: null },
   })
   expect(buildAudioWalkTrack({ ...word(1), examples: [], senses: [] }, false)).toMatchObject({ en: '', example: null })
 })
@@ -63,9 +68,9 @@ it('finds a favorite beyond the first 250 active deck words', () => {
   expect(sampleLocalAudioWalkTracks(9, 'favorites', 1)?.[0].word_id).toBe(301)
 })
 
-it('uses the active pack without network or progress sync and limits playable tracks', async () => {
+it('uses the active pack without network or progress sync and includes words without MP3s', async () => {
   vi.mocked(getCachedDeckPack).mockReturnValue({ ...pack, words: [{ ...word(1), audio_word_url: null }, word(2), word(3)] })
-  expect(await loadAudioWalkTracks(9, 'deck', 1)).toEqual([buildAudioWalkTrack(word(2), true)])
+  expect(await loadAudioWalkTracks(9, 'deck', 1)).toEqual([buildAudioWalkTrack({ ...word(1), audio_word_url: null }, false)])
   expect(getCachedDeckPack).toHaveBeenCalledWith(9, 7)
   expect(getHomeCached).not.toHaveBeenCalled()
   expect(getLearnSession).not.toHaveBeenCalled()
@@ -228,4 +233,42 @@ it('cancels a pending start when paused immediately and restarts the same clip',
   await controller.resume()
   expect(element.src).toBe('w1')
   expect(player.getState().status).toBe('playing')
+})
+
+it('pauses and restarts a SpeechSynthesis track cleanly without skipping stages', async () => {
+  const speak = vi.fn()
+  const cancel = vi.fn()
+  const synth = {
+    speaking: false, pending: false,
+    getVoices: () => [{ lang: 'nl-NL', localService: true, default: true } as SpeechSynthesisVoice],
+    speak, cancel, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  } as unknown as SpeechSynthesis
+  const utterances: { onend: (() => void) | null }[] = []
+  const player = createAudioPlayer(() => ({
+    src: '', ended: false, playbackRate: 1, onended: null, onerror: null,
+    play: vi.fn(async () => {}), pause: vi.fn(),
+  } as unknown as HTMLAudioElement), {
+    speechSynthesis: synth,
+    createUtterance: () => {
+      const u = { lang: '', voice: null, rate: 1, onend: null, onerror: null }
+      utterances.push(u)
+      return u as unknown as SpeechSynthesisUtterance
+    },
+  })
+  const controller = createAudioWalkController({ player })
+  controller.setTracks([buildAudioWalkTrack({ ...word(1), audio_word_url: null, examples: [] }, false)])
+  controller.play()
+  await Promise.resolve()
+  expect(speak).toHaveBeenCalledTimes(1)
+  expect(controller.getState()).toMatchObject({ status: 'playing', stage: 'word', activeUrl: 'tts:fiets1' })
+  controller.pause()
+  expect(cancel).toHaveBeenCalled()
+  expect(controller.getState().status).toBe('paused')
+  await controller.resume()
+  expect(speak).toHaveBeenCalledTimes(2)
+  expect(controller.getState().status).toBe('playing')
+  utterances[1].onend?.()
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(controller.getState()).toMatchObject({ status: 'idle', stage: 'idle' })
 })

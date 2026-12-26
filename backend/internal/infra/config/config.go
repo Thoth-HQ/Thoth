@@ -43,12 +43,10 @@ func LoadAdmin() (AdminConfig, error) {
 type Config struct {
 	LogLevel          slog.Level
 	LogFormat         string
-	CapturesDir       string
 	VisionAPIKey      string
 	VisionBaseURL     string
 	VisionModel       string
 	CaptureDailyLimit int
-	CaptureMaxPerUser int
 	DatabaseURL       string
 	Port              string
 	MetricsAddr       string
@@ -85,7 +83,6 @@ func Load() (Config, error) {
 	c := Config{
 		LogLevel:          base.LogLevel,
 		LogFormat:         base.LogFormat,
-		CapturesDir:       env("CAPTURES_DIR", "./data/captures"),
 		VisionAPIKey:      os.Getenv("VISION_API_KEY"),
 		VisionBaseURL:     env("VISION_BASE_URL", "https://api.openai.com/v1"),
 		VisionModel:       env("VISION_MODEL", "gpt-4o-mini"),
@@ -116,10 +113,6 @@ func Load() (Config, error) {
 	c.CaptureDailyLimit, err = strconv.Atoi(env("CAPTURE_DAILY_LIMIT", "20"))
 	if err != nil || c.CaptureDailyLimit < 0 || c.CaptureDailyLimit > 1000 {
 		return Config{}, errors.New("CAPTURE_DAILY_LIMIT must be between 0 and 1000")
-	}
-	c.CaptureMaxPerUser, err = strconv.Atoi(env("CAPTURE_MAX_PER_USER", "500"))
-	if err != nil || c.CaptureMaxPerUser < 1 || c.CaptureMaxPerUser > 10000 {
-		return Config{}, errors.New("CAPTURE_MAX_PER_USER must be between 1 and 10000")
 	}
 	c.Location, err = time.LoadLocation("Europe/Amsterdam")
 	if err != nil {

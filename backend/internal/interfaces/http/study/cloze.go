@@ -28,8 +28,6 @@ func (h Handler) ClozePractice(_ http.ResponseWriter, r *http.Request, uid int64
 		switch key {
 		case "sentence_id":
 			query.SentenceID = &id
-		case "capture_id":
-			query.CaptureID = &id
 		case "word_id":
 			query.WordID = &id
 		default:

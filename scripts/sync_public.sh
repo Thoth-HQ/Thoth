@@ -210,8 +210,6 @@ CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('user_preferences',   true,  (SELECT count(*) FROM user_preferences)),
     ('user_word_notes',    true,  (SELECT count(*) FROM user_word_notes)),
     ('user_favorite_examples', true, (SELECT count(*) FROM user_favorite_examples)),
-    ('user_captures',      true,  (SELECT count(*) FROM user_captures)),
-    ('capture_words',      true,  (SELECT count(*) FROM capture_words)),
     ('capture_daily_usage',true,  (SELECT count(*) FROM capture_daily_usage)),
     ('sprint_sessions',    true,  (SELECT count(*) FROM sprint_sessions));
 CREATE TEMP TABLE pre_counts ON COMMIT DROP AS SELECT * FROM sync_counts;

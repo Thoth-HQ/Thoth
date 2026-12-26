@@ -255,14 +255,12 @@ func writeUsers(out io.Writer, users []domainaccount.UserSummary, asJSON bool) e
 
 func writeStatus(out io.Writer, status applicationadmin.Status, asJSON bool) error {
 	type counts struct {
-		Users                 int64 `json:"users"`
-		PublicDecks           int64 `json:"public_decks"`
-		PrivateDecks          int64 `json:"private_decks"`
-		Words                 int64 `json:"words"`
-		DictEntries           int64 `json:"dict_entries"`
-		CorpusSentences       int64 `json:"corpus_sentences"`
-		UserCaptures          int64 `json:"user_captures"`
-		CapturePendingDeletes int64 `json:"capture_pending_deletes"`
+		Users           int64 `json:"users"`
+		PublicDecks     int64 `json:"public_decks"`
+		PrivateDecks    int64 `json:"private_decks"`
+		Words           int64 `json:"words"`
+		DictEntries     int64 `json:"dict_entries"`
+		CorpusSentences int64 `json:"corpus_sentences"`
 	}
 	c := (*counts)(status.Counts)
 	if asJSON {
@@ -275,6 +273,6 @@ func writeStatus(out io.Writer, status applicationadmin.Status, asJSON bool) err
 		_, err := fmt.Fprintln(out, "Counts unavailable")
 		return err
 	}
-	_, err := fmt.Fprintf(out, "Users: %d\nPublic decks: %d\nPrivate decks: %d\nWords: %d\nDictionary entries: %d\nCorpus sentences: %d\nUser captures: %d\nPending deletes: %d\n", c.Users, c.PublicDecks, c.PrivateDecks, c.Words, c.DictEntries, c.CorpusSentences, c.UserCaptures, c.CapturePendingDeletes)
+	_, err := fmt.Fprintf(out, "Users: %d\nPublic decks: %d\nPrivate decks: %d\nWords: %d\nDictionary entries: %d\nCorpus sentences: %d\n", c.Users, c.PublicDecks, c.PrivateDecks, c.Words, c.DictEntries, c.CorpusSentences)
 	return err
 }

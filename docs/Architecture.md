@@ -24,9 +24,9 @@ Thoth runs as a single-host 3-container Docker Compose stack targeted at a 2 vCP
                                ▼
 ┌────────────────────────────────────────────────────────────────────┐
 │ thoth-backend (Go 1.26 / Alpine 3.24, 256m, UID 10001, read-only)  │
-│  ├─ HTTP API (:8080, chi) + authenticated /api/captures/{id}/image │
+│  ├─ HTTP API (:8080, chi)                                          │
 │  ├─ Prometheus metrics (:9090, internal)                           │
-│  ├─ Embedded SQL migrations (001–011) + starter deck auto-seed     │
+│  ├─ Embedded SQL migrations (001–012) + starter deck auto-seed     │
 │  └─ Optional external HTTP: Azure Speech TTS, OpenAI-compatible Vision │
 └────────────────────────────────────────────────────────────────────┘
           │ pgxpool (max 15 conns)                ▲
@@ -49,30 +49,29 @@ The Go backend (`backend/`, `CGO_ENABLED=0`) is a 4-layer modular monolith (`dom
 
 | Layer / Package | Responsibility | Boundary & Allowed Exceptions |
 |---|---|---|
-| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`011`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
+| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`012`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
 | `internal/domain/{account,srs,dictionary,study,corpus,capture}` | Entities, value objects, FSRS scheduling wrapper, tokenization/normalization, distractor selection, `LocalDay`, graduation/review state transitions, idempotency validation, domain errors, repository ports. | Strictly NO `pgx`, `sqlc`, `net/http`, filesystem, or HTTP JSON tags. **Allowed exception**: side-effect-free pure computation libraries (`go-fsrs/v4`, `golang.org/x/text`). |
 | `internal/application/{account,dictionary,study,corpus,capture,admin}` | Use-case services, input/output structs, minimal external ports (`PasswordHasher`, `TokenSigner`, `TTSProvider`, `AudioStore`, `VisionClient`). Write methods accept explicit `OccurredAt` and `OperationKey`. | Depends only on `domain/*` and narrow port interfaces. No `pgx.Tx` or SQL. |
-| `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture}` | Config validation, `pgxpool` & migration runner, HS256 JWT (7d TTL) + bcrypt, Azure/Noop TTS, `persistence/*` repositories, static/private pack verification, structured logging, Prometheus metrics, image storage & Vision client. | All short DB transactions and lock orders live in `persistence/*`. **Allowed exception**: prefer `sqlc` for standard queries; bootstrap, starter seeding (`persistence/admin/starter.go`), and Demo reset (`persistence/account/demo.go`) may use parameterized `pgx` SQL. |
-| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,corpus,capture,router}` | `chi` router (53 distinct route+method endpoints: 4 public, 49 authenticated), Bearer JWT middleware (injecting positive `user_id`), multi-dimensional sliding-window rate limits with `Retry-After`, DTOs, domain error mapping. | Calls `application/*` services. **Allowed exception**: cross-cutting auth, logging, rate-limiting, and metrics dependencies are permitted in HTTP handlers/middleware. |
+| `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture}` | Config validation, `pgxpool` & migration runner, HS256 JWT (7d TTL) + bcrypt, Azure/Noop TTS, `persistence/*` repositories, static/private pack verification, structured logging, Prometheus metrics, in-memory image sanitization & Vision client. | All short DB transactions and lock orders live in `persistence/*`. **Allowed exception**: prefer `sqlc` for standard queries; bootstrap, starter seeding (`persistence/admin/starter.go`), and Demo reset (`persistence/account/demo.go`) may use parameterized `pgx` SQL. |
+| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,corpus,capture,router}` | `chi` router (46 distinct route+method endpoints: 4 public, 42 authenticated), Bearer JWT middleware (injecting positive `user_id`), multi-dimensional sliding-window rate limits with `Retry-After`, DTOs, domain error mapping. | Calls `application/*` services. **Allowed exception**: cross-cutting auth, logging, rate-limiting, and metrics dependencies are permitted in HTTP handlers/middleware. |
 | `internal/interfaces/cli` | Admin CLI (`thoth-server admin`): `user create`, `user reset-password`, `user list`, `packs verify`, `db status`, `db seed-starter`. | Calls `application/admin` directly without starting the HTTP server. |
 
 ---
 
 ## 3. Data Ownership & Schema Summary
 
-Embedded migrations `001`–`011` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **21 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
+Embedded migrations `001`–`012` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **17 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
 
 | Ownership Class | Tables | Access & Isolation Rules |
 |---|---|---|
 | **Public shared** (4) | `words`, `dict_entries`, `dict_forms`, `corpus_sentences` | Single shared copy across all users. `words.id` is stable across public syncs. |
 | **Mixed public / private** (2) | `decks`, `deck_words` | Schema constraint (`003`) enforces either `is_public = TRUE AND owner_user_id IS NULL` or `is_public = FALSE AND owner_user_id IS NOT NULL`. Mutations check owner inside the transaction. |
 | **Authentication** (1) | `users` | Unauthenticated login/register, startup admin/demo bootstrap, Admin CLI and per-user Learn session versioning. |
-| **User-isolated** (13) | `user_deck_settings`, `user_progress`, `review_logs`, `daily_checkins`, `study_operations`, `user_preferences`, `user_word_notes`, `user_favorite_examples`, `sprint_sessions`, `user_captures`, `capture_words`, `capture_daily_usage`, `capture_commit_operations` | Every user-initiated read/write filters by JWT-derived `user_id`. `user_progress` is keyed by `(user_id, word_id)` so progress is shared across all decks containing the same word. |
-| **Background maintenance** (1) | `capture_pending_deletes` | Cross-user queue scanned by the backend cleanup worker to remove orphaned capture image files after DB deletion. |
+| **User-isolated** (10) | `user_deck_settings`, `user_progress`, `review_logs`, `daily_checkins`, `study_operations`, `user_preferences`, `user_word_notes`, `user_favorite_examples`, `sprint_sessions`, `capture_daily_usage` | Every user-initiated read/write filters by JWT-derived `user_id`. `user_progress` is keyed by `(user_id, word_id)` so progress is shared across all decks containing the same word. |
 
 ### Migration Progression & Key Indexes
 
-- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes).
+- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes), `012_local_capture_history.sql` (drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures`, retaining `capture_daily_usage`).
 - **Key partial indexes**: `idx_user_deck_single_active` (`UNIQUE (user_id) WHERE is_active = TRUE`), `idx_progress_user_due` (`(user_id, due_at) WHERE status = 'learned'`), `idx_progress_user_fav` (`(user_id, updated_at DESC) WHERE is_favorite = TRUE`), `idx_progress_user_mastered` (`(user_id, updated_at DESC) WHERE status = 'mastered'`).
 
 ---
@@ -88,7 +87,7 @@ Embedded migrations `001`–`011` in [backend/internal/db/migrations/](../backen
 | **3. Study writes** | Learn and Review acquire `LockIdempotencyKey(operation_key, user_id)` and check replay before `LockUserDeckSettings(user_id)`. Flags and deck changes start with the settings lock. | Learn checks the active deck, version and word membership. Progress writes use `EnsureUserProgress` → `LockUserProgress*` (`FOR UPDATE`) → progress update. Scheduling writes then insert a review log, upsert the daily check-in and store the response. | Review checks the locked schedule version and eligibility across decks. A stale version returns `409` without changes. |
 | **4. Sprint finish** | `LockIdempotencyKey(operation_key, user_id)` → expire matching key | `INSERT ... ON CONFLICT DO NOTHING` into `sprint_sessions` → increment `daily_checkins.study_seconds` on insert or compare the saved round on conflict. | A changed score or duration returns `409`. Sprint completion leaves FSRS, review logs and study counts unchanged. |
 | **5. Demo Reset** *(As-Is)* | `pg_advisory_xact_lock(hashtext('thoth.demo.reset'), hashtext(user_id))` → `LockUserDeckSettings(user_id)` | Delete demo user rows across user-owned tables → insert default preferences, active deck, seeded progress/logs/checkins/sentences/notes | Single atomic transaction; never modifies other users or public tables. |
-| **6. Capture Save & Commit** *(As-Is)* | Create: `LockCaptureCapacity(user_id)`<br>Commit: optional `LockIdempotencyKey(key, user_id)` | Save: `CountUserCaptures` or `LockCapture` (`FOR UPDATE`) → `user_captures` + `capture_words`<br>Commit: `LockCapture` → `LockCaptureDeck` → `capture_words` + `deck_words` → `capture_commit_operations` | Vision quota is deducted in its own short transaction (`SpendCaptureQuota`) **before** calling the external Vision API. |
+| **6. Stateless Vision Quota** | Per-user row upsert/check on `capture_daily_usage` | `SpendCaptureQuota` (`user_id`, business day, `CAPTURE_DAILY_LIMIT`) | Quota is deducted **before** calling the external Vision API (never refunded on upstream failure). Images are sanitized in memory and never persisted to disk or DB; `POST /api/captures/match` is read-only. |
 
 ### Study request validity
 
@@ -113,9 +112,10 @@ The frontend (`frontend/`, React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-p
   - `src/components/DrillSession.tsx` (with `DrillTyping`, `DrillCloze`, `DrillTokenOrder`): Unified shell for targeted drills (local-pack-first with API fallback, timing, instant feedback, local retries and one keyed finish per round).
 - **Client Storage & Sync**:
   - `src/session/packStore.ts`: User-partitioned IndexedDB store caching versioned public static packs (`/packs/*`) and authenticated private deck packs, paired with incremental `sync_seq` progress pulls. **Read-side only**: there is no offline write outbox or batch sync endpoint; study mutations require connectivity.
-  - Local OCR runs on-device in the browser; optional cloud Vision enhancement calls the backend.
+  - `src/session/captureStore.ts`: User-partitioned IndexedDB store (`thoth-captures-v1`) holding device-local capture photos and OCR/Vision results for exactly 168 hours (7 days), pruned on startup and read, cleared on Demo reset. Private `"Captured"` deck word saves call standard deck APIs.
+  - Local OCR runs on-device in the browser and matches via stateless `POST /api/captures/match` (with offline `packStore` fallback); optional cloud Vision calls stateless `POST /api/captures/enhance`.
 - **iOS PWA & Audio Constraints**:
-  - `src/audio/player.ts`: Single global `<audio>` element unlocked synchronously on the first user gesture, reused across word transitions to prevent iOS autoplay blocking, with race cancellation and manual fallback state.
+  - `src/audio/player.ts`: Single global `<audio>` element unlocked synchronously on the first user gesture and reused across word transitions, enforcing a strict Dutch-only fallback chain (playable audio file → device `nl-NL` → device `nl-*` → optional `GET /api/tts/lookup` capped at 300 runes with disk existence check → unavailable notice). Autoplay `NotAllowedError` reports `blocked` without routing to speech synthesis, and active utterances cancel on stop, switch, pause, or unmount.
   - Layouts use `100dvh` with safe-area insets (never `100vh`).
   - Workbox (`frontend/vite.config.ts`) enforces `NetworkOnly` (`cache: 'no-store'`) for `/api/*`, `CacheFirst` (max 500 entries, 30-day expiry, range requests enabled) for `/audio/*`, and excludes `/api`, `/audio`, and `/packs` from SPA navigation fallback.
 
@@ -132,12 +132,12 @@ The frontend (`frontend/`, React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-p
 
 ## 7. Known Deviations & Scheduled Phase 5 Changes
 
-Items 1–3 are implemented. Items 4–6 remain planned.
+Items 1–5 are implemented. Item 6 remains planned.
 
 1. **Implemented — Targeted practice.** Article Sprint, Spelling, Verbs, Cloze and Grammar retain instant feedback and record study duration once per completed round. Individual answers and mistake lists are no longer stored. FSRS retains `user_progress.lapses`.
 2. **Implemented — Study write consistency.** Versioned Learn and Review requests and seven-day replay protection follow [Section 4](#4-transactions-locking-order--consistency).
 3. **Implemented — Uncapped Review.** Home counts all due learned cards across decks. Review supports optional deck filters, batch limits and same-day `Again` retests. Only Learn uses `daily_new_limit`.
-4. **Move Photo Capture History to Device-Local IndexedDB**: Stop persisting capture photos and OCR/Vision history on the server; store capture history per user in browser IndexedDB for 168 hours (7 days), remove server capture storage/`capture_commit_operations` and the word-detail Photo button, and pass images transiently for optional cloud Vision.
-5. **Standalone Official Demo & Hourly Reset**: Isolate the official Demo to a dedicated `demo.thothlang.app` instance/database with a persistent demo flag (eliminating email-collision reuse), replace idle-reset and visitor reset buttons with hourly scheduled reset + session invalidation + `thoth-server admin demo reset` CLI, and disable Demo by default on self-hosted instances.
-6. **Unified TTS fallback**. Add on-device Dutch speech (`nl-NL` → other `nl-*` → optional server TTS) for words and examples.
-7. **Known Platform Risk (iOS Storage Eviction)**: Safari/WebKit may evict IndexedDB packs and Cache API audio under storage pressure; read-side caches are treated as rebuildable rather than durable storage.
+4. **Implemented — Device-local capture history & transient Vision.** Capture photos and OCR/Vision history live per user in browser IndexedDB (`thoth-captures-v1`) for 168 hours; the server exposes only stateless `/api/captures/{capabilities,match,enhance}` endpoints, retains `capture_daily_usage`, and omits the word-detail `Photo` button and Capture Cloze source.
+5. **Implemented — Unified Dutch-only TTS fallback.** Words and examples across Study, Lookup, Corpus, Library, Notes, Sentences, and drills expose pronunciation controls following `<audio>` file → device `nl-NL` → device `nl-*` → optional `GET /api/tts/lookup` (300-rune cap, disk check before cache/Azure synthesis) → unavailable notice. Spelling and Audio Walk no longer filter out words without MP3s.
+6. **Standalone Official Demo & Hourly Reset**: Isolate the official Demo to a dedicated `demo.thothlang.app` instance/database with a persistent demo flag (eliminating email-collision reuse), replace idle-reset and visitor reset buttons with hourly scheduled reset + session invalidation + `thoth-server admin demo reset` CLI, and disable Demo by default on self-hosted instances.
+7. **Known Platform Risk (iOS Storage Eviction)**: Safari/WebKit may evict IndexedDB packs, local captures, and Cache API audio under storage pressure; device-local caches and 7-day capture history are treated as ephemeral rather than durable storage.

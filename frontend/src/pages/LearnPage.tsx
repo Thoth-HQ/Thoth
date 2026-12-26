@@ -7,7 +7,6 @@ import type { Mastery } from '../components/MasteryDots'
 import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } from '../components/StudySession'
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
-import { WordPhotoSheet } from '../components/WordPhotoSheet'
 import { collectItemAudioUrls, getLearnSessionCached, invalidateLearnSession, invalidateStudyCache, peekLearnSession, recordStudyMutation, warmAudio } from '../session/cache'
 import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { learnDate, loadLearnCheckpoint, saveLearnCheckpoint } from '../session/learnCheckpoint'
@@ -41,7 +40,6 @@ export function LearnPage({ userId }: { userId: number }) {
   const graduationKey = useRef<{ key: string; durationMs: number } | null>(null)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
-  const [photoWord, setPhotoWord] = useState<Word | null>(null)
 
   useEffect(() => {
     const timer = createStudyTimer()
@@ -126,7 +124,7 @@ export function LearnPage({ userId }: { userId: number }) {
   const next = detail ? advance : stage0 ? () => change(revealStage0(state)) : undefined
   const mistake = correct && state ? () => change(markMisremembered(state)) : undefined
   const choices = stage0 && entry!.item.choices.length > 1 ? entry!.item.choices : []
-  useShortcuts(study.blocked || !!deckSheetWord || !!photoWord || !word, {
+  useShortcuts(study.blocked || !!deckSheetWord || !word, {
     ...Object.fromEntries(choices.map((choice, i) => [i + 1, () => change(chooseOption(state!, choice.word_id))])),
     ' ': next, enter: next, h: state?.phase === 'stage1_2' ? hint : undefined,
     backspace: mistake, e: mistake, r: study.replay,
@@ -162,7 +160,6 @@ export function LearnPage({ userId }: { userId: number }) {
         }, resync)} />
       {detail || selfGrade ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
         onAddToDeck={() => setDeckSheetWord(word)}
-        onShowPhoto={() => setPhotoWord(word)}
         lit={(correct ? entry.stage + 1 : entry.stage) as Mastery} /> :
         <div key={word.id} className={scrollArea}>
           <WordHead word={word} lit={entry.stage} showArticle={!session.hide_article_before_answer} />
@@ -185,7 +182,6 @@ export function LearnPage({ userId }: { userId: number }) {
         </div>}
       {study.feedback}
       {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
-      {photoWord && <WordPhotoSheet word={photoWord} onClose={() => setPhotoWord(null)} />}
       <footer className="shrink-0 py-2">
         {detail ? <div className={mistake ? 'flex items-center gap-3' : undefined}>
           <button disabled={study.busy} className={primary + (mistake ? ' flex-1' : ' w-full')} onClick={advance}>Next</button>

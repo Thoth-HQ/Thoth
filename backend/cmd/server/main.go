@@ -147,14 +147,7 @@ func run(ctx context.Context) error {
 	if visionEnabled {
 		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel).WithMetrics(metrics)
 	}
-	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.NewLocalImageStore(cfg.CapturesDir), vision, cfg.CaptureDailyLimit, cfg.CaptureMaxPerUser, cfg.Location)
-	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	if err := captures.DrainPendingDeletes(drainCtx); err != nil {
-		slog.WarnContext(ctx, "capture file cleanup pending")
-	} else {
-		slog.DebugContext(ctx, "pending capture deletes drained")
-	}
-	cancel()
+	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.SanitizeImage, vision, cfg.CaptureDailyLimit, cfg.Location)
 	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, logger, metrics)
 	if cfg.TrustCaddy {
 		router = middleware.ClientIPFromHeader("X-Real-IP")(router)

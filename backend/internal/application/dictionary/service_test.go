@@ -43,6 +43,7 @@ type audioStore struct {
 	err   error
 }
 
+func (s *audioStore) AudioExists(url string) bool { return url == "/audio/words/eten.mp3" }
 func (s *audioStore) Cached(name string) bool {
 	_, ok := s.files.Load(name)
 	return ok
@@ -221,5 +222,19 @@ func TestLookupAudioCachedSkipsSynthesis(t *testing.T) {
 	got, err = s.LookupAudioCached(t.Context(), "lopen")
 	if err != nil || !got.Available || !got.Cached || got.AudioURL != "/audio/lookup/lopen.mp3" || calls.Load() != 0 {
 		t.Fatalf("pre-cached lookup audio failed: %+v %v calls=%d", got, err, calls.Load())
+	}
+}
+
+func TestMissingWordAudioFallsThrough(t *testing.T) {
+	calls := 0
+	svc := New(repository{audio: "/audio/words/missing.mp3"}, &audioStore{}, speechFunc(func(context.Context, string) ([]byte, error) { calls++; return []byte("clip"), nil }))
+	if got, err := svc.LookupAudioCached(t.Context(), "eten"); err != nil || got.Available || calls != 0 {
+		t.Fatal(got, err)
+	}
+	if got, err := svc.LookupAudio(t.Context(), "eten"); err != nil || got.AudioURL != "/audio/lookup/eten.mp3" || calls != 1 {
+		t.Fatal(got, err)
+	}
+	if got, err := svc.LookupAudioCached(t.Context(), "eten"); err != nil || !got.Cached || got.AudioURL != "/audio/lookup/eten.mp3" || calls != 1 {
+		t.Fatal(got, err)
 	}
 }

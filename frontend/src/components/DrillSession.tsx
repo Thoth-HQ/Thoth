@@ -39,6 +39,8 @@ interface DrillSessionProps<T> {
   getItemKey?: (item: T) => string | number
   getLemma: (item: T) => string
   getAudioUrl: (item: T) => string | null
+  getAudioText?: (item: T) => string | null
+  getMissedAudioText?: (item: T) => string | null
   Card: ComponentType<DrillCardProps<T>>
   renderMissedContent: (item: T) => ReactNode
   emptyAction?: ReactNode
@@ -176,7 +178,7 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
 function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   const { items, title, countdownMs, emptyTitle, emptyAction, saveErrorText = 'Could not save session.', missedHeading,
     backTo = '/practice', backLabel = 'Back to Practice',
-    Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, renderMissedContent } = props
+    Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, getAudioText, getMissedAudioText, renderMissedContent } = props
   const { autoPlay, syllableBreaks } = usePreferences()
   const [index, setIndex] = useState(0)
   const [remainingMs, setRemainingMs] = useState(countdownMs ?? 0)
@@ -191,6 +193,8 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   const finished = index >= items.length || (timed && remainingMs <= 0)
   const current = items[index]
   const url = finished ? null : getAudioUrl(current)
+  const audioText = finished ? null : (getAudioText ? getAudioText(current) : getLemma(current))
+  const canPlay = Boolean(url || audioText?.trim())
   const { finishError, sendFinish } = useSessionFinish(finished, answered, correct)
   const { starButton, starError, clearStarError } = useStars(props)
 
@@ -207,12 +211,12 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
   }, [items, index, finished, getAudioUrl])
 
   useEffect(() => {
-    if (url && autoPlay === 'all' && !inFeedback) void audioPlayer.play(url)
+    if (canPlay && autoPlay === 'all' && !inFeedback) void audioPlayer.play(url, { text: audioText ?? undefined })
     return audioPlayer.stop
-  }, [index, url, autoPlay, inFeedback])
+  }, [index, url, audioText, canPlay, autoPlay, inFeedback])
 
   function replay() {
-    if (url) void audioPlayer.play(url)
+    if (canPlay) void audioPlayer.play(url, { text: audioText ?? undefined })
   }
 
   function advance() {
@@ -286,13 +290,16 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
               <ul className="divide-y divide-[var(--border-subtle)]">
                 {missed.map((item, missedIndex) => {
                   const audioUrl = getAudioUrl(item)
+                  const missedText = getMissedAudioText
+                    ? getMissedAudioText(item)
+                    : (getAudioText ? getAudioText(item) : getLemma(item))
                   return (
                     <li key={keyOf(item) ?? missedIndex} className="flex items-center gap-3 py-3">
                       <div className="min-w-0 flex-1 wrap-anywhere">{renderMissedContent(item)}</div>
-                      {audioUrl && (
+                      {(audioUrl || missedText?.trim()) && (
                         <button type="button" aria-label={'Play ' + getLemma(item)}
                           className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-muted)]"
-                          onClick={() => void audioPlayer.play(audioUrl)}>
+                          onClick={() => void audioPlayer.play(audioUrl, { text: missedText ?? undefined })}>
                           <Icon name="sound" size={18} />
                         </button>
                       )}
@@ -369,15 +376,17 @@ export function DrillPanel({ children, actions }: { children: ReactNode; actions
   )
 }
 
-export function DrillAudioButton({ url, lemma, replay }: { url: string | null; lemma: string; replay: () => void }) {
-  if (!url) return null
+export function DrillAudioButton({ url, text, lemma, replay }: {
+  url: string | null; text?: string | null; lemma: string; replay: () => void
+}) {
+  if (!url && !text?.trim()) return null
   return (
     <>
       <button type="button" aria-label={'Play ' + lemma} onClick={replay}
         className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-[var(--ink)]">
         <Icon name="sound" size={16} /> NL
       </button>
-      <AudioStatus url={url} />
+      <AudioStatus url={url} text={text ?? lemma} />
     </>
   )
 }

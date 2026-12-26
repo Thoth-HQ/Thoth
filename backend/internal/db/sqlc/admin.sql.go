@@ -15,20 +15,16 @@ SELECT (SELECT count(*) FROM users)::bigint AS users,
        (SELECT count(*) FROM decks WHERE NOT is_public)::bigint AS private_decks,
        (SELECT count(*) FROM words)::bigint AS words,
        (SELECT count(*) FROM dict_entries)::bigint AS dict_entries,
-       (SELECT count(*) FROM corpus_sentences)::bigint AS corpus_sentences,
-       (SELECT count(*) FROM user_captures)::bigint AS user_captures,
-       (SELECT count(*) FROM capture_pending_deletes)::bigint AS capture_pending_deletes
+       (SELECT count(*) FROM corpus_sentences)::bigint AS corpus_sentences
 `
 
 type AdminDatabaseCountsRow struct {
-	Users                 int64
-	PublicDecks           int64
-	PrivateDecks          int64
-	Words                 int64
-	DictEntries           int64
-	CorpusSentences       int64
-	UserCaptures          int64
-	CapturePendingDeletes int64
+	Users           int64
+	PublicDecks     int64
+	PrivateDecks    int64
+	Words           int64
+	DictEntries     int64
+	CorpusSentences int64
 }
 
 func (q *Queries) AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsRow, error) {
@@ -41,8 +37,6 @@ func (q *Queries) AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsR
 		&i.Words,
 		&i.DictEntries,
 		&i.CorpusSentences,
-		&i.UserCaptures,
-		&i.CapturePendingDeletes,
 	)
 	return i, err
 }

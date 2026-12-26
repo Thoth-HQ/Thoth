@@ -50,13 +50,13 @@ export function ExampleSentence({ example, onLookup, trailing }: {
   const url = example.audio_url
   return (
     <div className={'grid items-start gap-2 [&_[role=status]]:col-span-full ' +
-      (url && trailing ? 'grid-cols-[minmax(0,1fr)_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto]')}>
+      (trailing ? 'grid-cols-[minmax(0,1fr)_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto]')}>
       <TokenizedSentence nl={example.nl} targetForms={example.target_forms} onLookup={onLookup}
         className="min-w-0 text-lg leading-8 break-words" />
-      {url && <button type="button" aria-label="Play example" className="grid min-h-[44px] min-w-[44px] place-items-center"
-        onClick={() => void audioPlayer.play(url)}><Icon name="sound" size={20} /></button>}
+      <button type="button" aria-label="Play example" className="grid min-h-[44px] min-w-[44px] place-items-center"
+        onClick={() => void audioPlayer.play(url, { text: example.nl })}><Icon name="sound" size={20} /></button>
       {trailing}
-      <AudioStatus url={url} />
+      <AudioStatus url={url} text={example.nl} />
     </div>
   )
 }

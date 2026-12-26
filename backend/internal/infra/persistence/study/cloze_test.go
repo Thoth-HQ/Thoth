@@ -33,15 +33,6 @@ func TestClozeSourcesAndOwnership(t *testing.T) {
 			t.Fatal(items)
 		}
 	}
-	var captures []int64
-	for _, nl := range []string{"Ik bel je morgen op.", "Ik bel je op maandag op."} {
-		var capture int64
-		check(t, s.pool.QueryRow(ctx, `INSERT INTO user_captures(user_id,image_path) VALUES($1,'example.jpg') RETURNING id`, a).Scan(&capture))
-		_, err = s.pool.Exec(ctx, `INSERT INTO capture_words(user_id,capture_id,lemma,word_id,surface_form,context_sentence)
- VALUES ($1,$2,'opbellen',$3,'bel',$4)`, a, capture, id, nl)
-		check(t, err)
-		captures = append(captures, capture)
-	}
 	for _, tc := range []struct {
 		query    domainstudy.ClozeQuery
 		source   string
@@ -50,8 +41,6 @@ func TestClozeSourcesAndOwnership(t *testing.T) {
 	}{
 		{domainstudy.ClozeQuery{Source: "sentences", Limit: 1}, "sentence", sentence.ID, false},
 		{domainstudy.ClozeQuery{SentenceID: &sentence.ID}, "sentence", sentence.ID, false},
-		{domainstudy.ClozeQuery{CaptureID: &captures[0]}, "capture", captures[0], false},
-		{domainstudy.ClozeQuery{Source: "captures", CaptureID: &captures[1], WordID: &id}, "capture", captures[1], true},
 	} {
 		items, err := s.ListClozePractice(ctx, a, tc.query)
 		check(t, err)
@@ -73,7 +62,7 @@ func TestClozeSourcesAndOwnership(t *testing.T) {
 	}
 	items, err := s.ListClozePractice(ctx, a, domainstudy.ClozeQuery{WordID: &id})
 	check(t, err)
-	if len(items) != 3 {
+	if len(items) != 1 {
 		t.Fatal(items)
 	}
 }
@@ -83,13 +72,9 @@ func TestPracticeUnlinkedTargets(t *testing.T) {
 	ctx, uid := t.Context(), user(t, s)
 	_, _, err := s.SaveFavoriteExample(ctx, uid, domainstudy.FavoriteExampleInput{NL: "Één café.", TargetForms: []string{"café"}})
 	check(t, err)
-	var capture int64
-	check(t, s.pool.QueryRow(ctx, `INSERT INTO user_captures(user_id,image_path) VALUES($1,'example.jpg') RETURNING id`, uid).Scan(&capture))
-	_, err = s.pool.Exec(ctx, `INSERT INTO capture_words(user_id,capture_id,lemma,surface_form,context_sentence) VALUES($1,$2,'bestellen','bestel','Ik bestel koffie.')`, uid, capture)
-	check(t, err)
 	items, err := s.ListClozePractice(ctx, uid, domainstudy.ClozeQuery{})
 	check(t, err)
-	if len(items) != 2 {
+	if len(items) != 1 {
 		t.Fatal(items)
 	}
 	for _, item := range items {

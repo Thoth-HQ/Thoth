@@ -111,11 +111,12 @@ func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, er
 }
 
 type SpellingPracticeWord struct {
-	WordID                int64
-	Lemma                 string
-	Variants              []string
-	Syllables, Article    *string
-	POS, EN, AudioWordURL string
+	WordID             int64
+	Lemma              string
+	Variants           []string
+	Syllables, Article *string
+	POS, EN            string
+	AudioWordURL       *string
 }
 
 type ArticlePracticeWord struct {

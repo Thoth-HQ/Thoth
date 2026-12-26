@@ -1,3 +1,4 @@
+import { pruneExpiredCaptures } from './session/captureStore'
 import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { clearToken, getToken, onUnauthorized, setToken } from './api/client'
@@ -53,6 +54,7 @@ function LegacyStatsRedirect() {
 
 export default function App() {
   const [user, setUser] = useState(restoreSession)
+  useEffect(() => { void pruneExpiredCaptures().catch(() => {}) }, [user?.id])
 
   function signIn({ token, user }: AuthResult) {
     clearLearnCheckpoint()

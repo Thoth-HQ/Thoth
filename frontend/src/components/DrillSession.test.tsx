@@ -60,6 +60,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', request)
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.spyOn(audioPlayer, 'unlock').mockImplementation(() => {})
+  vi.spyOn(audioPlayer, 'play').mockResolvedValue()
+  vi.spyOn(audioPlayer, 'stop').mockImplementation(() => {})
 })
 
 afterEach(() => {

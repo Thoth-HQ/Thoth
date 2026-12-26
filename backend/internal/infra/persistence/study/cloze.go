@@ -32,36 +32,20 @@ func (r *ProgressRepository) ListClozeItems(ctx context.Context, uid int64, quer
 		}
 		items = append(items, item)
 	}
-	if query.Source != "captures" && (query.CaptureID == nil || query.SentenceID != nil) {
-		rows, err := r.queries.ListClozeSentenceCandidates(ctx, sqlcdb.ListClozeSentenceCandidatesParams{
-			UserID: uid, WordID: query.WordID, SentenceID: query.SentenceID, CandidateLimit: limit})
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			var forms []string
-			if err := json.Unmarshal(row.TargetForms, &forms); err != nil {
-				return nil, err
-			}
-			add(domainstudy.ClozeItem{SourceType: "sentence", SourceID: row.SourceID, WordID: row.WordID,
-				Lemma: row.Lemma, Article: row.Article, NL: row.Nl, EN: row.EN, AudioURL: row.AudioURL}, forms, row.Lemma, row.Syllables, row.IsSeparable)
-			if len(items) == query.Limit {
-				return items, nil
-			}
-		}
+	rows, err := r.queries.ListClozeSentenceCandidates(ctx, sqlcdb.ListClozeSentenceCandidatesParams{
+		UserID: uid, WordID: query.WordID, SentenceID: query.SentenceID, CandidateLimit: limit})
+	if err != nil {
+		return nil, err
 	}
-	if query.Source != "sentences" && (query.SentenceID == nil || query.CaptureID != nil) {
-		rows, err := r.queries.ListClozeCaptureCandidates(ctx, sqlcdb.ListClozeCaptureCandidatesParams{
-			UserID: uid, WordID: query.WordID, CaptureID: query.CaptureID, CandidateLimit: limit})
-		if err != nil {
+	for _, row := range rows {
+		var forms []string
+		if err := json.Unmarshal(row.TargetForms, &forms); err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			add(domainstudy.ClozeItem{SourceType: "capture", SourceID: row.SourceID, WordID: row.WordID,
-				Lemma: row.Lemma, Article: row.Article, NL: row.Nl}, nil, row.SurfaceForm, row.Syllables, row.IsSeparable)
-			if len(items) == query.Limit {
-				break
-			}
+		add(domainstudy.ClozeItem{SourceType: "sentence", SourceID: row.SourceID, WordID: row.WordID,
+			Lemma: row.Lemma, Article: row.Article, NL: row.Nl, EN: row.EN, AudioURL: row.AudioURL}, forms, row.Lemma, row.Syllables, row.IsSeparable)
+		if len(items) == query.Limit {
+			return items, nil
 		}
 	}
 	return items, nil

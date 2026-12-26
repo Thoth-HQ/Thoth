@@ -383,14 +383,12 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
                   </button>
                 </div>
                 {word.senses[0]?.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{word.senses[0].en}</p>}
-                <AudioStatus url={url} />
+                <AudioStatus url={url} text={word.lemma} />
               </div>
-              {url && (
-                <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                  aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url)}>
-                  <Icon name="sound" size={20} />
-                </button>
-              )}
+              <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url, { text: word.lemma })}>
+                <Icon name="sound" size={20} />
+              </button>
               <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
                 aria-label={'Add ' + word.lemma + ' to deck'} onClick={() => setDeckSheetWord(word)}>
                 <Icon name="plus" size={20} />
@@ -520,7 +518,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
                     <div className="min-w-0 flex-1 wrap-anywhere">
                       <p lang="nl" className="text-base font-semibold">{item.nl}</p>
                       {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
-                      <AudioStatus url={item.audio_url} />
+                      <AudioStatus url={item.audio_url} text={item.nl} />
                     </div>
                     {canCloze && (
                       <Link to={`/practice/cloze?source=sentences&sentence_id=${item.id}&from=library-sentences`}
@@ -529,12 +527,10 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
                         Cloze
                       </Link>
                     )}
-                    {item.audio_url && (
-                      <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                        aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url!)}>
-                        <Icon name="sound" size={20} />
-                      </button>
-                    )}
+                    <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+                      aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url, { text: item.nl })}>
+                      <Icon name="sound" size={20} />
+                    </button>
                     <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
                       disabled={busy} onClick={() => void remove(item.id, item.nl)}>
                       Remove
@@ -597,14 +593,12 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
               </div>
               {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
               <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--ink)]">{item.note}</p>
-              <AudioStatus url={item.audio_word_url} />
+              <AudioStatus url={item.audio_word_url} text={item.lemma} />
             </div>
-            {item.audio_word_url && (
-              <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                aria-label={'Play ' + item.lemma} onClick={() => void audioPlayer.play(item.audio_word_url!)}>
-                <Icon name="sound" size={20} />
-              </button>
-            )}
+            <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
+              aria-label={'Play ' + item.lemma} onClick={() => void audioPlayer.play(item.audio_word_url, { text: item.lemma })}>
+              <Icon name="sound" size={20} />
+            </button>
             <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
               disabled={busy} onClick={() => void clear(item.word_id)}>
               Clear

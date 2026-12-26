@@ -92,12 +92,15 @@ func TestFreshSchema(t *testing.T) {
 		}
 		first = applied
 	}
-	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences user_captures capture_words capture_daily_usage capture_commit_operations capture_pending_deletes schema_migrations")
+	tables := strings.Fields("users decks user_deck_settings words deck_words user_progress review_logs daily_checkins dict_entries dict_forms study_operations user_preferences user_word_notes user_favorite_examples sprint_sessions corpus_sentences capture_daily_usage schema_migrations")
 	var count int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
  WHERE table_schema=$1 AND table_name=ANY($2::text[]) AND table_type='BASE TABLE'`, schema, tables).Scan(&count)
 	if err != nil || count != len(tables) {
 		t.Fatalf("found %d of %d required tables", count, len(tables))
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_constraint WHERE connamespace=$1::regnamespace AND contype='f' AND convalidated", schema).Scan(&count); err != nil || count != 20 {
+		t.Fatalf("validated foreign keys: %d, %v", count, err)
 	}
 }
 
@@ -556,7 +559,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 11 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 12 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {

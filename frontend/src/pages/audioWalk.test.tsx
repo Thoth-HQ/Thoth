@@ -86,7 +86,7 @@ it('plays learned playlist, controls speed, examples, loop, navigation, starring
   expect(screen.getByText('Ik ga met de fiets.')).toBeVisible()
 
   fireEvent.click(screen.getByRole('button', { name: 'Play' }))
-  expect(playAndWait).toHaveBeenCalledWith('/audio/fiets.mp3')
+  expect(playAndWait).toHaveBeenCalledWith('/audio/fiets.mp3', { text: 'fiets' })
   expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible()
 
   fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
@@ -122,7 +122,7 @@ it('plays learned playlist, controls speed, examples, loop, navigation, starring
   })
   expect(screen.getByRole('heading', { name: 'huis' })).toBeVisible()
   expect(screen.getByText('2 / 2')).toBeVisible()
-  expect(playAndWait).toHaveBeenLastCalledWith('/audio/huis.mp3')
+  expect(playAndWait).toHaveBeenLastCalledWith('/audio/huis.mp3', { text: 'huis' })
 
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Previous word' }))

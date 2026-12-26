@@ -383,7 +383,7 @@ export interface SpellingPracticeItem {
   article: string | null
   pos: string
   en: string
-  audio_word_url: string
+  audio_word_url: string | null
 }
 
 export interface SpellingPracticeResult {
@@ -541,17 +541,6 @@ export type CaptureCapabilities = {
   remaining_today: number
 }
 
-export type CaptureSummary = {
-  id: number
-  category: CaptureCategory
-  excerpt: string
-  word_count: number
-  added_count: number
-  enhanced: boolean
-  image_url: string
-  created_at: string
-}
-
 export type CaptureWord = {
   lemma: string
   in_words: boolean
@@ -565,45 +554,7 @@ export type CaptureWord = {
   added_deck_id: number | null
 }
 
-export type CaptureDetail = {
-  id: number
-  category: CaptureCategory
-  extracted_text: string
-  context: string
-  enhanced: boolean
-  image_url: string
-  created_at: string
-  updated_at: string
-  words: CaptureWord[]
-}
-
-export type CaptureListResult = {
-  items: CaptureSummary[]
-  total: number
-  page: number
-  limit: number
-}
-
-export type CaptureCommitResult = {
-  deck_id: number
-  deck_name: string
-  added_count: number
-  content_version: number
-  capture: CaptureDetail
-}
-
-type WordPhotoAnchor = {
-  capture_id: number
-  category: CaptureCategory
-  surface_form: string
-  context_sentence: string
-  image_url: string
-  created_at: string
-}
-
-export type WordCapturesResult = {
-  items: WordPhotoAnchor[]
-}
+export type CaptureAnalysis = { category: CaptureCategory; extracted_text: string; context: string; words: CaptureWord[] }
 
 type PracticeTargetKind = 'word' | 'phrase'
 export interface ClozeBlank {
@@ -614,7 +565,7 @@ export interface ClozeBlank {
 }
 
 export interface ClozeItem {
-  source_type: 'sentence' | 'capture'
+  source_type: 'sentence'
   source_id: number
   word_id: number | null
   target_kind: PracticeTargetKind
@@ -633,12 +584,11 @@ export interface ClozePracticeResult {
   items: ClozeItem[]
 }
 
-export type ClozeSource = 'all' | 'sentences' | 'captures'
+export type ClozeSource = 'all' | 'sentences'
 
 export interface ClozeQueryOptions {
   source?: ClozeSource
   limit?: number
   sentence_id?: number
-  capture_id?: number
   word_id?: number
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { updateWordFlags } from '../api/client'
-import { audioPlayer } from '../audio/player'
 import { AudioStatus } from '../components/AudioStatus'
 import { Icon } from '../components/Icons'
 import { LoadState } from '../components/LoadState'
@@ -22,7 +21,7 @@ const sources: readonly [AudioWalkSource, string][] = [
 const emptyMessages: Record<AudioWalkSource, string> = {
   learned: 'No learned words yet',
   favorites: 'No favorites yet',
-  deck: 'No audio words yet',
+  deck: 'No words yet',
 }
 
 const speeds: readonly AudioWalkSpeed[] = [0.8, 1, 1.2]
@@ -103,7 +102,8 @@ export function AudioWalkPage({ userId }: { userId: number }) {
     if (!tracks.length) return
     const urls = tracks.slice(walk.index, walk.index + 3).flatMap(item =>
       walk.includeExamples && item.example ? [item.audio_word_url, item.example.audio_url] : [item.audio_word_url])
-    warmAudio(urls)
+      .filter((u): u is string => Boolean(u))
+    if (urls.length) warmAudio(urls)
   }, [tracks, walk.index, walk.includeExamples])
 
   const selectSource = useCallback((next: AudioWalkSource) => {
@@ -249,7 +249,10 @@ export function AudioWalkPage({ userId }: { userId: number }) {
                 </div>
               )}
               <div className="mt-3 flex justify-center">
-                <AudioStatus url={walk.activeUrl ?? track.audio_word_url} />
+                <AudioStatus
+                  url={walk.stage === 'example' ? track.example?.audio_url : track.audio_word_url}
+                  text={walk.stage === 'example' ? track.example?.nl : track.lemma}
+                />
               </div>
               {track && starErrorWordId === track.word_id && (
                 <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>

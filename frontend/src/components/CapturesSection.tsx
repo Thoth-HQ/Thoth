@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { getCapture, getCaptureCapabilities, listCaptures } from '../api/client'
+import { getCaptureCapabilities } from '../api/client'
 import { formatCaptureCategory } from '../session/captureMedia'
-import type { CaptureCategory, CaptureDetail, CaptureSummary } from '../types/api'
-import { AuthorizedImage } from './AuthorizedImage'
+import type { CaptureCategory } from '../types/api'
+import { CaptureImage } from './CaptureImage'
+import { listCaptures, pruneExpiredCaptures, type LocalCapture } from '../session/captureStore'
 import { CaptureDetailSheet, NewCaptureSheet } from './CaptureSheet'
 import { Icon } from './Icons'
 import { LoadState, useLoad } from './LoadState'
@@ -21,7 +22,7 @@ const limit = 20
 export function CapturesSection({
   userId, page, newFile, onClearNewFile, onPickPhoto, changePage,
 }: {
-  userId?: number
+  userId: number
   page: number
   newFile: File | null
   onClearNewFile: () => void
@@ -31,15 +32,15 @@ export function CapturesSection({
   const [category, setCategory] = useState<CaptureCategory | 'all'>('all')
   const [queryInput, setQueryInput] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
-  const [selected, setSelected] = useState<CaptureDetail | null>(null)
-  const [openError, setOpenError] = useState(false)
-
-  const loadList = useCallback(() => listCaptures({
-    category: category === 'all' ? undefined : category,
-    q: activeQuery || undefined,
-    page,
-    limit,
-  }), [category, activeQuery, page])
+  const [selected, setSelected] = useState<LocalCapture | null>(null)
+  const loadList = useCallback(async () => {
+    await pruneExpiredCaptures()
+    const search = activeQuery.toLowerCase()
+    const rows = (await listCaptures(userId)).filter(item =>
+      (category === 'all' || category === item.category) &&
+      [item.extracted_text, item.context, ...item.words.map(w => w.lemma)].some(value => value.toLowerCase().includes(search)))
+    return { items: rows.slice((page - 1) * limit, page * limit), total: rows.length }
+  }, [userId, category, activeQuery, page])
   const { data, failed, retry, refresh, setData } = useLoad(loadList)
   const caps = useLoad(getCaptureCapabilities)
 
@@ -49,14 +50,27 @@ export function CapturesSection({
     if (page > lastPage) changePage(lastPage)
   }, [data, page, changePage])
 
-  async function openCapture(item: CaptureSummary) {
-    setOpenError(false)
-    try {
-      setSelected(await getCapture(item.id))
-    } catch {
-      setOpenError(true)
+  useEffect(() => {
+    const visible = selected ? [...(data?.items ?? []), selected] : data?.items
+    if (!visible?.length) return
+    const expires = Math.min(...visible.map(item => item.expiresAt))
+    const maxDelay = 2_147_483_647
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      const remaining = expires - Date.now()
+      if (remaining > maxDelay) {
+        timer = setTimeout(schedule, maxDelay)
+        return
+      }
+      timer = setTimeout(() => {
+        if (selected && selected.expiresAt <= Date.now()) setSelected(null)
+        setData(current => current && { ...current, items: current.items.filter(item => item.expiresAt > Date.now()) })
+        refresh()
+      }, Math.max(0, remaining))
     }
-  }
+    schedule()
+    return () => clearTimeout(timer)
+  }, [data, selected, refresh, setData])
 
   function submitSearch(event: FormEvent) {
     event.preventDefault()
@@ -77,44 +91,20 @@ export function CapturesSection({
     if (page !== 1) changePage(1)
   }
 
-  function handleCreated(detail: CaptureDetail) {
+  function handleCreated(detail: LocalCapture) {
     onClearNewFile()
     setSelected(detail)
     refresh()
     caps.refresh()
   }
 
-  function handleUpdated(detail: CaptureDetail) {
-    const becameEnhanced = detail.enhanced && !selected?.enhanced
-    const categoryMismatch = category !== 'all' && detail.category !== category
-    const searchChanged = activeQuery !== '' && (
-      detail.extracted_text !== selected?.extracted_text ||
-      detail.context !== selected?.context ||
-      detail.enhanced !== selected?.enhanced
-    )
+  function handleUpdated(detail: LocalCapture) {
     setSelected(detail)
-    if (categoryMismatch) {
-      if (data && data.items.length === 1 && page > 1) changePage(page - 1)
-      else refresh()
-    } else if (searchChanged) {
-      refresh()
-    } else {
-      setData(current => current ? {
-        ...current,
-        items: current.items.map(item => item.id === detail.id ? {
-          ...item,
-          category: detail.category,
-          excerpt: detail.extracted_text.slice(0, 160),
-          enhanced: detail.enhanced,
-          word_count: detail.words.length,
-          added_count: detail.words.filter(w => w.added_deck_id !== null).length,
-        } : item),
-      } : current)
-    }
-    if (becameEnhanced) caps.refresh()
+    refresh()
+    if (detail.enhanced && !selected?.enhanced) caps.refresh()
   }
 
-  function handleDeleted(_id: number) {
+  function handleDeleted() {
     setSelected(null)
     if (!data) return
     if (data.items.length === 1 && page > 1) changePage(page - 1)
@@ -150,8 +140,6 @@ export function CapturesSection({
         ))}
       </div>
 
-      {openError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not open capture. Try again.</p>}
-
       {!data ? (
         <LoadState failed={failed} retry={retry} />
       ) : (
@@ -171,9 +159,9 @@ export function CapturesSection({
           ) : (
             <div className="grid grid-cols-2 gap-3">
               {data.items.map(item => (
-                <button key={item.id} type="button" onClick={() => void openCapture(item)}
+                <button key={item.id} type="button" onClick={() => item.expiresAt > Date.now() ? setSelected(item) : refresh()}
                   className="paper-card flex min-w-0 flex-col overflow-hidden rounded-md text-left">
-                  <AuthorizedImage src={item.image_url} alt={item.excerpt || formatCaptureCategory(item.category)}
+                  <CaptureImage blob={item.imageBlob} alt={item.extracted_text.slice(0, 160) || formatCaptureCategory(item.category)}
                     className="aspect-[4/3] w-full object-cover" />
                   <div className="flex w-full min-w-0 flex-col gap-1.5 p-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -181,11 +169,11 @@ export function CapturesSection({
                         {formatCaptureCategory(item.category)}
                       </span>
                       <span className="shrink-0 text-xs text-[var(--ink-soft)] tabular-nums">
-                        {item.word_count} {item.word_count === 1 ? 'word' : 'words'}
+                        {item.words.length} {item.words.length === 1 ? 'word' : 'words'}
                       </span>
                     </div>
                     <p lang="nl" className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {item.excerpt || 'Untitled'}
+                      {item.extracted_text.slice(0, 160) || 'Untitled'}
                     </p>
                   </div>
                 </button>
@@ -205,7 +193,7 @@ export function CapturesSection({
       )}
 
       {newFile && (
-        <NewCaptureSheet file={newFile} capabilities={caps.data ?? null}
+        <NewCaptureSheet userId={userId} file={newFile} capabilities={caps.data ?? null}
           onCreated={handleCreated} onClose={onClearNewFile} />
       )}
       {selected && (

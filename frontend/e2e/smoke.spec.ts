@@ -526,3 +526,111 @@ test('Try Demo one-click login, golden state, responsive layout, and reset', asy
 
   errors.assertClean()
 })
+
+async function signInAsDemo(page: Page) {
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Try Demo' }).click()
+  await expect(page.getByRole('heading', { name: /Check(?:ed)? in/ })).toBeVisible()
+}
+
+test('local captures persist in IndexedDB without server capture CRUD and WordDetail omits Photo', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  const errors = watchErrors(page)
+  const legacyCapturePosts: string[] = []
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname
+    if (req.method() === 'POST' && path === '/api/captures') legacyCapturePosts.push(path)
+  })
+  // Prevent offline OCR CDN requests from stalling or logging console errors.
+  await page.route(url => url.hostname !== '127.0.0.1' && url.hostname !== 'localhost', route =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }))
+
+  await signInAsDemo(page)
+
+  // Verify WordDetail omits any Photo button in Learn.
+  await page.getByRole('button', { name: /^Learn\s+[1-9]\d*$/ }).click()
+  await page.getByRole('button', { name: 'Show answer' }).click()
+  await expect(page.getByRole('button', { name: /Photo/i })).toHaveCount(0)
+
+  await page.goto('/library?view=captures')
+  await expect(page.getByRole('heading', { name: 'Captures' })).toBeVisible()
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  await page.getByLabel('Choose capture photo').setInputFiles({
+    name: 'sign.png', mimeType: 'image/png', buffer: png1x1,
+  })
+  await expect(page.getByRole('heading', { name: 'New capture' })).toBeVisible()
+  await page.getByLabel('Extracted text').fill('Ik eet brood')
+  const matchReq = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/captures/match'))
+  const saveBtn = page.getByRole('button', { name: /^(?:Save|Save without text)$/ })
+  await expect(saveBtn).toBeEnabled()
+  await saveBtn.click()
+  expect((await matchReq).status()).toBe(200)
+
+  const detailDialog = page.getByRole('dialog')
+  await expect(detailDialog.getByText('Ik eet brood')).toBeVisible()
+  await detailDialog.getByRole('button', { name: 'Close' }).click()
+
+  await page.reload()
+  await expect(page.getByText('Ik eet brood')).toBeVisible()
+
+  await page.getByRole('button', { name: /Ik eet brood/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByLabel('Delete capture').click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText('No captures yet')).toBeVisible()
+
+  expect(legacyCapturePosts).toEqual([])
+  errors.assertClean()
+})
+
+test('missing audio falls back to device nl-NL SpeechSynthesis without calling server TTS lookup', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.addInitScript(() => {
+    const spoken: string[] = []
+    Object.defineProperty(window, '__spoken', { value: spoken, configurable: true })
+    const voices = [{
+      name: 'Mock NL', lang: 'nl-NL', localService: true, default: true, voiceURI: 'mock-nl',
+    }]
+    const synth = {
+      speaking: false, pending: false, paused: false, onvoiceschanged: null,
+      getVoices: () => voices,
+      speak: (utterance: { text: string; onend?: (() => void) | null }) => {
+        spoken.push(utterance.text)
+        queueMicrotask(() => utterance.onend?.())
+      },
+      cancel: () => {},
+      pause: () => {},
+      resume: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }
+    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true })
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      value: class {
+        text: string
+        lang = ''
+        voice: unknown = null
+        rate = 1
+        onend: (() => void) | null = null
+        onerror: ((event: unknown) => void) | null = null
+        constructor(text: string) { this.text = text }
+      },
+      configurable: true,
+    })
+  })
+  const errors = watchErrors(page)
+  const ttsLookups: string[] = []
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/tts/lookup') ttsLookups.push(req.url())
+  })
+  await page.route('**/audio/words/*.mp3', route => route.fulfill({ status: 404, body: '' }))
+
+  await signInAsDemo(page)
+  await page.getByRole('button', { name: /^Learn\s+[1-9]\d*$/ }).click()
+  const lemma = (await page.locator('h1[lang="nl"]').innerText()).trim()
+  await page.getByRole('button', { name: 'Play ' + lemma }).click()
+
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).toContain(lemma)
+  expect(ttsLookups).toEqual([])
+  errors.assertClean()
+})

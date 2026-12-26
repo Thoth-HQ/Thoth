@@ -10,8 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +17,7 @@ import (
 	d "thoth/backend/internal/domain/capture"
 )
 
-func TestPrivateImages(t *testing.T) {
-	dir := t.TempDir()
-	s := NewLocalImageStore(dir)
+func TestSanitizeImage(t *testing.T) {
 	var buf bytes.Buffer
 
 	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3)), nil); err != nil {
@@ -29,75 +25,26 @@ func TestPrivateImages(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := s.Save(ctx, 1, bytes.NewReader(buf.Bytes())); !errors.Is(err, context.Canceled) {
+	if _, err := SanitizeImage(ctx, bytes.NewReader(buf.Bytes())); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	raw := append([]byte("\xff\xd8\xff\xe1\x00\x0bExif\x00\x00GPS"), buf.Bytes()[2:]...)
-	name, b, err := s.Save(t.Context(), 1, bytes.NewReader(raw))
+	b, err := SanitizeImage(t.Context(), bytes.NewReader(raw))
 	if err != nil || bytes.Contains(b, []byte("GPS")) {
 		t.Fatal(err)
 	}
 	if _, err = jpeg.Decode(bytes.NewReader(b)); err != nil {
 		t.Fatal(err)
 	}
-	st, err := os.Stat(filepath.Join(dir, "1", name))
-	if err != nil || st.Mode().Perm() != 0600 {
-		t.Fatal(err)
-	}
-	for _, v := range []string{"../1/" + name, "/tmp/" + name, "..", name + "/."} {
-		if _, err = s.Read(1, v); err == nil || s.Delete(1, v) == nil {
-			t.Fatal(v)
-		}
-	}
-	if _, err = s.Read(2, name); err == nil {
-		t.Fatal("cross user read")
-	}
 	buf.Reset()
 
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4097, 1))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.Save(t.Context(), 1, &buf); !errors.Is(err, d.ErrInvalid) {
+	if _, err = SanitizeImage(t.Context(), &buf); !errors.Is(err, d.ErrInvalid) {
 		t.Fatal(err)
 	}
-	if _, _, err = s.Save(t.Context(), 1, strings.NewReader(strings.Repeat("a", MaxUpload+1))); !errors.Is(err, d.ErrTooLarge) {
-		t.Fatal(err)
-	}
-}
-
-func TestImageValidationAndPaths(t *testing.T) {
-	dir := t.TempDir()
-	outside := t.TempDir()
-	s := NewLocalImageStore(dir)
-	if err := os.Symlink(outside, filepath.Join(dir, "1")); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
-		t.Fatal(err)
-	}
-	valid := buf.Bytes()
-	if _, _, err := s.Save(t.Context(), 1, bytes.NewReader(valid)); err == nil {
-		t.Fatal("symlinked user directory accepted")
-	}
-	name, saved, err := s.Save(t.Context(), 2, bytes.NewReader(valid))
-	if err != nil || len(saved) == 0 {
-		t.Fatal(err)
-	}
-	if read, err := s.Read(2, name); err != nil || !bytes.Equal(read, saved) {
-		t.Fatal(err)
-	}
-	if err := s.Delete(2, strings.Repeat("a", 32)+".jpg"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.Save(t.Context(), 2, strings.NewReader("not an image")); !errors.Is(err, d.ErrInvalid) {
-		t.Fatal(err)
-	}
-	buf.Reset()
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 4097))); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.Save(t.Context(), 2, bytes.NewReader(buf.Bytes())); !errors.Is(err, d.ErrInvalid) {
+	if _, err = SanitizeImage(t.Context(), strings.NewReader(strings.Repeat("a", MaxUpload+1))); !errors.Is(err, d.ErrTooLarge) {
 		t.Fatal(err)
 	}
 }

@@ -17,7 +17,7 @@ func TestClozeHTTPValidation(t *testing.T) {
 	for _, query := range []string{"limit=0", "limit=51", "limit=x", "limit=1&limit=2", "user_id=1", "unknown=3", "bad=%zz"} {
 		c.request(t, "GET", "practice/cloze?"+query, "", 400, nil)
 	}
-	for _, query := range []string{"source=other", "source=all&source=captures", "word_id=0", "capture_id=-1", "sentence_id=1&sentence_id=2", "sentence_id=", "capture_id=3;limit=3"} {
+	for _, query := range []string{"source=captures", "capture_id=1", "source=other", "source=all&source=captures", "word_id=0", "capture_id=-1", "sentence_id=1&sentence_id=2", "sentence_id=", "capture_id=3;limit=3"} {
 		c.request(t, "GET", "practice/cloze?"+query, "", 400, nil)
 	}
 	for _, forms := range []string{"null", "[null]", "[3]", `["a\nb"]`, `["a","b","c","d","e","f","g","h","i"]`} {
@@ -54,16 +54,7 @@ func TestPracticeHTTPCloze(t *testing.T) {
 		len(item.Blanks) != 2 || item.Blanks[0].Start != 3 || item.Blanks[0].End != 6 || item.Blanks[0].Answer != "bel" || item.Blanks[1].Kind != "particle" {
 		t.Fatal(item)
 	}
-	var capture int64
-	check(t, a.pool.QueryRow(t.Context(), `INSERT INTO user_captures(user_id,image_path) VALUES($1,'example.jpg') RETURNING id`, a.id).Scan(&capture))
-	_, err := a.pool.Exec(t.Context(), `INSERT INTO capture_words(user_id,capture_id,lemma,word_id,surface_form,context_sentence) VALUES($1,$2,'opbellen',$3,'bel','Ik bel je op maandag op.')`, a.id, capture, id)
-	check(t, err)
-	capturePath := fmt.Sprintf("practice/cloze?source=captures&capture_id=%d", capture)
-	list = get[interfaceshttpstudy.ClozePracticeResult](t, a, capturePath)
-	if len(list.Items) != 1 || list.Items[0].SourceType != "capture" || !list.Items[0].DegradedSingleBlank || len(list.Items[0].Blanks) != 1 || list.Items[0].TargetKey != item.TargetKey {
-		t.Fatal(list)
-	}
-	for _, url := range []string{path, capturePath, "practice/cloze?source=all"} {
+	for _, url := range []string{path, "practice/cloze?source=all"} {
 		if other := get[interfaceshttpstudy.ClozePracticeResult](t, b, url); other.Items == nil || len(other.Items) != 0 {
 			t.Fatal(other)
 		}

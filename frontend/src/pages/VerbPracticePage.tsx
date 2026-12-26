@@ -118,11 +118,9 @@ function VerbCard(session: DrillCardProps<VerbDrillCard>) {
         )}
       </div>
       <p lang="en" className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{item.en}</p>
-      {item.audio_word_url && (
-        <div className="mt-3 flex flex-col items-center gap-1">
-          <DrillAudioButton url={item.audio_word_url} lemma={item.lemma} replay={replay} />
-        </div>
-      )}
+      <div className="mt-3 flex flex-col items-center gap-1">
+        <DrillAudioButton url={item.audio_word_url} text={item.lemma} lemma={item.lemma} replay={replay} />
+      </div>
       <div className="mt-4 border-t border-black/10 pt-4">
         <p className="text-sm font-semibold text-[var(--accent-terracotta)]">{card.label}</p>
         <p lang="nl" className="mt-1 text-xl font-semibold text-[var(--ink)]">

@@ -22,3 +22,4 @@ This directory records lasting architectural decisions for Thoth using pure Mark
 | [0006](./0006-open-source-licensing-starter-deck-and-demo-isolation.md) | Open-Source Licensing, Starter Deck, and Demo Isolation | `Reconstructed` | 2026-12-25 |
 | [0007](./0007-single-host-compose-hardening-and-recovery.md) | Single-Host Docker Compose, Hardening, and Recovery | `Reconstructed` | 2026-12-25 |
 | [0008](./0008-ios-pwa-and-minimalist-ui-constraints.md) | iOS PWA Constraints and Minimalist UI Architecture | `Accepted` | 2026-12-25 |
+| [0009](./0009-local-capture-history-and-transient-vision.md) | Device-Local Capture History and Transient Cloud Vision | `Accepted` | 2026-12-26 |

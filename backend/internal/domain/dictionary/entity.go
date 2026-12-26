@@ -69,7 +69,7 @@ func NormalizeAudioLemma(raw string) (string, error) {
 	}
 	token := strings.TrimFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
 	token = strings.ReplaceAll(norm.NFC.String(token), "’", "'")
-	if token == "" || !utf8.ValidString(token) || strings.ContainsRune(token, 0) || utf8.RuneCountInString(token) > 100 {
+	if token == "" || !utf8.ValidString(token) || strings.ContainsRune(token, 0) || utf8.RuneCountInString(token) > 300 {
 		return "", ErrInvalidInput
 	}
 	return token, nil

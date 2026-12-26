@@ -40,7 +40,7 @@ CADDY_PORT="${BENCH_CADDY_PORT:-18088}"
 cleanup() {
     docker rm -f "$WEB_CID" "$APP_CID" "$DB_CID" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
-    docker run --rm --user 0:0 -v "$WORK_DIR:/w" alpine:3.24 rm -rf /w/captures /w/audio /w/packs >/dev/null 2>&1 || true
+    docker run --rm --user 0:0 -v "$WORK_DIR:/w" alpine:3.24 rm -rf /w/audio /w/packs >/dev/null 2>&1 || true
     rm -rf -- "$WORK_DIR"
     if [[ "$CREATED_OUT" -eq 1 ]]; then
         echo "Benchmark artifacts preserved at: $OUT_DIR"
@@ -58,9 +58,9 @@ if [[ "$BENCH_SKIP_BUILD" != "1" ]]; then
 fi
 
 docker network create "$NET" >/dev/null
-mkdir -p "$WORK_DIR/captures" "$WORK_DIR/audio/lookup" "$WORK_DIR/packs" "$WORK_DIR/data"
+mkdir -p "$WORK_DIR/audio/lookup" "$WORK_DIR/packs" "$WORK_DIR/data"
 docker run --rm --user 0:0 -v "$WORK_DIR:/w" alpine:3.24 \
-    sh -ec 'chmod 0700 /w/captures && chmod 0755 /w/audio/lookup && chown -R 10001:10001 /w/captures /w/audio/lookup'
+    sh -ec 'chmod 0755 /w/audio/lookup && chown -R 10001:10001 /w/audio/lookup'
 
 echo "==> Starting production-capped containers (PG 512m, Backend 256m, Caddy 128m)"
 docker run -d --rm --name "$DB_CID" --network "$NET" --network-alias thoth-db \
@@ -77,7 +77,7 @@ for ((i=1; i<=30; i++)); do
     sleep 1
 done
 
-echo "==> Applying migrations 001..011, ci_seed.sql, and seed_bench.sql (100k corpus)"
+echo "==> Applying migrations 001..012, ci_seed.sql, and seed_bench.sql (100k corpus)"
 seed_start=$(date +%s)
 docker exec -i "$DB_CID" psql -v ON_ERROR_STOP=1 -U thoth -d thoth \
     -c 'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' >/dev/null
@@ -114,12 +114,10 @@ docker run -d --rm --name "$APP_CID" --network "$NET" --network-alias thoth-back
     -e TRUST_CADDY=true \
     -e AUDIO_DIR=/data/audio \
     -e PACKS_DIR=/data/packs \
-    -e CAPTURES_DIR=/data/captures \
     -e DATABASE_URL="postgres://thoth:bench_ephemeral_pw@thoth-db:5432/thoth?sslmode=disable" \
     -e JWT_SECRET="$JWT_SECRET" \
     -e ALLOW_REGISTRATION=false \
     -v "$WORK_DIR/audio:/data/audio" \
-    -v "$WORK_DIR/captures:/data/captures" \
     -v "$WORK_DIR/packs:/data/packs:ro" \
     thoth-backend:bench >/dev/null
 
@@ -146,7 +144,6 @@ VICTIM_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM
 ATTACKER_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM users WHERE email = 'bench002@example.invalid'")
 FLOOD_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM users WHERE email = 'bench004@example.invalid'")
 VICTIM_DECK_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM decks WHERE slug = 'bench-private-victim'")
-VICTIM_CAPTURE_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM user_captures WHERE user_id = $VICTIM_ID ORDER BY id LIMIT 1")
 FIRST_WORD_ID=$(docker exec "$DB_CID" psql -XAt -U thoth -d thoth -c "SELECT id FROM words ORDER BY id LIMIT 1")
 
 docker exec "$DB_CID" psql -XAt -F $'\t' -U thoth -d thoth \
@@ -211,17 +208,13 @@ SET status = 'learned', fsrs_card = EXCLUDED.fsrs_card, due_at = EXCLUDED.due_at
 ANALYZE user_progress;
 SQL
 
-# Seed the matching victim capture JPEG file owned by 10001:10001 so GET /image returns 200 for victim.
-docker run --rm --user 0:0 -v "$WORK_DIR/captures:/c" alpine:3.24 \
-    sh -ec "mkdir -p /c/${VICTIM_ID} && printf '\\377\\330\\377\\340bench' > /c/${VICTIM_ID}/aabbccddeeff00112233445566778899.jpg && chown -R 10001:10001 /c/${VICTIM_ID} && chmod 0600 /c/${VICTIM_ID}/aabbccddeeff00112233445566778899.jpg"
-
 echo "==> Phase 1: PostgreSQL EXPLAIN (ANALYZE, BUFFERS)"
 docker exec -i "$DB_CID" psql -v ON_ERROR_STOP=1 -U thoth -d thoth < "$REPO_ROOT/benchmarks/sql/explain_benchmarks.sql" > "$OUT_DIR/explain.txt"
 
 echo "==> Phase 2: 100k-row backup + isolated restore drill RTO"
 DUMP_FILE="$WORK_DIR/bench_100k.dump"
 docker exec "$DB_CID" pg_dump -U thoth -d thoth -Fc > "$DUMP_FILE"
-bash "$REPO_ROOT/deploy/restore_drill.sh" --dump "$DUMP_FILE" --allow-missing-captures \
+bash "$REPO_ROOT/deploy/restore_drill.sh" --dump "$DUMP_FILE" \
     --min-users 200 --min-words 500 --json > "$OUT_DIR/restore_drill.json"
 jq -e '.status == "PASS" and .invalid_constraints == 0 and .counts.corpus_sentences >= 100000' "$OUT_DIR/restore_drill.json" >/dev/null
 rm -f "$DUMP_FILE"
@@ -312,7 +305,6 @@ python3 "$REPO_ROOT/benchmarks/security_probe.py" \
     --attacker-token "$ATTACKER_TOKEN" \
     --flood-token "$FLOOD_TOKEN" \
     --victim-deck-id "$VICTIM_DECK_ID" \
-    --victim-capture-id "$VICTIM_CAPTURE_ID" \
     --victim-word-id "$FIRST_WORD_ID" \
     --output-json "$OUT_DIR/security_report.json"
 

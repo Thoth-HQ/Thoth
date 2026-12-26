@@ -598,7 +598,7 @@ SELECT w.id AS word_id, w.lemma,
        COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
-WHERE w.audio_word_url IS NOT NULL AND w.audio_word_url <> '' AND EXISTS (
+WHERE EXISTS (
     SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
     WHERE dw.word_id = w.id AND (d.is_public OR d.owner_user_id = $1)
 )

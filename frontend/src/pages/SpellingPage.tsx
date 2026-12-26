@@ -52,7 +52,7 @@ function SpellingCard(session: DrillCardProps<SpellingPracticeItem>) {
           className="frost frost-strong inline-flex min-h-[56px] items-center gap-2 rounded-pill px-6 text-base font-semibold text-[var(--ink)]">
           <Icon name="sound" size={20} /> Listen
         </button>
-        <AudioStatus url={item.audio_word_url} />
+        <AudioStatus url={item.audio_word_url} text={item.lemma} />
       </div>
       {item.pos && <p className="mt-4 text-sm font-medium text-[var(--ink-muted)]">{item.pos}</p>}
       <p lang="en" className={(item.pos ? 'mt-1 ' : 'mt-4 ') + 'text-xl font-semibold wrap-anywhere'}>{item.en}</p>

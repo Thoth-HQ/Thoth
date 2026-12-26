@@ -3,7 +3,7 @@
 --   * 500 words linked into dutch-general
 --   * 200 synthetic learner accounts (bench001..bench200@example.invalid)
 --   * 100,000 unique Dutch corpus_sentences across spoken/neutral/formal registers
---   * Cross-tenant IDOR fixtures owned by bench001 (private deck, capture, word note, favorite sentence)
+--   * Cross-tenant IDOR fixtures owned by bench001 (private deck, word note, favorite sentence)
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -149,11 +149,6 @@ BEGIN
   INSERT INTO deck_words (deck_id, word_id, sort_order)
   VALUES (priv_deck_id, first_word_id, 1)
   ON CONFLICT (deck_id, word_id) DO NOTHING;
-
-  IF NOT EXISTS (SELECT 1 FROM user_captures WHERE user_id = victim_id AND image_path = 'aabbccddeeff00112233445566778899.jpg') THEN
-    INSERT INTO user_captures (user_id, image_path, category, extracted_text, context, enhanced)
-    VALUES (victim_id, 'aabbccddeeff00112233445566778899.jpg', 'document', 'SECRET VICTIM CAPTURE TEXT', 'private note', FALSE);
-  END IF;
 
   INSERT INTO user_word_notes (user_id, word_id, note)
   VALUES (victim_id, first_word_id, 'SECRET VICTIM WORD NOTE')

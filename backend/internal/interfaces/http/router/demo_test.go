@@ -78,7 +78,7 @@ func TestRouterDemoSandbox(t *testing.T) {
 	studySvc := applicationstudy.New(infrastudy.NewCatalog(pool, t.TempDir()), infrastudy.NewProgress(pool), domainsrs.New(), loc)
 	ttsFake := &countingTTS{}
 	dictSvc := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), ttsFake)
-	capSvc := applicationcapture.New(captures.New(pool), images.NewLocalImageStore(t.TempDir()), enabledVision{}, 10, 50, loc)
+	capSvc := applicationcapture.New(captures.New(pool), images.SanitizeImage, enabledVision{}, 10, loc)
 	r := interfaceshttprouter.NewRouter(pool, tokens, accounts, studySvc, dictSvc, capSvc, m, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)
@@ -134,12 +134,7 @@ func TestRouterDemoSandbox(t *testing.T) {
 		t.Fatalf("expected vision disabled in demo mode, got %+v", caps)
 	}
 	var demoErr map[string]string
-	demo.request(t, "POST", "captures", "", 403, &demoErr)
-	if demoErr["error"] != "Unavailable in demo mode" {
-		t.Fatalf("unexpected capture block payload: %+v", demoErr)
-	}
-	demoErr = nil
-	demo.request(t, "POST", "captures/1/enhance", "", 403, &demoErr)
+	demo.request(t, "POST", "captures/enhance", "", 403, &demoErr)
 	if demoErr["error"] != "Unavailable in demo mode" {
 		t.Fatalf("unexpected enhance block payload: %+v", demoErr)
 	}
@@ -150,8 +145,8 @@ func TestRouterDemoSandbox(t *testing.T) {
 		AudioURL  string `json:"audio_url"`
 	}
 	demo.request(t, "GET", "tts/lookup?word=fiets", "", 200, &wordAudio)
-	if !wordAudio.Available || !wordAudio.Cached || wordAudio.AudioURL == "" {
-		t.Fatalf("expected existing word audio for fiets, got %+v", wordAudio)
+	if wordAudio.Available || wordAudio.Cached || wordAudio.AudioURL != "" {
+		t.Fatalf("expected missing audio for fiets, got %+v", wordAudio)
 	}
 	var missAudio struct {
 		Available bool `json:"available"`
