@@ -22,6 +22,7 @@ type CaptureWord struct {
 	Article  *string `json:"article"`
 	POS      *string `json:"pos"`
 	EN       string  `json:"en"`
+	ZH       string  `json:"zh,omitempty"`
 	Surface  string  `json:"surface_form"`
 	Sentence string  `json:"context_sentence"`
 	Status   string  `json:"status"`
@@ -38,7 +39,7 @@ func optional(s string) *string {
 func mapWords(matches []d.Word) []CaptureWord {
 	words := make([]CaptureWord, len(matches))
 	for i, w := range matches {
-		words[i] = CaptureWord{w.Lemma, w.WordID != nil, w.WordID, optional(w.Article), optional(w.POS), w.EN, w.Surface, w.Sentence, w.Status, nil}
+		words[i] = CaptureWord{w.Lemma, w.WordID != nil, w.WordID, optional(w.Article), optional(w.POS), w.EN, w.ZH, w.Surface, w.Sentence, w.Status, nil}
 	}
 	return words
 }

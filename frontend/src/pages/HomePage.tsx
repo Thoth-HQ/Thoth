@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useCallback, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { audioPlayer } from '../audio/player'
@@ -12,8 +13,9 @@ const actions = [
 ] as const
 
 export function HomePage() {
+  const t = useT()
   const { data, failed, retry } = useLoad(getHomeCached)
-  const { reviewBatchSize } = usePreferences()
+  const { reviewBatchSize, language } = usePreferences()
   const prefetch = useCallback((key: 'learn_remaining' | 'review_due') => {
     if (key === 'learn_remaining') prefetchLearnSession()
     else prefetchReviewSession(reviewBatchSize > 0 ? { limit: reviewBatchSize } : undefined)
@@ -28,20 +30,20 @@ export function HomePage() {
   }, [data, prefetch])
   const navigate = useNavigate()
   const date = new Date()
-  const day = date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Europe/Amsterdam' })
-  const monthDay = date.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', timeZone: 'Europe/Amsterdam' })
+  const day = date.toLocaleDateString(language === 'zh' ? 'zh-CN' : 'en-US', { weekday: 'short', timeZone: 'Europe/Amsterdam' })
+  const monthDay = date.toLocaleDateString(language === 'zh' ? 'zh-CN' : 'en-US', { month: '2-digit', day: '2-digit', timeZone: 'Europe/Amsterdam' })
 
   return (
-    <section aria-label="Today's study" aria-busy={!data && !failed}
+    <section aria-label={t("Today's study")} aria-busy={!data && !failed}
       className="flex flex-1 flex-col items-center gap-4 pb-2 pt-4 md:py-8">
       <div className="my-auto flex w-full flex-col items-center gap-3 py-6">
-        <Link to="/me" aria-label="Open Me"
+        <Link to="/me" aria-label={t('Open Me')}
           className="frost frost-strong flex min-h-40 min-w-40 max-w-full flex-col items-center justify-center gap-1.5 rounded-lg p-5 text-center wrap-anywhere">
           <Icon name="calendar" size={28} />
           {data ? <>
-            <h1 className="text-xl font-semibold">{data.checked_in_today ? 'Checked in' : 'Check in'}</h1>
-            <time className="text-sm text-[var(--ink-muted)] tabular-nums">{monthDay} {day}.</time>
-          </> : failed ? <h1 className="text-xl font-semibold">Check in</h1>
+            <h1 className="text-xl font-semibold">{data.checked_in_today ? t('Checked in') : t('Check in')}</h1>
+            <time className="text-sm text-[var(--ink-muted)] tabular-nums">{monthDay} {day}{language === 'en' && '.'}</time>
+          </> : failed ? <h1 className="text-xl font-semibold">{t('Check in')}</h1>
             : <span className="h-14 w-20 rounded-sm bg-white/40" aria-hidden="true" />}
         </Link>
         {failed && <LoadState failed retry={retry} />}
@@ -56,7 +58,7 @@ export function HomePage() {
               audioPlayer.unlock()
               navigate(path)
             }}>
-            <span className="text-lg font-semibold text-[var(--ink)]">{label}</span>{' '}
+            <span className="text-lg font-semibold text-[var(--ink)]">{localizeLabel(label)}</span>{' '}
             {data ? <span className="text-3xl font-bold text-[var(--accent-terracotta)] tabular-nums">{data[key]}</span>
               : failed ? <span className="text-3xl font-bold">—</span>
               : <span className="h-9 w-12 rounded-sm bg-black/5" aria-hidden="true" />}

@@ -32,7 +32,7 @@ The backend is a 4-layer modular monolith (`domain` → `application` → `infra
 
 ## 4. Shared UI & Copy Guardrails
 
-- **English UI only**: All navigation, headings, buttons, and preferences MUST use concise English. Dutch is reserved for target vocabulary, `de`/`het` articles, grammar forms, and example sentences.
+- **Bilingual UI**: Use concise English (default `en`) or Simplified Chinese (`zh`) for navigation, headings, buttons, preferences, and errors. The single Language setting controls UI and translations. Fall back to English for each missing or blank Chinese field. Dutch is reserved for target vocabulary, `de`/`het` articles, grammar forms, and example sentences.
 - **Minimalist, zero-filler copy**: Keep screens airy and sparse. Do not add secondary explanatory subtitles under headings, cards, or preference rows (keep settings single-row: label left, value or toggle right).
 - **No concatenated middle-dot metadata**: Never use `xxx · xxx` metadata strings in UI copy. Middle dots are permitted only inside authentic Dutch syllable breaks (e.g., `voor·be·rei·ding`).
 - **No internal terminology**: Never expose backend or implementation details in UI text (such as `Europe/Amsterdam`, `Stage 0`, `FSRS`, pack versions, or byte sizes).

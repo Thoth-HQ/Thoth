@@ -2,7 +2,9 @@ package infraadmin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,7 +46,10 @@ func (r *Repository) SeedStarter(ctx context.Context, onlyIfEmpty bool) (applica
 		if err != nil {
 			return fmt.Errorf("upsert public deck %q: %w", d.Slug, err)
 		}
-		return insertStarterContent(ctx, tx, ds, &result)
+		if err := insertStarterContent(ctx, tx, ds, &result); err != nil || onlyIfEmpty {
+			return err
+		}
+		return backfillStarter(ctx, tx, ds, result.DeckID)
 	})
 	if err != nil {
 		return applicationadmin.StarterSeedResult{}, err
@@ -83,5 +88,84 @@ func insertStarterContent(ctx context.Context, tx pgx.Tx, ds starter.Dataset, re
 	queue(&result.CorpusSentences, `INSERT INTO corpus_sentences (nl, en, source, register, word_count, quality_score)
 		SELECT nl, en, source, register, word_count, quality_score FROM jsonb_populate_recordset(NULL::corpus_sentences, $1)
 		ON CONFLICT (nl) DO NOTHING`, ds.CorpusSentences)
+	return tx.SendBatch(ctx, batch).Close()
+}
+
+// Match by Dutch content so reordered entries and unrelated senses are safe.
+func mergeTranslations(dst, src map[string]any) bool {
+	changed := false
+	fill := func(d, s map[string]any, key string) {
+		old, _ := d[key].(string)
+		value, _ := s[key].(string)
+		if strings.TrimSpace(old) == "" && value != "" {
+			d[key] = value
+			changed = true
+		}
+	}
+	merge := func(d, s map[string]any, field, id string, keys ...string) {
+		existing, _ := d[field].([]any)
+		originals, _ := s[field].([]any)
+		for _, v := range existing {
+			entry, _ := v.(map[string]any)
+			for _, original := range originals {
+				ref, _ := original.(map[string]any)
+				if key, ok := ref[id].(string); !ok || entry[id] != key {
+					continue
+				}
+				for _, key := range keys {
+					fill(entry, ref, key)
+				}
+				break
+			}
+		}
+	}
+	merge(dst, src, "senses", "nl", "zh")
+	merge(dst, src, "examples", "nl", "zh")
+	merge(dst, src, "collocations", "phrase", "zh")
+	merge(dst, src, "derivatives", "word", "zh")
+	merge(dst, src, "synonyms", "word", "zh", "nuance_zh")
+	d, _ := dst["morphology"].(map[string]any)
+	s, _ := src["morphology"].(map[string]any)
+	if d != nil && s != nil {
+		merge(d, s, "parts", "piece", "meaning_zh")
+		if summary, ok := s["summary"].(string); ok && d["summary"] == summary {
+			fill(d, s, "summary_zh")
+		}
+	}
+	return changed
+}
+
+func backfillStarter(ctx context.Context, tx pgx.Tx, ds starter.Dataset, deckID int64) error {
+	raw, err := json.Marshal(ds.Words)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT w.id, jsonb_build_object('senses',w.senses,'examples',w.examples,
+		'collocations',w.collocations,'derivatives',w.derivatives,'morphology',w.morphology,'synonyms',w.synonyms), src
+		FROM jsonb_array_elements($1::jsonb) src JOIN words w ON w.lemma=src->>'lemma'
+		JOIN deck_words dw ON dw.word_id=w.id AND dw.deck_id=$2 ORDER BY w.id FOR UPDATE OF w`, raw, deckID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	batch := &pgx.Batch{}
+	for rows.Next() {
+		var id int64
+		var dst, src map[string]any
+		if err := rows.Scan(&id, &dst, &src); err != nil {
+			return err
+		}
+		if mergeTranslations(dst, src) {
+			batch.Queue(`UPDATE words SET senses=$2,examples=$3,collocations=$4,derivatives=$5,morphology=$6,synonyms=$7 WHERE id=$1`,
+				id, dst["senses"], dst["examples"], dst["collocations"], dst["derivatives"], dst["morphology"], dst["synonyms"])
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	batch.Queue(`UPDATE decks SET content_version=content_version+1 WHERE id=$1`, deckID)
 	return tx.SendBatch(ctx, batch).Close()
 }

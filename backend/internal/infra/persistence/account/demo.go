@@ -99,6 +99,7 @@ type demoWord struct {
 type demoExample struct {
 	NL          string   `json:"nl"`
 	EN          string   `json:"en"`
+	ZH          string   `json:"zh,omitempty"`
 	TargetForms []string `json:"target_forms"`
 	AudioURL    *string  `json:"audio_url"`
 }
@@ -141,8 +142,8 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 			}
 		}
 
-		if _, err := tx.Exec(ctx, `INSERT INTO user_preferences (user_id, auto_play, article_colors, syllable_breaks, review_batch_size, updated_at)
-			VALUES ($1, 'all', TRUE, TRUE, 0, $2)`, userID, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO user_preferences (user_id, auto_play, article_colors, syllable_breaks, review_batch_size, language, updated_at)
+			VALUES ($1, 'all', TRUE, TRUE, 0, 'en', $2)`, userID, now); err != nil {
 			return err
 		}
 
@@ -299,7 +300,7 @@ func (s *DemoStore) seedCheckins(ctx context.Context, tx pgx.Tx, userID int64, n
 func (s *DemoStore) seedSentences(ctx context.Context, tx pgx.Tx, userID int64, words []demoWord, now time.Time) error {
 	seen := map[string]bool{}
 	inserted := 0
-	insert := func(wordID int64, nl, en string, forms []string, audioURL *string) error {
+	insert := func(wordID int64, nl, en, zh string, forms []string, audioURL *string) error {
 		nl = strings.TrimSpace(nl)
 		if nl == "" || seen[nl] || inserted >= 3 {
 			return nil
@@ -312,10 +313,10 @@ func (s *DemoStore) seedSentences(ctx context.Context, tx pgx.Tx, userID int64, 
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO user_favorite_examples
-			(user_id, word_id, nl, en, audio_url, source_type, target_forms, created_at)
-			VALUES ($1, $2, $3, $4, $5, 'word_example', $6, $7)
+			(user_id, word_id, nl, en, audio_url, source_type, target_forms, created_at, zh)
+			VALUES ($1, $2, $3, $4, $5, 'word_example', $6, $7, $8)
 			ON CONFLICT (user_id, nl) DO NOTHING`,
-			userID, wordID, nl, strings.TrimSpace(en), audioURL, rawForms, now.Add(-time.Duration(inserted+1)*time.Hour))
+			userID, wordID, nl, strings.TrimSpace(en), audioURL, rawForms, now.Add(-time.Duration(inserted+1)*time.Hour), strings.TrimSpace(zh))
 		if err != nil {
 			return err
 		}
@@ -337,7 +338,7 @@ func (s *DemoStore) seedSentences(ctx context.Context, tx pgx.Tx, userID int64, 
 			if len(forms) == 0 {
 				forms = []string{w.lemma}
 			}
-			if err := insert(w.id, ex.NL, ex.EN, forms, ex.AudioURL); err != nil {
+			if err := insert(w.id, ex.NL, ex.EN, ex.ZH, forms, ex.AudioURL); err != nil {
 				return err
 			}
 			if inserted >= 3 {
@@ -361,7 +362,7 @@ func (s *DemoStore) seedSentences(ctx context.Context, tx pgx.Tx, userID int64, 
 		if err != nil {
 			return err
 		}
-		if err := insert(w.id, nl, en, []string{w.lemma}, nil); err != nil {
+		if err := insert(w.id, nl, en, "", []string{w.lemma}, nil); err != nil {
 			return err
 		}
 	}

@@ -1,3 +1,4 @@
+import { useT, translate, gloss } from '../i18n/messages'
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { audioPlayer } from '../audio/player'
 import { checkClozeAnswers, sliceClozeSegments, type ClozeCheckResult } from '../session/cloze'
@@ -24,16 +25,17 @@ interface ClozeFormProps {
 }
 
 function blankLabel(blank: ClozeBlank, index: number, total: number) {
-  if (total === 1) return 'Fill in the blank'
-  if (blank.kind === 'particle') return 'Verb particle'
-  if (blank.kind === 'stem') return 'Verb stem'
-  return `Blank ${index + 1}`
+  if (total === 1) return translate('Fill in the blank')
+  if (blank.kind === 'particle') return translate('Verb particle')
+  if (blank.kind === 'stem') return translate('Verb stem')
+  return translate('Blank {0}', index + 1)
 }
 
 export function DrillClozeForm({
   nl, en, blanks, audioUrl, lemma, article, index, replay,
   starButton, starError, onSubmit,
 }: ClozeFormProps) {
+  const t = useT()
   const formId = useId()
   const inputRefs = useRef<(HTMLInputElement | null)[]>([])
   const [inputs, setInputs] = useState<string[]>(() => blanks.map(() => ''))
@@ -85,7 +87,7 @@ export function DrillClozeForm({
             <div className="flex flex-wrap items-center gap-2">
               <span className={'text-sm font-semibold ' +
                 (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
-                {result.correct ? 'Correct' : 'Missed'}
+                {result.correct ? t('Correct') : t('Missed')}
               </span>
             </div>
             {starButton}
@@ -111,7 +113,7 @@ export function DrillClozeForm({
           </p>
           {result.accentOnly && (
             <p className="text-sm text-[var(--ink-muted)]">
-              Exact spelling{' '}
+              {t('Exact spelling')}{' '}
               <strong lang="nl" className="font-semibold text-[var(--ink)]">
                 {blanks.map(b => b.answer).join(' / ')}
               </strong>
@@ -127,7 +129,7 @@ export function DrillClozeForm({
               ))}
             </div>
           )}
-          {en && <p lang="en" className="text-base text-[var(--ink-muted)] wrap-anywhere">{en}</p>}
+          {en && <p className="text-base text-[var(--ink-muted)] wrap-anywhere">{en}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <DrillAudioButton url={audioUrl} text={nl} lemma={lemma} replay={() => void audioPlayer.play(audioUrl, { text: nl })} />
           </div>
@@ -139,14 +141,14 @@ export function DrillClozeForm({
 
   return (
     <DrillPanel actions={
-      <button type="submit" form={formId} disabled={!allFilled} className={primary + ' w-full'}>Check</button>
+      <button type="submit" form={formId} disabled={!allFilled} className={primary + ' w-full'}>{t('Check')}</button>
     }>
       <form id={formId} onSubmit={event => { event.preventDefault(); submit(false) }} className="flex flex-col gap-3">
         <div className="frost frost-strong rounded-lg p-5 sm:p-6">
           {(article || en) && (
             <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-center">
               {article && <ArticlePill article={article} />}
-              {en && <p lang="en" className="text-base text-[var(--ink-muted)] wrap-anywhere">{en}</p>}
+              {en && <p className="text-base text-[var(--ink-muted)] wrap-anywhere">{en}</p>}
             </div>
           )}
           <div lang="nl" className="flex flex-wrap items-center justify-center gap-x-1 gap-y-2 text-center text-xl leading-relaxed font-medium text-[var(--ink)]">
@@ -197,12 +199,12 @@ export function DrillClozeForm({
         <div className="flex items-center justify-between gap-2 px-1">
           <button type="button" disabled={!anyHintLeft} onClick={revealHint}
             className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-40">
-            <Icon name="bulb" size={16} /> Hint
+            <Icon name="bulb" size={16} /> {t('Hint')}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => submit(true)}
               className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
-              Show answer
+              {t('Show answer')}
             </button>
           </div>
         </div>
@@ -216,7 +218,7 @@ export function DrillClozeCard(session: DrillCardProps<ClozeItem>) {
   return (
     <DrillClozeForm
       nl={item.nl}
-      en={item.en}
+      en={gloss(item)}
       blanks={item.blanks}
       audioUrl={item.audio_url}
       lemma={item.lemma}

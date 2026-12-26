@@ -22,7 +22,7 @@ func (r *CatalogRepository) SpellingPractice(ctx context.Context, uid int64, lim
 		item := &items[i]
 		*item = domainstudy.SpellingPracticeWord{
 			WordID: row.WordID, Lemma: row.Lemma, Syllables: row.Syllables,
-			Article: row.Article, POS: row.POS, EN: row.EN,
+			Article: row.Article, POS: row.POS, EN: row.EN, ZH: row.ZH,
 		}
 		item.AudioWordURL = row.AudioWordURL
 		if len(row.Variants) > 0 {
@@ -50,21 +50,21 @@ func (r *CatalogRepository) ArticlePractice(ctx context.Context, uid int64, limi
 }
 
 func preferences(row sqlcdb.GetUserPreferencesRow) domainstudy.Preferences {
-	return domainstudy.Preferences{AutoPlay: row.AutoPlay, ArticleColors: row.ArticleColors,
+	return domainstudy.Preferences{Language: row.Language, AutoPlay: row.AutoPlay, ArticleColors: row.ArticleColors,
 		SyllableBreaks: row.SyllableBreaks, ReviewBatchSize: int(row.ReviewBatchSize)}
 }
 
 func (r *ProgressRepository) Preferences(ctx context.Context, uid int64) (domainstudy.Preferences, error) {
 	row, err := r.queries.GetUserPreferences(ctx, uid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domainstudy.Preferences{AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}, nil
+		return domainstudy.Preferences{Language: "en", AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}, nil
 	}
 	return preferences(row), err
 }
 
 func (r *ProgressRepository) UpdatePreferences(ctx context.Context, uid int64, p domainstudy.PreferencesPatch) (domainstudy.Preferences, error) {
 	row, err := r.queries.UpsertUserPreferences(ctx, sqlcdb.UpsertUserPreferencesParams{
-		UserID: uid, AutoPlay: p.AutoPlay, ArticleColors: p.ArticleColors,
+		UserID: uid, Language: p.Language, AutoPlay: p.AutoPlay, ArticleColors: p.ArticleColors,
 		SyllableBreaks: p.SyllableBreaks, ReviewBatchSize: optionalInt32(p.ReviewBatchSize),
 	})
 	return preferences(sqlcdb.GetUserPreferencesRow(row)), err
@@ -130,7 +130,7 @@ func (r *ProgressRepository) ListWordNotesAfter(ctx context.Context, uid, afterI
 func favoriteExample(row sqlcdb.ListFavoriteExamplesRow) (domainstudy.FavoriteExample, error) {
 	item := domainstudy.FavoriteExample{ID: row.ID, CreatedAt: row.CreatedAt,
 		FavoriteExampleInput: domainstudy.FavoriteExampleInput{WordID: row.WordID, NL: row.Nl,
-			EN: row.EN, AudioURL: row.AudioURL, SourceType: row.SourceType}}
+			EN: row.EN, ZH: row.ZH, AudioURL: row.AudioURL, SourceType: row.SourceType}}
 	err := json.Unmarshal(row.TargetForms, &item.TargetForms)
 	return item, err
 }
@@ -186,7 +186,7 @@ func (r *ProgressRepository) SaveFavoriteExample(ctx context.Context, uid int64,
 		return domainstudy.FavoriteExample{}, false, err
 	}
 	row, err := r.queries.UpsertFavoriteExample(ctx, sqlcdb.UpsertFavoriteExampleParams{
-		UserID: uid, WordID: in.WordID, Nl: in.NL, EN: in.EN, AudioURL: in.AudioURL, SourceType: in.SourceType, TargetForms: forms,
+		UserID: uid, WordID: in.WordID, Nl: in.NL, EN: in.EN, ZH: in.ZH, AudioURL: in.AudioURL, SourceType: in.SourceType, TargetForms: forms,
 	})
 	if err != nil {
 		return domainstudy.FavoriteExample{}, false, notFound(err)
@@ -263,7 +263,7 @@ func (r *CatalogRepository) VerbPractice(ctx context.Context, uid int64, limit i
 		}
 		items[i] = domainstudy.VerbPracticeWord{
 			WordID: row.WordID, Lemma: row.Lemma, Syllables: row.Syllables, IsReflexive: row.IsReflexive,
-			EN: row.EN, AudioWordURL: row.AudioWordURL, Conjugations: domainstudy.VerbConjugation(forms),
+			EN: row.EN, ZH: row.ZH, AudioWordURL: row.AudioWordURL, Conjugations: domainstudy.VerbConjugation(forms),
 		}
 	}
 	return items, nil

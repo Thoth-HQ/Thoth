@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useIsDemo } from '../session/demoMode'
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { CreateDeckInput, DeckLevel, DeckSummary } from '../types/api'
@@ -39,6 +40,7 @@ type Props = {
 export function DeckLibrary({
   decks, saving, onSelectDeck, onAddToShelf, onRemoveFromShelf, onCreateDeck, onDeleteDeck,
 }: Props) {
+  const t = useT()
   const isDemo = useIsDemo()
   const [tab, setTab] = useState<'shelf' | 'catalog'>('shelf')
   const [creating, setCreating] = useState(false)
@@ -85,7 +87,7 @@ export function DeckLibrary({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Deck library"
+        <div role="tablist" aria-label={t('Deck library')}
           className="grid grid-cols-2 rounded-pill bg-[var(--surface-muted)] p-1">
           {libraryTabs.map(([key, label], index) => (
             <button key={key} id={'deck-tab-' + key} type="button" role="tab"
@@ -97,7 +99,7 @@ export function DeckLibrary({
                 setConfirmDeleteId(null)
               }}
               className="rounded-pill px-4 text-sm text-[var(--ink-muted)] transition-colors aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
-              {label}
+              {localizeLabel(label)}
             </button>
           ))}
         </div>
@@ -105,19 +107,19 @@ export function DeckLibrary({
           onClick={() => setCreating(open => !open)}
           className="inline-flex items-center gap-1.5 rounded-pill px-3 text-sm font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
           <Icon name="plus" size={16} />
-          New deck
+          {t('New deck')}
         </button>}
       </div>
 
       {!isDemo && creating && (
         <form onSubmit={event => void submitCreate(event)} className="paper-card flex flex-col gap-3 rounded-md p-4">
           <div>
-            <label htmlFor={formId} className="sr-only">Deck name</label>
+            <label htmlFor={formId} className="sr-only">{t('Deck name')}</label>
             <input id={formId} type="text" value={name} onChange={event => setName(event.target.value)}
-              maxLength={80} required placeholder="Deck name"
+              maxLength={80} required placeholder={t('Deck name')}
               className="min-h-11 w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3 text-[var(--ink)] outline-none focus:border-[var(--action-primary)]" />
           </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Deck level">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Deck level')}>
             {createLevels.map(item => (
               <button key={item} type="button" aria-pressed={level === item}
                 onClick={() => setLevel(item)}
@@ -125,7 +127,7 @@ export function DeckLibrary({
                   (level === item
                     ? 'bg-[var(--action-primary)] text-white'
                     : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]')}>
-                {levelLabels[item]}
+                {localizeLabel(levelLabels[item])}
               </button>
             ))}
           </div>
@@ -136,25 +138,25 @@ export function DeckLibrary({
                 setName('')
               }}
               className="rounded-pill px-3 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="submit" disabled={saving || !name.trim()}
               className="rounded-pill bg-[var(--action-primary)] px-4 text-sm font-semibold text-white disabled:opacity-50">
-              Create
+              {t('Create')}
             </button>
           </div>
         </form>
       )}
 
       {tab === 'catalog' && distinctLevels.length > 1 && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter catalog by level">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter catalog by level')}>
           <button type="button" aria-pressed={levelFilter === 'all'}
             onClick={() => setLevelFilter('all')}
             className={'rounded-pill px-3 text-sm font-medium transition-colors ' +
               (levelFilter === 'all'
                 ? 'bg-[var(--action-primary)] text-white'
                 : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]')}>
-            All
+            {t('All')}
           </button>
           {distinctLevels.map(item => (
             <button key={item} type="button" aria-pressed={levelFilter === item}
@@ -163,7 +165,7 @@ export function DeckLibrary({
                 (levelFilter === item
                   ? 'bg-[var(--action-primary)] text-white'
                   : 'bg-[var(--surface-muted)] text-[var(--ink-muted)]')}>
-              {levelLabels[item]}
+              {localizeLabel(levelLabels[item])}
             </button>
           ))}
         </div>
@@ -173,7 +175,7 @@ export function DeckLibrary({
         className="paper-card divide-y divide-[var(--border-subtle)] rounded-md px-4">
         {!displayedDecks.length ? (
           <p className="py-6 text-center text-sm text-[var(--ink-muted)]">
-            {tab === 'shelf' ? 'No decks in shelf' : 'No decks'}
+            {tab === 'shelf' ? t('No decks in shelf') : t('No decks')}
           </p>
         ) : displayedDecks.map(deck => {
           const isCustom = deck.is_public === false
@@ -192,38 +194,38 @@ export function DeckLibrary({
                     <button type="button" disabled={saving}
                       onClick={() => setConfirmDeleteId(null)}
                       className="px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
-                      Cancel
+                      {t('Cancel')}
                     </button>
                     <button type="button" disabled={saving}
-                      aria-label={'Confirm delete ' + deck.name}
+                      aria-label={t('Confirm delete') + ' ' + deck.name}
                       onClick={() => void confirmDelete(deck.id)}
                       className="px-2 text-sm font-semibold text-[var(--accent-danger)] disabled:opacity-50">
-                      Confirm
+                      {t('Confirm')}
                     </button>
                   </div>
                 ) : (
                   <button type="button" disabled={saving}
-                    aria-label={'Delete ' + deck.name}
+                    aria-label={t('Delete') + ' ' + deck.name}
                     onClick={() => setConfirmDeleteId(deck.id)}
                     className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
-                    Delete
+                    {t('Delete')}
                   </button>
                 )
               )}
               {canRemoveFromShelf && (
                 <button type="button" disabled={saving}
-                  aria-label={'Remove ' + deck.name + ' from shelf'}
+                  aria-label={t('Remove {0} from shelf', deck.name)}
                   onClick={() => void onRemoveFromShelf(deck.id)}
                   className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
-                  Remove
+                  {t('Remove')}
                 </button>
               )}
               {canAddToShelf && (
                 <button type="button" disabled={saving}
-                  aria-label={'Add ' + deck.name + ' to shelf'}
+                  aria-label={t('Add {0} to shelf', deck.name)}
                   onClick={() => void onAddToShelf(deck.id)}
                   className="shrink-0 rounded-pill bg-[var(--surface-terracotta-soft)] px-3.5 text-sm font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
-                  Add
+                  {t('Add')}
                 </button>
               )}
             </div>

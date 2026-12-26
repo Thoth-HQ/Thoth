@@ -95,6 +95,7 @@ export type DeckSettingsPatch = Partial<Pick<DeckSummary,
 export type ReviewBatchSize = 0 | 10 | 20 | 50
 
 export interface ServerPreferences {
+  language?: import('../i18n/messages').Language
   auto_play: 'all' | 'off'
   article_colors: boolean
   syllable_breaks: boolean
@@ -127,6 +128,7 @@ export interface Conjugations {
 export interface WordSense {
   pos: string
   nl: string
+  zh?: string
   en: string
   article?: string | null
   is_reflexive?: boolean
@@ -136,27 +138,32 @@ export interface WordExample {
   id: number
   nl: string
   target_forms: string[]
+  zh?: string
   en: string
   audio_url: string | null
 }
 
 interface Collocation {
   phrase: string
+  zh?: string
   en: string
 }
 
 interface Derivative {
   word: string
   pos: string
+  zh?: string
   en: string
 }
 
 interface Morphology {
-  parts: { piece: string; type: string; meaning: string }[]
+  parts: { piece: string; type: string; meaning: string; meaning_zh?: string }[]
+  summary_zh?: string
   summary: string
 }
 
 interface Synonym extends Derivative {
+  nuance_zh?: string
   nuance: string
 }
 
@@ -194,6 +201,7 @@ export interface Word extends LexicalWord {
 export interface Choice {
   word_id: number
   pos: string
+  zh?: string
   en: string
 }
 
@@ -301,6 +309,7 @@ export interface WordNote {
 interface WordNoteItem extends WordNote {
   lemma: string
   article: string | null
+  zh?: string
   en: string
   audio_word_url: string | null
   updated_at: string
@@ -313,6 +322,7 @@ export type CorpusRegister = 'all' | 'spoken' | 'formal' | 'neutral'
 export interface CorpusSentence {
   id: number
   nl: string
+  zh?: string
   en: string
   register: 'spoken' | 'formal' | 'neutral'
   word_count: number
@@ -344,6 +354,7 @@ export interface SavedSentence {
   id: number
   word_id: number | null
   nl: string
+  zh?: string
   en: string
   audio_url: string | null
   source_type: SentenceSourceType
@@ -356,6 +367,7 @@ export type SavedSentenceListResult = Page<SavedSentence>
 export interface CreateSentenceInput {
   word_id?: number | null
   nl: string
+  zh?: string
   en?: string
   audio_url?: string | null
   source_type?: SentenceSourceType
@@ -367,6 +379,7 @@ export interface ArticlePracticeItem {
   lemma: string
   syllables: string | null
   article: 'de' | 'het'
+  zh?: string
   en: string
   audio_word_url: string | null
 }
@@ -382,6 +395,7 @@ export interface SpellingPracticeItem {
   syllables: string | null
   article: string | null
   pos: string
+  zh?: string
   en: string
   audio_word_url: string | null
 }
@@ -474,6 +488,7 @@ export interface VerbPracticeItem {
   lemma: string
   syllables: string | null
   is_reflexive: boolean
+  zh?: string
   en: string
   audio_word_url: string | null
   conjugations: Conjugations
@@ -489,6 +504,7 @@ export interface DictionarySearchItem {
   word_id?: number
   article?: string
   pos?: string
+  zh?: string
   en: string
   matched_form?: string
 }
@@ -505,6 +521,7 @@ export interface ExportNote {
   word_id: number
   lemma: string
   article: string | null
+  zh?: string
   en: string
   note: string
   updated_at: string
@@ -515,6 +532,7 @@ export interface ExportWord extends ExportNote {
   plural: string | null
   nl: string
   example_nl: string
+  example_zh?: string
   example_en: string
   status: WordStatus
   is_favorite: boolean
@@ -547,6 +565,7 @@ export type CaptureWord = {
   word_id: number | null
   article: string | null
   pos: string | null
+  zh?: string
   en: string
   surface_form: string
   context_sentence: string
@@ -572,6 +591,7 @@ export interface ClozeItem {
   target_key: string
   lemma: string
   article: string | null
+  zh?: string
   en: string
   nl: string
   blanks: ClozeBlank[]

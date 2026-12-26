@@ -294,7 +294,7 @@ it('saves limits, switches local and deck preferences cleanly, and switches acti
   const batchGroup = screen.getByRole('group', { name: 'Review batch' })
   fireEvent.click(within(batchGroup).getByRole('button', { name: '20' }))
   expect(within(batchGroup).getByRole('button', { name: '20' })).toHaveAttribute('aria-pressed', 'true')
-  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: false, reviewBatchSize: 20 })
+  expect(getPreferences()).toEqual({ language: 'en', autoPlay: 'off', articleColors: false, syllableBreaks: false, reviewBatchSize: 20 })
 
   await waitFor(() => expect(request.mock.calls
     .filter(([, options]) => options?.method === 'PATCH')
@@ -534,7 +534,7 @@ it('shows study time and hydrates server preferences in Me without drills or inl
   expect(screen.queryByRole('tablist')).toBeNull()
   expect(screen.getByRole('link', { name: 'Change deck' })).toHaveAttribute('href', '/library?view=decks')
   await waitFor(() => expect(getPreferences()).toEqual({
-    autoPlay: 'off', articleColors: false, syllableBreaks: true, reviewBatchSize: 50,
+    language: 'en', autoPlay: 'off', articleColors: false, syllableBreaks: true, reviewBatchSize: 50,
   }))
 })
 

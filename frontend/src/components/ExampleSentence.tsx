@@ -1,3 +1,4 @@
+import { useT } from '../i18n/messages'
 import type { ReactNode } from 'react'
 import { audioPlayer } from '../audio/player'
 import { tokenizeDutchSentence } from '../session/tokenize'
@@ -47,13 +48,14 @@ export function ExampleSentence({ example, onLookup, trailing }: {
   onLookup: Lookup
   trailing?: ReactNode
 }) {
+  const t = useT()
   const url = example.audio_url
   return (
     <div className={'grid items-start gap-2 [&_[role=status]]:col-span-full ' +
       (trailing ? 'grid-cols-[minmax(0,1fr)_auto_auto]' : 'grid-cols-[minmax(0,1fr)_auto]')}>
       <TokenizedSentence nl={example.nl} targetForms={example.target_forms} onLookup={onLookup}
         className="min-w-0 text-lg leading-8 break-words" />
-      <button type="button" aria-label="Play example" className="grid min-h-[44px] min-w-[44px] place-items-center"
+      <button type="button" aria-label={t('Play example')} className="grid min-h-[44px] min-w-[44px] place-items-center"
         onClick={() => void audioPlayer.play(url, { text: example.nl })}><Icon name="sound" size={20} /></button>
       {trailing}
       <AudioStatus url={url} text={example.nl} />

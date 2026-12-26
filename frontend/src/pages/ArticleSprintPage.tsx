@@ -1,3 +1,4 @@
+import { useT, gloss } from '../i18n/messages'
 import { getArticlePractice } from '../api/client'
 import { DrillAudioButton, DrillPanel, DrillSession, missedWord, type DrillCardProps } from '../components/DrillSession'
 import { useShortcuts } from '../components/StudySession'
@@ -6,15 +7,16 @@ import { getArticleHint, sampleLocalArticleSprint } from '../session/articleRule
 import type { ArticlePracticeItem } from '../types/api'
 
 export function ArticleSprintPage({ userId }: { userId: number }) {
+  const t = useT()
   return (
     <DrillSession<ArticlePracticeItem>
       userId={userId}
-      title="de/het Sprint"
+      title={t('de/het Sprint')}
       countdownMs={30_000}
-      continueLabel="Continue"
-      saveErrorText="Could not save sprint."
-      emptyTitle="No noun cards yet"
-      missedHeading="Missed words"
+      continueLabel={t('Continue')}
+      saveErrorText={t('Could not save sprint.')}
+      emptyTitle={t('No noun cards yet')}
+      missedHeading={t('Missed words')}
       sampleLocal={id => sampleLocalArticleSprint(id, 30)}
       fetchRemote={() => getArticlePractice(30).then(r => r.items)}
       getWordId={item => item.word_id}
@@ -27,6 +29,7 @@ export function ArticleSprintPage({ userId }: { userId: number }) {
 }
 
 function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: DrillCardProps<ArticlePracticeItem>) {
+  const t = useT()
   const headword = syllableBreaks && item.syllables ? item.syllables : item.lemma
   const hint = inFeedback ? getArticleHint(item.lemma, item.article) : null
 
@@ -55,7 +58,7 @@ function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: Drill
     )}>
       <div className="frost frost-strong rounded-lg p-6 text-center">
         <h1 lang="nl" className="text-3xl font-bold wrap-anywhere sm:text-4xl">{headword}</h1>
-        <p lang="en" className="mt-2 text-lg text-[var(--ink-muted)] wrap-anywhere">{item.en}</p>
+        <p className="mt-2 text-lg text-[var(--ink-muted)] wrap-anywhere">{gloss(item)}</p>
         <div className="mt-4 flex flex-col items-center gap-1">
           <DrillAudioButton url={item.audio_word_url} text={item.lemma} lemma={item.lemma} replay={replay} />
         </div>
@@ -66,7 +69,7 @@ function ArticleCard({ item, inFeedback, answer, replay, syllableBreaks }: Drill
             <ArticlePill article={item.article} />
             <strong lang="nl" className="text-base font-semibold wrap-anywhere">{item.lemma}</strong>
           </div>
-          <p className="mt-1.5 text-sm font-semibold text-[var(--accent-terracotta)]">Wrong article</p>
+          <p className="mt-1.5 text-sm font-semibold text-[var(--accent-terracotta)]">{t('Wrong article')}</p>
           {hint && <p className="mt-1 text-sm text-[var(--ink-muted)]">{hint}</p>}
         </div>
       )}

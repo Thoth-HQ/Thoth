@@ -138,3 +138,12 @@ it('preserves server intervals and queue order, rejecting a missing word anywher
   queue.items.push({ word_id: 99, schedule_version: 3, intervals })
   expect(hydrateReviewQueueLocally(1, queue)).toBeNull()
 })
+
+it('retains Chinese distractors while accepting English-only packs', () => {
+  const choices = selectChoicesLocal({ ...target, zh: '回答' }, [], [
+    { ...candidate(2), zh: '学习' }, candidate(3), candidate(4),
+  ])
+  expect(choices).toHaveLength(4)
+  expect(choices.find(choice => choice.word_id === 2)?.zh).toBe('学习')
+  expect(choices.find(choice => choice.word_id === 3)?.en).toBe('meaning3')
+})

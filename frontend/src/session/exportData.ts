@@ -1,3 +1,5 @@
+import { getPreferences } from './preferences'
+import { translate, gloss, pickText } from '../i18n/messages'
 import type { ExportFormat, ExportNote, ExportResult, ExportWord } from '../types/api'
 
 function extraNotes(data: ExportResult) {
@@ -18,7 +20,7 @@ function headword(word: ExportNote) {
 }
 
 function example(word: ExportWord) {
-  return [word.example_nl, word.example_en].filter(Boolean).join(' — ')
+  return [word.example_nl, pickText(getPreferences().language, word.example_en, word.example_zh)].filter(Boolean).join(' — ')
 }
 
 function markdownRow(cells: string[]) {
@@ -27,18 +29,18 @@ function markdownRow(cells: string[]) {
 }
 
 export function formatExportMarkdown(data: ExportResult): string {
-  const lines = ['# Thoth Export', '', 'Exported: ' + exportDate(data)]
+  const lines = ['# ' + translate('Thoth Export'), '', translate('Exported:') + ' ' + exportDate(data)]
   function section(title: string, columns: string[], rows: string[][]) {
     if (!rows.length) return
     lines.push('', '## ' + title, '', markdownRow(columns), markdownRow(columns.map(() => '---')))
     for (const row of rows) lines.push(markdownRow(row))
   }
 
-  section('Words', ['Word', 'Part of speech', 'Plural', 'English', 'Dutch', 'Example', 'Status', 'Note'],
-    data.words.map(w => [headword(w), w.pos ?? '', w.plural ?? '', w.en, w.nl, example(w), w.status, w.note]))
+  section(translate('Words'), [translate('Word'), translate('Part of speech'), translate('Plural'), translate('English'), translate('Dutch'), translate('Example'), translate('Status'), translate('Note')],
+    data.words.map(w => [headword(w), w.pos ?? '', w.plural ?? '', gloss(w), w.nl, example(w), w.status, w.note]))
   const notes = data.scope === 'notes' ? data.notes : data.scope === 'all' ? extraNotes(data) : []
-  section('Notes', ['Word', 'English', 'Note'], notes.map(n => [headword(n), n.en, n.note]))
-  section('Saved Sentences', ['Dutch', 'English', 'Source'], data.sentences.map(s => [s.nl, s.en, s.source_type]))
+  section(translate('Notes'), [translate('Word'), translate('English'), translate('Note')], notes.map(n => [headword(n), gloss(n), n.note]))
+  section(translate('Saved Sentences'), [translate('Dutch'), translate('English'), translate('Source')], data.sentences.map(s => [s.nl, gloss(s), s.source_type]))
   return lines.join('\n') + '\n'
 }
 
@@ -54,8 +56,12 @@ function csvCell(value: unknown) {
 }
 
 function csvTable<T>(columns: readonly (keyof T & string)[], rows: T[]) {
-  const lines = [columns.join(',')]
-  for (const row of rows) lines.push(columns.map(key => csvCell(row[key])).join(','))
+  const chinese = getPreferences().language === 'zh'
+  const headers = columns.map(key => chinese && (key === 'en' || key === 'example_en') ? key.replace(/en$/, 'zh') : key)
+  const lines = [headers.join(',')]
+  for (const row of rows) lines.push(columns.map((key, index) => csvCell(headers[index] !== key
+    ? pickText('zh', String(row[key] ?? ''), (row as Record<string, string>)[headers[index]])
+    : row[key])).join(','))
   return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
 
@@ -83,13 +89,13 @@ export function formatExportAnkiTsv(data: ExportResult): string {
     const tags = ['thoth', word.status]
     if (word.is_favorite) tags.push('favorite')
     if (word.pos) tags.push(word.pos)
-    lines.push(ankiRow(headword(word), word.en, example(word), word.note, tags))
+    lines.push(ankiRow(headword(word), gloss(word), example(word), word.note, tags))
   }
   for (const note of extraNotes(data)) {
-    lines.push(ankiRow(headword(note), note.en, '', note.note, ['thoth', 'note']))
+    lines.push(ankiRow(headword(note), gloss(note), '', note.note, ['thoth', 'note']))
   }
   for (const sentence of data.sentences) {
-    lines.push(ankiRow(sentence.nl, sentence.en, '', '', ['thoth', 'sentence', sentence.source_type]))
+    lines.push(ankiRow(sentence.nl, gloss(sentence), '', '', ['thoth', 'sentence', sentence.source_type]))
   }
   return lines.join('\n')
 }

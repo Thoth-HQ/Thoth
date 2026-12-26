@@ -1,3 +1,4 @@
+import { localizeLabel } from '../i18n/messages'
 import type { CaptureCategory, CaptureWord } from '../types/api'
 
 export const MAX_CAPTURE_INPUT_BYTES = 25 * 1024 * 1024
@@ -130,4 +131,4 @@ const categories: Record<CaptureCategory, string> = {
   packaging: 'Packaging', street_sign: 'Street sign', menu: 'Menu', document: 'Document', other: 'Other',
 }
 
-export const formatCaptureCategory = (category: CaptureCategory) => categories[category]
+export const formatCaptureCategory = (category: CaptureCategory) => localizeLabel(categories[category])

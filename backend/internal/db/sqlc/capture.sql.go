@@ -37,14 +37,14 @@ WITH tokens AS (
 ), hits AS (
  SELECT DISTINCT ON (a.lemma) a.lemma,a.surface,a.sentence,a.ord,coalesce(w.id,0)::bigint AS word_id,
  coalesce(w.article,d.article,'')::text AS article,coalesce(w.pos,d.pos,'')::text AS pos,
- coalesce(w.senses->0->>'en',d.en_meaning,'')::text AS en,coalesce(up.status,'new')::text AS status,
+ coalesce(w.senses->0->>'en',d.en_meaning,'')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,coalesce(up.status,'new')::text AS status,
  CASE WHEN w.id IS NULL THEN 2 WHEN coalesce(up.status,'new')='new' THEN 0 ELSE 1 END AS priority
  FROM candidates a LEFT JOIN words w ON w.lemma=a.lemma LEFT JOIN dict_entries d ON d.lemma=a.lemma
  LEFT JOIN user_progress up ON up.user_id=$4 AND up.word_id=w.id
  WHERE (w.id IS NOT NULL OR d.lemma IS NOT NULL) AND char_length(a.lemma) BETWEEN 1 AND 100
  ORDER BY a.lemma,a.ord
 )
-SELECT lemma::text, surface::text, sentence::text, word_id, article, pos, en, status
+SELECT lemma::text, surface::text, sentence::text, word_id, article, pos, en, zh, status
 FROM hits ORDER BY priority,ord,lemma LIMIT 80
 `
 
@@ -63,6 +63,7 @@ type MatchCaptureWordsRow struct {
 	Article  string
 	POS      string
 	EN       string
+	ZH       string
 	Status   string
 }
 
@@ -88,6 +89,7 @@ func (q *Queries) MatchCaptureWords(ctx context.Context, arg MatchCaptureWordsPa
 			&i.Article,
 			&i.POS,
 			&i.EN,
+			&i.ZH,
 			&i.Status,
 		); err != nil {
 			return nil, err

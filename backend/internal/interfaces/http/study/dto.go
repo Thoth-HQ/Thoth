@@ -143,6 +143,7 @@ type Choice struct {
 	WordID int64  `json:"word_id"`
 	POS    string `json:"pos"`
 	EN     string `json:"en"`
+	ZH     string `json:"zh,omitempty"`
 }
 
 type LearnItem struct {
@@ -416,6 +417,7 @@ type preferencesRequest struct {
 	ArticleColors   optional[bool]   `json:"article_colors"`
 	SyllableBreaks  optional[bool]   `json:"syllable_breaks"`
 	ReviewBatchSize optional[int]    `json:"review_batch_size"`
+	Language        optional[string] `json:"language"`
 }
 
 type PreferencesResult struct {
@@ -423,6 +425,7 @@ type PreferencesResult struct {
 	ArticleColors   bool   `json:"article_colors"`
 	SyllableBreaks  bool   `json:"syllable_breaks"`
 	ReviewBatchSize int    `json:"review_batch_size"`
+	Language        string `json:"language"`
 }
 
 type noteRequest struct {
@@ -440,6 +443,7 @@ type WordNoteItem struct {
 	Lemma        string    `json:"lemma"`
 	Article      *string   `json:"article"`
 	EN           string    `json:"en"`
+	ZH           string    `json:"zh,omitempty"`
 	AudioWordURL *string   `json:"audio_word_url"`
 	Note         string    `json:"note"`
 	UpdatedAt    time.Time `json:"updated_at"`
@@ -457,6 +461,7 @@ type favoriteExampleRequest struct {
 	WordID      *int64                  `json:"word_id"`
 	NL          requestText             `json:"nl"`
 	EN          requestText             `json:"en"`
+	ZH          requestText             `json:"zh,omitempty"`
 	AudioURL    *requestText            `json:"audio_url"`
 	SourceType  requestText             `json:"source_type"`
 }
@@ -467,6 +472,7 @@ type FavoriteExample struct {
 	WordID      *int64    `json:"word_id"`
 	NL          string    `json:"nl"`
 	EN          string    `json:"en"`
+	ZH          string    `json:"zh,omitempty"`
 	AudioURL    *string   `json:"audio_url"`
 	SourceType  string    `json:"source_type"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -476,7 +482,7 @@ func favoriteExample(e domainstudy.FavoriteExample) FavoriteExample {
 	if e.TargetForms == nil {
 		e.TargetForms = []string{}
 	}
-	return FavoriteExample{TargetForms: e.TargetForms, ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
+	return FavoriteExample{TargetForms: e.TargetForms, ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, ZH: e.ZH, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
 }
 
 type SpellingPracticeWord struct {
@@ -487,6 +493,7 @@ type SpellingPracticeWord struct {
 	Article      *string  `json:"article"`
 	POS          string   `json:"pos"`
 	EN           string   `json:"en"`
+	ZH           string   `json:"zh,omitempty"`
 	AudioWordURL *string  `json:"audio_word_url"`
 }
 
@@ -500,6 +507,7 @@ type ArticlePracticeWord struct {
 	Syllables    *string `json:"syllables"`
 	Article      *string `json:"article"`
 	EN           string  `json:"en"`
+	ZH           string  `json:"zh,omitempty"`
 	AudioWordURL *string `json:"audio_word_url"`
 }
 
@@ -534,6 +542,7 @@ type VerbPracticeWord struct {
 	Syllables    *string         `json:"syllables"`
 	IsReflexive  bool            `json:"is_reflexive"`
 	EN           string          `json:"en"`
+	ZH           string          `json:"zh,omitempty"`
 	AudioWordURL *string         `json:"audio_word_url"`
 	Conjugations VerbConjugation `json:"conjugations"`
 }
@@ -549,9 +558,11 @@ type ExportWord struct {
 	Pos        *string   `json:"pos"`
 	Plural     *string   `json:"plural"`
 	EN         string    `json:"en"`
+	ZH         string    `json:"zh,omitempty"`
 	NL         string    `json:"nl"`
 	ExampleNL  string    `json:"example_nl"`
 	ExampleEN  string    `json:"example_en"`
+	ExampleZH  string    `json:"example_zh,omitempty"`
 	Status     string    `json:"status"`
 	IsFavorite bool      `json:"is_favorite"`
 	Reps       int32     `json:"reps"`
@@ -565,6 +576,7 @@ type ExportNote struct {
 	Lemma     string    `json:"lemma"`
 	Article   *string   `json:"article"`
 	EN        string    `json:"en"`
+	ZH        string    `json:"zh,omitempty"`
 	Note      string    `json:"note"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -574,6 +586,7 @@ type ExportSentence struct {
 	WordID     *int64    `json:"word_id"`
 	NL         string    `json:"nl"`
 	EN         string    `json:"en"`
+	ZH         string    `json:"zh,omitempty"`
 	SourceType string    `json:"source_type"`
 	CreatedAt  time.Time `json:"created_at"`
 }
@@ -594,6 +607,7 @@ type ClozeItem struct {
 	Lemma               string       `json:"lemma"`
 	Article             *string      `json:"article"`
 	EN                  string       `json:"en"`
+	ZH                  string       `json:"zh,omitempty"`
 	NL                  string       `json:"nl"`
 	Blanks              []ClozeBlank `json:"blanks"`
 	AudioURL            *string      `json:"audio_url"`
@@ -607,7 +621,7 @@ type ClozePracticeResult struct {
 
 func clozeItem(item domainstudy.ClozeItem) ClozeItem {
 	return ClozeItem{SourceType: item.SourceType, SourceID: item.SourceID, WordID: item.WordID, TargetKind: item.TargetKind,
-		TargetKey: item.TargetKey, Lemma: item.Lemma, Article: item.Article, EN: item.EN, NL: item.NL, AudioURL: item.AudioURL,
+		TargetKey: item.TargetKey, Lemma: item.Lemma, Article: item.Article, EN: item.EN, ZH: item.ZH, NL: item.NL, AudioURL: item.AudioURL,
 		PromptHash: item.PromptHash, DegradedSingleBlank: item.DegradedSingleBlank,
 		Blanks: mapSlice(item.Blanks, func(b domainstudy.ClozeBlank) ClozeBlank { return ClozeBlank(b) })}
 }

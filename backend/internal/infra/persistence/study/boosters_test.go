@@ -22,7 +22,7 @@ import (
 func TestPreferencesConcurrentPatchAndIsolation(t *testing.T) {
 	s := testService(t)
 	ctx, a, b := t.Context(), user(t, s), user(t, s)
-	defaults := domainstudy.Preferences{AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}
+	defaults := domainstudy.Preferences{Language: "en", AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}
 	p, err := s.Preferences(ctx, a)
 	check(t, err)
 	if p != defaults {
@@ -33,7 +33,7 @@ func TestPreferencesConcurrentPatchAndIsolation(t *testing.T) {
 		_, err := s.UpdatePreferences(ctx, a, patches[i%len(patches)])
 		return err
 	})
-	want := domainstudy.Preferences{AutoPlay: "off", ReviewBatchSize: 50}
+	want := domainstudy.Preferences{Language: "en", AutoPlay: "off", ReviewBatchSize: 50}
 	for uid, expected := range map[int64]domainstudy.Preferences{a: want, b: defaults} {
 		h, err := s.Home(ctx, uid)
 		check(t, err)
@@ -45,7 +45,7 @@ func TestPreferencesConcurrentPatchAndIsolation(t *testing.T) {
 	}
 	p, err = s.UpdatePreferences(ctx, a, domainstudy.PreferencesPatch{ReviewBatchSize: new(0)})
 	check(t, err)
-	if p != (domainstudy.Preferences{AutoPlay: "off"}) {
+	if p != (domainstudy.Preferences{Language: "en", AutoPlay: "off"}) {
 		t.Fatal(p)
 	}
 }

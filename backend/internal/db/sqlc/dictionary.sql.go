@@ -136,7 +136,7 @@ WITH hits AS (
 )
 SELECT c.lemma, c.from_form, w.id AS word_id, COALESCE(w.article,d.article) AS article,
        COALESCE(w.pos,d.pos) AS pos,
-       COALESCE(NULLIF(w.senses->0->>'en',''), d.entries->0->'senses'->>0, d.en_meaning, '')::text AS en
+       COALESCE(NULLIF(w.senses->0->>'en',''), d.entries->0->'senses'->>0, d.en_meaning, '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh
 FROM candidates c
 LEFT JOIN words w ON w.lemma = c.lemma
 LEFT JOIN dict_entries d ON d.lemma = c.lemma
@@ -160,6 +160,7 @@ type SearchDictionaryRow struct {
 	Article  *string
 	POS      *string
 	EN       string
+	ZH       string
 }
 
 func (q *Queries) SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error) {
@@ -178,6 +179,7 @@ func (q *Queries) SearchDictionary(ctx context.Context, arg SearchDictionaryPara
 			&i.Article,
 			&i.POS,
 			&i.EN,
+			&i.ZH,
 		); err != nil {
 			return nil, err
 		}

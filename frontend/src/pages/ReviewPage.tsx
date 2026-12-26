@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError, getWordExamples, newIdempotencyKey, submitReview, type ReviewRequestOptions } from '../api/client'
@@ -31,6 +32,7 @@ export function ReviewPage({ userId }: { userId?: number } = {}) {
 }
 
 function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: number; userId?: number }) {
+  const t = useT()
   const sessionOptions = useMemo<ReviewRequestOptions | undefined>(() => (
     deckId !== undefined || limit !== undefined ? { deckId, limit } : undefined
   ), [deckId, limit])
@@ -86,13 +88,13 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
     const next = queue.slice(1)
     if (retest) next.splice(3 + Math.floor(Math.random() * 3), 0, retest)
     setRemaining(next)
-    study.setNotice(retest ? 'Will repeat shortly' : '')
+    study.setNotice(retest ? t('Will repeat shortly') : '')
     setRevealed(false)
   }
 
   function skipReviewed() {
     advance()
-    study.setNotice('Updated on another device')
+    study.setNotice(t('Updated on another device'))
   }
 
   function rate(rating: ReviewRating) {
@@ -120,7 +122,7 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
       pending.current = null
       setRevealed(false)
       setRemaining(undefined)
-      study.setNotice('Updated on another device')
+      study.setNotice(t('Updated on another device'))
       reload()
     })
   }
@@ -137,8 +139,8 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
   })
 
   if (session === null) return <section className="my-auto flex flex-col items-center gap-3">
-    <h1 className="text-xl font-semibold">Deck not found</h1>
-    <Link to="/library?view=decks" className="inline-flex items-center underline">Back to Decks</Link>
+    <h1 className="text-xl font-semibold">{t('Deck not found')}</h1>
+    <Link to="/library?view=decks" className="inline-flex items-center underline">{t('Back to Decks')}</Link>
   </section>
   if (!session || !queue || !item || !word) return <>{study.feedback}<SessionState failed={failed} retry={reload} complete={session && 'review'} /></>
 
@@ -157,9 +159,9 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
       {deckSheetWord && <AddToDeckSheet word={deckSheetWord} userId={userId} onClose={() => setDeckSheetWord(null)} />}
       <footer className="shrink-0 py-2">
         {revealed ? <div className="grid grid-cols-3 gap-2">
-          {ratings.map(([rating, label]) => <RatingButton key={rating} rating={rating} label={label}
+          {ratings.map(([rating, label]) => <RatingButton key={rating} rating={rating} label={localizeLabel(label)}
             disabled={study.busy} interval={item.intervals[rating].label} onClick={() => rate(rating)} />)}
-        </div> : <button disabled={study.busy} className={primary + ' w-full'} onClick={reveal}>Show answer</button>}
+        </div> : <button disabled={study.busy} className={primary + ' w-full'} onClick={reveal}>{t('Show answer')}</button>}
       </footer>
     </>
   )
@@ -170,6 +172,7 @@ function ReviewPrompt({ word, busy, onLookup }: {
   busy: boolean
   onLookup: (token: string) => void
 }) {
+  const t = useT()
   const [staticIdx, setStaticIdx] = useState(0)
   const [corpus, setCorpus] = useState<CorpusSentence[] | null>(null)
   const [corpusIdx, setCorpusIdx] = useState(0)
@@ -185,7 +188,7 @@ function ReviewPrompt({ word, busy, onLookup }: {
 
   const activeCorpus = showCorpus && corpus ? corpus[corpusIdx] : undefined
   const example: WordExample | undefined = activeCorpus
-    ? { id: activeCorpus.id, nl: activeCorpus.nl, target_forms: activeCorpus.highlights, en: activeCorpus.en, audio_url: null }
+    ? { id: activeCorpus.id, nl: activeCorpus.nl, target_forms: activeCorpus.highlights, en: activeCorpus.en, zh: activeCorpus.zh, audio_url: null }
     : word.examples[staticIdx]
 
   async function nextExample() {
@@ -208,10 +211,10 @@ function ReviewPrompt({ word, busy, onLookup }: {
           setShowCorpus(false)
           setStaticIdx(0)
         } else {
-          setNotice('No other examples')
+          setNotice(t('No other examples'))
         }
       } catch {
-        if (activeRef.current) setNotice('Could not load example')
+        if (activeRef.current) setNotice(t('Could not load example'))
       } finally {
         if (activeRef.current) setLoading(false)
       }
@@ -235,7 +238,7 @@ function ReviewPrompt({ word, busy, onLookup }: {
       setCorpusIdx(0)
       return
     }
-    setNotice('No other examples')
+    setNotice(t('No other examples'))
   }
 
   return (
@@ -246,7 +249,7 @@ function ReviewPrompt({ word, busy, onLookup }: {
         <button type="button" disabled={busy || loading} onClick={() => void nextExample()}
           className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-3.5 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50">
           <Icon name="refresh" size={16} />
-          New example
+          {t('New example')}
         </button>
         {notice && <span role="status" className="text-sm text-[var(--ink-muted)]">{notice}</span>}
       </div>

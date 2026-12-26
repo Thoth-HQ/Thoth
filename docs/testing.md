@@ -64,4 +64,10 @@ Run verification through the root [Makefile](../Makefile):
 
 1. **Offline & PWA Browser E2E**: `packStore` and `localStudy` are unit-tested in jsdom, but Playwright does not yet test offline network transitions, Service Worker isolation, or cross-account logout cache cleanup.
 2. **iOS Safari Standalone Verification**: Playwright runs Chromium; real iOS Safari standalone viewport (`100dvh`), audio unlock, native Dutch `SpeechSynthesis` voice quality, and storage eviction require manual device testing.
-3. **Offline Python ETL**: `scripts/import_anki.py`, `enrich_words.py`, `build_dict.py`, `generate_tts.py`, and `sync_public.sh` have no automated unit/fixture tests, and CI does not yet run `test_build_packs.py` or `test_import_corpus.py`.
+3. **Offline Python ETL**: `scripts/import_anki.py`, `build_dict.py`, `generate_tts.py`, and `sync_public.sh` have no automated unit/fixture tests, and CI does not yet run `test_build_packs.py` or `test_import_corpus.py`.
+
+
+## Bilingual coverage
+
+- `make test` checks migration `014` defaults, constraints and repeatability, per-user language updates, saved Chinese sentences, all 100 starter translations and additive reseeding. Python tests use simulated model responses to verify the default 20-word cap and translation merging.
+- Vitest covers language switching, account hydration and blank or missing Chinese fallback. `make e2e` verifies persisted language, navigation and Dutch Essentials translations against the isolated Demo database.

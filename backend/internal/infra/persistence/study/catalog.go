@@ -49,7 +49,7 @@ func (r *CatalogRepository) NewDeckWords(ctx context.Context, userID, deckID int
 		if err != nil {
 			return nil, err
 		}
-		questions[i] = domainstudy.LearnQuestion{Word: word, EN: row.EN, Excluded: row.Excluded}
+		questions[i] = domainstudy.LearnQuestion{Word: word, EN: row.EN, ZH: row.ZH, Excluded: row.Excluded}
 	}
 	return questions, nil
 }

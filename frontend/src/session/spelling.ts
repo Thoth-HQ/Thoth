@@ -106,7 +106,7 @@ export function sampleLocalSpelling(userId: number, limit = 15): SpellingPractic
     tier.push({
       word_id: word.id, lemma: word.lemma, variants: word.variants ?? [],
       syllables: word.syllables ?? null, article: word.article ?? null, pos: word.pos ?? '',
-      en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url ?? null,
+      en: word.senses[0]?.en ?? '', zh: word.senses[0]?.zh, audio_word_url: word.audio_word_url ?? null,
     })
   }
 

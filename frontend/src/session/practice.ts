@@ -1,3 +1,4 @@
+import { translate } from '../i18n/messages'
 import { normalizeSpelling, stripDiacritics } from './spelling'
 import { primaryVerbTarget, type VerbDrillCard } from './verbDrill'
 
@@ -28,11 +29,11 @@ export function classifyVerbError(input: string, card: VerbDrillCard, revealed: 
 
 export function formatErrorDiagnostic(errorCode?: string): string | null {
   switch (errorCode) {
-    case 'missing_particle': return 'Missing particle'
-    case 'wrong_auxiliary': return 'Wrong auxiliary'
-    case 'v2_order': return 'Verb stays in second position'
-    case 'subordinate_order': return 'Verb moves to the end'
-    case 'separable_order': return 'Check separable verb placement'
+    case 'missing_particle': return translate('Missing particle')
+    case 'wrong_auxiliary': return translate('Wrong auxiliary')
+    case 'v2_order': return translate('Verb stays in second position')
+    case 'subordinate_order': return translate('Verb moves to the end')
+    case 'separable_order': return translate('Check separable verb placement')
     default: return null
   }
 }

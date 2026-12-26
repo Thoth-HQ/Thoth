@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { getCaptureCapabilities } from '../api/client'
 import { formatCaptureCategory } from '../session/captureMedia'
@@ -29,6 +30,7 @@ export function CapturesSection({
   onPickPhoto: () => void
   changePage: (value: number) => void
 }) {
+  const t = useT()
   const [category, setCategory] = useState<CaptureCategory | 'all'>('all')
   const [queryInput, setQueryInput] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
@@ -114,28 +116,28 @@ export function CapturesSection({
   return (
     <>
       <form onSubmit={submitSearch} className="paper-card flex items-center gap-2 rounded-md p-2">
-        <input type="search" aria-label="Search captures" placeholder="Search captures"
+        <input type="search" aria-label={t('Search captures')} placeholder={t('Search captures')}
           value={queryInput} onChange={event => setQueryInput(event.target.value)}
           className="min-w-0 flex-1 rounded-sm bg-transparent px-2 py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
         {(queryInput || activeQuery) && (
           <button type="button" onClick={clearSearch} className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
-            Clear
+            {t('Clear')}
           </button>
         )}
-        <button type="submit" aria-label="Search"
+        <button type="submit" aria-label={t('Search')}
           className="grid min-h-[44px] min-w-[44px] place-items-center rounded-sm bg-[var(--action-primary)] text-white">
           <Icon name="search" size={18} />
         </button>
       </form>
 
-      <div role="group" aria-label="Capture categories" className="flex gap-1.5 overflow-x-auto pb-0.5">
+      <div role="group" aria-label={t('Capture categories')} className="flex gap-1.5 overflow-x-auto pb-0.5">
         {categories.map(([key, label]) => (
           <button key={key} type="button" aria-pressed={category === key} onClick={() => chooseCategory(key)}
             className={'min-h-[44px] shrink-0 whitespace-nowrap rounded-pill px-3.5 text-sm font-medium transition-colors ' +
               (category === key
                 ? 'bg-[var(--action-primary)] text-white'
                 : 'border border-black/10 bg-white text-[var(--ink-muted)]')}>
-            {label}
+            {localizeLabel(label)}
           </button>
         ))}
       </div>
@@ -147,12 +149,12 @@ export function CapturesSection({
           {!data.items.length ? (
             <section className="paper-card flex flex-col items-center gap-3 rounded-md p-8 text-center">
               <p className="text-sm text-[var(--ink-muted)]">
-                {activeQuery || category !== 'all' ? 'No matching captures' : 'No captures yet'}
+                {activeQuery || category !== 'all' ? t('No matching captures') : t('No captures yet')}
               </p>
               {!activeQuery && category === 'all' && page <= 1 && (
                 <button type="button" onClick={onPickPhoto}
                   className="rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white">
-                  Add photo
+                  {t('Add photo')}
                 </button>
               )}
             </section>
@@ -169,11 +171,11 @@ export function CapturesSection({
                         {formatCaptureCategory(item.category)}
                       </span>
                       <span className="shrink-0 text-xs text-[var(--ink-soft)] tabular-nums">
-                        {item.words.length} {item.words.length === 1 ? 'word' : 'words'}
+                        {item.words.length} {item.words.length === 1 ? t('Word').toLowerCase() : t('words')}
                       </span>
                     </div>
                     <p lang="nl" className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {item.extracted_text.slice(0, 160) || 'Untitled'}
+                      {item.extracted_text.slice(0, 160) || t('Untitled')}
                     </p>
                   </div>
                 </button>
@@ -183,10 +185,10 @@ export function CapturesSection({
           {(data.total > limit || page > 1) && (
             <div className="flex items-center justify-between border-t border-[var(--border-subtle)] py-2 text-sm">
               <button type="button" disabled={page <= 1} className="px-2 font-medium disabled:opacity-40"
-                onClick={() => changePage(page - 1)}>Previous</button>
+                onClick={() => changePage(page - 1)}>{t('Previous')}</button>
               <span className="text-[var(--ink-muted)] tabular-nums">{page} / {Math.max(1, Math.ceil(data.total / limit))}</span>
               <button type="button" disabled={page * limit >= data.total} className="px-2 font-medium disabled:opacity-40"
-                onClick={() => changePage(page + 1)}>Next</button>
+                onClick={() => changePage(page + 1)}>{t('Next')}</button>
             </div>
           )}
         </>

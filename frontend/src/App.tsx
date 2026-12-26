@@ -10,7 +10,7 @@ import { LoginPage } from './pages/LoginPage'
 import { setCacheUser } from './session/cache'
 import { clearLearnCheckpoint } from './session/learnCheckpoint'
 import { clearUserPackData } from './session/packStore'
-import { clearUserPreferences, setPreferencesUser } from './session/preferences'
+import { clearUserPreferences, setPreferencesUser, usePreferences } from './session/preferences'
 import type { AuthResult, User } from './types/api'
 
 const userKey = 'thoth.user'
@@ -58,6 +58,10 @@ export default function App() {
   const [sessionEpoch, setSessionEpoch] = useState(0)
   const demoReentryInFlight = useRef(false)
   const [user, setUser] = useState(restoreSession)
+  const { language } = usePreferences()
+  useEffect(() => {
+    document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
+  }, [language])
   useEffect(() => { void pruneExpiredCaptures().catch(() => {}) }, [user?.id])
 
   function signIn({ token, user }: AuthResult) {

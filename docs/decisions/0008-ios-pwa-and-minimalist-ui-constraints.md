@@ -11,12 +11,13 @@ Thoth is primarily used one-handed as an installed iOS Safari standalone PWA as 
 
 ## Decision
 
-1. **4-section navigation & compile-time registry**: Use four always-visible one-word English sections (`Home`, `Practice`, `Library`, `Me`) driven by a compile-time `FeatureModule` registry (`frontend/src/features/registry.ts`), superseding the legacy 3-section navigation while keeping legacy route redirects.
+1. **4-section navigation & compile-time registry**: Use four localized sections (`Home`, `Practice`, `Library`, `Me`) driven by a compile-time `FeatureModule` registry (`frontend/src/features/registry.ts`), superseding the legacy 3-section navigation while keeping legacy route redirects.
 2. **iOS PWA browser constraints**:
    - Use `100dvh` with safe-area insets (never `100vh`).
    - Maintain a single global `<audio>` element (`frontend/src/audio/player.ts`) unlocked synchronously on the first user gesture and reused across word transitions (never `new Audio()` per word).
    - Enforce Service Worker `NetworkOnly` (`cache: 'no-store'`) and Caddy `Cache-Control: no-store` for `/api/*` to prevent cross-account cache leakage; cache `/audio/*` with `CacheFirst` (max 500 entries, 30-day expiry).
-3. **Minimalist English UI guardrails**: Concise English UI chrome (Dutch reserved for target words, `de`/`het` articles, grammar, and examples); zero secondary filler subtitles; no `xxx · xxx` concatenated metadata (middle dots only for authentic Dutch syllable breaks); no internal/technical terms (`Europe/Amsterdam`, `Stage 0`, `FSRS`, pack versions, byte sizes).
+3. **Minimalist bilingual UI guardrails**: Use concise English or Simplified Chinese UI chrome (Dutch reserved for target words, `de`/`het` articles, grammar, and examples); zero secondary filler subtitles; no `xxx · xxx` concatenated metadata (middle dots only for authentic Dutch syllable breaks); no internal/technical terms (`Europe/Amsterdam`, `Stage 0`, `FSRS`, pack versions, byte sizes).
+   - Migration `014` adds a single synced Language preference (`en` by default, or `zh`). Use typed catalogs for UI copy and fall back to English per missing or blank translation. Keep the selector on one row.
 4. **Unified pronunciation fallback (implemented)**: Expose a play action for all words and examples using a fixed fallback chain: existing audio file → device `nl-NL` TTS → other device `nl-*` TTS → configured server TTS (disabled in Demo) → unavailable notice. Never read Dutch with non-Dutch voices.
 
 ## Alternatives Considered

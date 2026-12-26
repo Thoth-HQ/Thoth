@@ -43,7 +43,7 @@ func (r *ProgressRepository) ListClozeItems(ctx context.Context, uid int64, quer
 			return nil, err
 		}
 		add(domainstudy.ClozeItem{SourceType: "sentence", SourceID: row.SourceID, WordID: row.WordID,
-			Lemma: row.Lemma, Article: row.Article, NL: row.Nl, EN: row.EN, AudioURL: row.AudioURL}, forms, row.Lemma, row.Syllables, row.IsSeparable)
+			Lemma: row.Lemma, Article: row.Article, NL: row.Nl, EN: row.EN, ZH: row.ZH, AudioURL: row.AudioURL}, forms, row.Lemma, row.Syllables, row.IsSeparable)
 		if len(items) == query.Limit {
 			return items, nil
 		}

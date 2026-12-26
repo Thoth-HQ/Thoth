@@ -33,7 +33,7 @@ func deckSummary(row sqlcdb.ListDecksRow) domainstudy.DeckSummary {
 
 func candidate(row sqlcdb.ListDeckDistractorsRow) domainstudy.Candidate {
 	return domainstudy.Candidate{
-		Choice: domainstudy.Choice{WordID: row.WordID, POS: row.POS, EN: row.EN},
+		Choice: domainstudy.Choice{WordID: row.WordID, POS: row.POS, EN: row.EN, ZH: row.ZH},
 		Lemma:  row.Lemma, SameDeck: row.SameDeck,
 	}
 }

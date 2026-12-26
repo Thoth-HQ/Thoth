@@ -120,3 +120,28 @@ func TestSeedStarterRejectsPrivateSlug(t *testing.T) {
 		t.Fatal(counts, err)
 	}
 }
+
+func TestStarterBackfill(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Fresh(t)
+	repo := New(pool)
+	if _, err := repo.SeedStarter(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := pool.QueryRow(ctx, `UPDATE words SET senses=jsonb_set(senses #- '{0,zh}','{0,en}','"custom"'),
+ examples=jsonb_set(examples #- '{1,zh}','{0,zh}','"保留"'), morphology=morphology-'summary_zh' WHERE lemma='eten' RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := repo.SeedStarter(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := pool.QueryRow(ctx, `SELECT content_version=2 AND senses#>>'{0,zh}'='吃' AND senses#>>'{0,en}'='custom'
+ AND examples#>>'{0,zh}'='保留' AND examples#>>'{1,zh}'<>'' AND morphology->>'summary_zh'<>''
+ FROM words w JOIN deck_words dw ON dw.word_id=w.id JOIN decks d ON d.id=dw.deck_id WHERE w.id=$1`, id).Scan(&ok); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+}

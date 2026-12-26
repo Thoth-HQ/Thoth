@@ -6,9 +6,9 @@ import {
 } from './preferences'
 
 const request = vi.fn<typeof fetch>()
-const defaults = { autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 }
+const defaults = { language: 'en', autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 }
 const server: ServerPreferences = {
-  auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 20,
+  language: 'en', auto_play: 'off', article_colors: false, syllable_breaks: true, review_batch_size: 20,
 }
 const key = 'thoth.prefs.v1.1'
 
@@ -94,4 +94,20 @@ it('does not apply late PATCH responses after account switches or send signed-ou
   expect(request).toHaveBeenCalledTimes(1)
   setPreferencesUser(1)
   expect(getPreferences()).toEqual({ ...defaults, autoPlay: 'off', articleColors: false })
+})
+
+it('syncs the language for the signed-in user and remembers it at login', async () => {
+  request.mockResolvedValueOnce(Response.json({ ...server, language: 'zh' }))
+  await savePreferences({ language: 'zh' })
+  expect(request).toHaveBeenCalledWith('/api/preferences', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ language: 'zh' }),
+  }))
+  setPreferencesUser(2)
+  expect(getPreferences().language).toBe('en')
+  setPreferencesUser(null)
+  expect(getPreferences().language).toBe('zh')
+  setPreferencesUser(1)
+  expect(getPreferences().language).toBe('zh')
+  hydratePreferencesFromServer(1, server)
+  expect(getPreferences().language).toBe('en')
 })

@@ -47,8 +47,8 @@ export function selectChoicesLocal(target: Choice, synonyms: readonly string[], 
       const key = glossKey(candidate)
       if (seen.has(key)) continue
       seen.add(key)
-      const { word_id, pos, en } = candidate
-      choices.push({ word_id, pos, en })
+      const { word_id, pos, en, zh } = candidate
+      choices.push({ word_id, pos, en, zh })
       if (choices.length === 4) return shuffle(choices)
     }
   }
@@ -67,7 +67,7 @@ export function hydrateWordWithProgress(word: LexicalWord, progress?: ProgressIt
 }
 
 function choice(word: LexicalWord): Choice {
-  return { word_id: word.id, pos: word.pos, en: word.senses[0]?.en ?? '' }
+  return { word_id: word.id, pos: word.pos, en: word.senses[0]?.en ?? '', zh: word.senses[0]?.zh }
 }
 
 export function buildLocalLearnSession(userId: number, home: HomeSummary): LearnSessionResult | null {

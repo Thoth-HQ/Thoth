@@ -114,7 +114,7 @@ func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionR
 	}
 	exhaustive := false
 	for _, q := range questions {
-		answer := domainstudy.Choice{WordID: q.ID, POS: q.POS, EN: q.EN}
+		answer := domainstudy.Choice{WordID: q.ID, POS: q.POS, EN: q.EN, ZH: q.ZH}
 		choices := domainstudy.SelectChoices(answer, q.Excluded, pool)
 		if len(choices) < 4 && !exhaustive {
 			pool, err = s.catalog.Distractors(ctx, userID, deck.ID, true)

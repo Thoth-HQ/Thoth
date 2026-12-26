@@ -1,3 +1,4 @@
+import { useT, localizeLabel, gloss } from '../i18n/messages'
 import { useMemo, useState } from 'react'
 import { audioPlayer } from '../audio/player'
 import {
@@ -22,6 +23,7 @@ type TokenOrderResult = {
 }
 
 export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
+  const t = useT()
   const bankOrder = useMemo(
     () => deterministicShuffleTokens(item.tokens, item.id),
     [item.id, item.tokens],
@@ -74,7 +76,7 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className={'text-sm font-semibold ' +
               (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
-              {result.correct ? 'Correct' : 'Missed'}
+              {result.correct ? t('Correct') : t('Missed')}
             </span>
           </div>
           {diagnostic && (
@@ -88,10 +90,10 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
               {submittedSentence}
             </p>
           )}
-          <p className="text-sm text-[var(--ink-muted)] wrap-anywhere">{item.rule_hint}</p>
-          <p lang="en" className="text-sm text-[var(--ink-soft)] wrap-anywhere">{item.en}</p>
+          <p className="text-sm text-[var(--ink-muted)] wrap-anywhere">{localizeLabel(item.rule_hint)}</p>
+          <p className="text-sm text-[var(--ink-soft)] wrap-anywhere">{gloss(item)}</p>
           <div className="flex flex-wrap items-center gap-3">
-            <DrillAudioButton url={null} text={expectedSentence} lemma={item.rule_label}
+            <DrillAudioButton url={null} text={expectedSentence} lemma={localizeLabel(item.rule_label)}
               replay={() => void audioPlayer.play(null, { text: expectedSentence })} />
           </div>
         </div>
@@ -102,12 +104,12 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
   return (
     <DrillPanel actions={
       <button type="button" disabled={!allPlaced} onClick={() => submit(false)} className={primary + ' w-full'}>
-        Check
+        {t('Check')}
       </button>
     }>
       <div className="frost frost-strong flex flex-col gap-4 rounded-lg p-5 sm:p-6">
-        <p lang="en" className="text-center text-lg font-medium text-[var(--ink)] wrap-anywhere">{item.en}</p>
-        <div role="group" aria-label="Sentence order"
+        <p className="text-center text-lg font-medium text-[var(--ink)] wrap-anywhere">{gloss(item)}</p>
+        <div role="group" aria-label={t('Sentence order')}
           className="flex min-h-[68px] flex-wrap items-center gap-2 rounded-md border border-black/10 bg-white/70 p-3">
           {item.starts_with && (
             <span lang="nl"
@@ -119,7 +121,7 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
             const token = item.tokens[tokenIndex]
             return (
               <button key={`${tokenIndex}-${position}`} type="button" lang="nl"
-                aria-label={`Remove ${token}`} onClick={() => removeToken(position)}
+                aria-label={t('Remove {0}', token)} onClick={() => removeToken(position)}
                 className="inline-flex min-h-[44px] items-center rounded-sm border border-black/15 bg-white px-3 text-base font-semibold text-[var(--ink)]">
                 {token}
               </button>
@@ -129,7 +131,7 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
             <span className="text-lg font-semibold text-[var(--ink)]">{item.punctuation}</span>
           )}
         </div>
-        <div role="group" aria-label="Available words" className="flex flex-wrap items-center justify-center gap-2">
+        <div role="group" aria-label={t('Available words')} className="flex flex-wrap items-center justify-center gap-2">
           {bankOrder.map(tokenIndex => {
             const token = item.tokens[tokenIndex]
             const placed = placedSet.has(tokenIndex)
@@ -148,19 +150,19 @@ export function DrillTokenOrderForm({ item, onSubmit }: TokenOrderFormProps) {
         <div className="flex items-center gap-1">
           <button type="button" disabled={allPlaced} onClick={applyHint}
             className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-40">
-            <Icon name="bulb" size={16} /> Hint
+            <Icon name="bulb" size={16} /> {t('Hint')}
           </button>
           {selectedIndices.length > 0 && (
             <button type="button" onClick={() => setSelectedIndices([])}
               className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
-              Clear
+              {t('Clear')}
             </button>
           )}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => submit(true)}
             className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
-            Show answer
+            {t('Show answer')}
           </button>
         </div>
       </div>

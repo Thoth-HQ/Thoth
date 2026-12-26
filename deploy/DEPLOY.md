@@ -198,11 +198,19 @@ deploy/restore_drill.sh --json --metrics-dir data/metrics
 
 Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`013`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`014`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 
 Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/audio/lookup` is owned by `10001:10001`.
+
+### Migration 014 and bilingual content
+
+Migration `014` defaults existing accounts to English and adds optional Chinese text to saved examples. Language in Preferences switches both UI and vocabulary. Missing translations fall back to English.
+
+On existing catalogs run `thoth-server admin db seed-starter` after migration to add missing Chinese translations to matching Dutch Essentials entries. The command preserves word IDs, English definitions and progress. Enrichment increments the deck content version. Rebuild and publish static packs after content changes.
+
+For other words, `python scripts/enrich_words.py --backfill-zh` uses the configured model and writes up to 20 words by default. Each run selects words still missing a first-sense translation. Model calls incur costs. Review each batch and obtain budget approval before increasing the limit.
 
 ### Migration 013 and standalone Demo
 

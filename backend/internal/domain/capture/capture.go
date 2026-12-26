@@ -23,8 +23,8 @@ type Analysis struct {
 
 type Word struct {
 	Token
-	WordID                   *int64
-	Article, POS, EN, Status string
+	WordID                       *int64
+	Article, POS, EN, ZH, Status string
 }
 
 func Category(s string) bool {

@@ -1,3 +1,4 @@
+import { useT, gloss } from '../i18n/messages'
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { finishPracticeSession, newIdempotencyKey, updateWordFlags } from '../api/client'
@@ -64,6 +65,7 @@ function DrillRounds<T>(props: DrillSessionProps<T>) {
 }
 
 function RemoteRound<T>(props: RoundProps<T>) {
+  const t = useT()
   // Keep the loader fixed for this round even when the page re-renders.
   const [fetchRemote] = useState(() => props.fetchRemote)
   const { data, failed, retry } = useLoad(fetchRemote)
@@ -72,7 +74,7 @@ function RemoteRound<T>(props: RoundProps<T>) {
     <section className="my-auto flex flex-col items-center gap-3">
       <LoadState failed={failed} retry={retry} />
       <Link to={props.backTo ?? '/practice'} className="inline-flex items-center text-sm font-medium text-[var(--ink-muted)] underline">
-        {props.backLabel ?? 'Back to Practice'}
+        {props.backLabel ?? t('Back to Practice')}
       </Link>
     </section>
   )
@@ -123,6 +125,7 @@ function useSessionFinish(finished: boolean, answered: number, correct: number) 
 
 function useStars<T>({ userId, items, getWordId, getLemma }:
   Pick<DrillSessionProps<T>, 'userId' | 'getWordId' | 'getLemma'> & { items: T[] }) {
+  const t = useT()
   const [starredIds, setStarredIds] = useState<Record<number, boolean>>(() => {
     const entries: [number, boolean][] = []
     for (const item of items) {
@@ -159,7 +162,7 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
     if (id === null) return null
     const starred = starredIds[id]
     return (
-      <button type="button" aria-label={(starred ? 'Unstar ' : 'Star ') + getLemma(item)}
+      <button type="button" aria-label={(starred ? t('Unstar') + ' ' : t('Star') + ' ') + getLemma(item)}
         aria-pressed={starred} disabled={savingStarId === id} onClick={() => void toggleStar(id)}
         className={'grid min-h-[44px] min-w-[44px] place-items-center disabled:opacity-50 ' +
           (starred ? 'text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]' : 'text-[var(--ink-soft)]')}>
@@ -171,13 +174,14 @@ function useStars<T>({ userId, items, getWordId, getLemma }:
   return {
     starButton,
     clearStarError: () => setStarError(false),
-    starError: starError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>,
+    starError: starError && <p role="alert" className="text-sm text-[var(--accent-danger)]">{t('Could not update favorite. Try again.')}</p>,
   }
 }
 
 function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
-  const { items, title, countdownMs, emptyTitle, emptyAction, saveErrorText = 'Could not save session.', missedHeading,
-    backTo = '/practice', backLabel = 'Back to Practice',
+  const t = useT()
+  const { items, title, countdownMs, emptyTitle, emptyAction, saveErrorText = t('Could not save session.'), missedHeading,
+    backTo = '/practice', backLabel = t('Back to Practice'),
     Card, restart, getWordId, getItemKey, getLemma, getAudioUrl, getAudioText, getMissedAudioText, renderMissedContent } = props
   const { autoPlay, syllableBreaks } = usePreferences()
   const [index, setIndex] = useState(0)
@@ -273,13 +277,13 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
           <section className="paper-card rounded-md p-6 text-center">
             <h1 className="text-3xl font-bold tabular-nums">{correct} / {answered}</h1>
             <div className="mt-2 flex items-center justify-center gap-4 text-sm text-[var(--ink-muted)] tabular-nums">
-              <span>{accuracy}% accuracy</span>
-              <span>Best streak {bestStreak}</span>
+              <span>{t('{0}% accuracy', accuracy)}</span>
+              <span>{t('Best streak')} {bestStreak}</span>
             </div>
             {finishError && (
               <p role="alert" className="mt-3 text-sm text-[var(--accent-danger)]">
                 {saveErrorText}{' '}
-                <button type="button" className="font-semibold underline" onClick={() => void sendFinish()}>Retry</button>
+                <button type="button" className="font-semibold underline" onClick={() => void sendFinish()}>{t('Retry')}</button>
               </p>
             )}
           </section>
@@ -297,7 +301,7 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
                     <li key={keyOf(item) ?? missedIndex} className="flex items-center gap-3 py-3">
                       <div className="min-w-0 flex-1 wrap-anywhere">{renderMissedContent(item)}</div>
                       {(audioUrl || missedText?.trim()) && (
-                        <button type="button" aria-label={'Play ' + getLemma(item)}
+                        <button type="button" aria-label={t('Play') + ' ' + getLemma(item)}
                           className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-muted)]"
                           onClick={() => void audioPlayer.play(audioUrl, { text: missedText ?? undefined })}>
                           <Icon name="sound" size={18} />
@@ -314,12 +318,12 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
         <footer className="flex shrink-0 flex-col gap-2 py-2">
           {missed.length > 0 && (
             <button type="button" className={primary + ' w-full'} onClick={() => restart(missed)}>
-              Practice {missed.length} again
+              {t('Practice {0} again', missed.length)}
             </button>
           )}
           <button type="button" onClick={() => restart()}
             className={missed.length ? 'frost frost-strong min-h-12 w-full rounded-md font-semibold' : primary + ' w-full'}>
-            Play again
+            {t('Play again')}
           </button>
           <Link to={backTo} className="inline-flex min-h-[44px] items-center justify-center text-sm font-medium text-[var(--ink-muted)] underline">
             {backLabel}
@@ -338,7 +342,7 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
         {timed ? (
           <div className="flex items-center gap-3">
             <span className={'font-semibold tabular-nums ' + (urgent ? 'text-[var(--accent-terracotta)]' : '')}>
-              {Math.ceil(remainingMs / 1000)}s
+              {Math.ceil(remainingMs / 1000)}{t('s')}
             </span>
             {streak > 1 && <span className="text-sm font-semibold text-[var(--accent-teal-ink)] tabular-nums">{streak}x</span>}
           </div>
@@ -357,7 +361,7 @@ function DrillRound<T>(props: RoundProps<T> & { items: T[] }) {
       {inFeedback && (
         <footer className="shrink-0 py-2">
           <button type="button" className={primary + ' w-full'} onClick={advance}>
-            {props.continueLabel ?? (index + 1 === items.length ? 'Finish' : 'Next')}
+            {props.continueLabel ?? (index + 1 === items.length ? t('Finish') : t('Next'))}
           </button>
         </footer>
       )}
@@ -379,10 +383,11 @@ export function DrillPanel({ children, actions }: { children: ReactNode; actions
 export function DrillAudioButton({ url, text, lemma, replay }: {
   url: string | null; text?: string | null; lemma: string; replay: () => void
 }) {
+  const t = useT()
   if (!url && !text?.trim()) return null
   return (
     <>
-      <button type="button" aria-label={'Play ' + lemma} onClick={replay}
+      <button type="button" aria-label={t('Play') + ' ' + lemma} onClick={replay}
         className="frost frost-strong inline-flex min-h-[44px] items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-[var(--ink)]">
         <Icon name="sound" size={16} /> NL
       </button>
@@ -391,14 +396,14 @@ export function DrillAudioButton({ url, text, lemma, replay }: {
   )
 }
 
-export function missedWord(item: { lemma: string; article: string | null; en: string }) {
+export function missedWord(item: { lemma: string; article: string | null; en: string; zh?: string }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         {item.article && <ArticlePill article={item.article} />}
         <span lang="nl" className="font-semibold">{item.lemma}</span>
       </div>
-      <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
+      <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>
     </>
   )
 }

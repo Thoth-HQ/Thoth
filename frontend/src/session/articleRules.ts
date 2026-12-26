@@ -1,3 +1,4 @@
+import { translate } from '../i18n/messages'
 import type { ArticlePracticeItem } from '../types/api'
 import { getCachedActiveDeckId } from './cache'
 import { getAllCachedWords, getCachedProgress } from './packStore'
@@ -5,20 +6,20 @@ import { getAllCachedWords, getCachedProgress } from './packStore'
 export function getArticleHint(lemma: string, article: 'de' | 'het'): string | null {
   const word = lemma.trim().toLowerCase()
   if (article === 'de') {
-    if (word.endsWith('heid')) return 'Nouns in -heid take de'
-    if (word.endsWith('ing') && !/^(ring|kring|koning|haring|honing|spring)$/.test(word)) return 'Nouns in -ing take de'
-    if (word.endsWith('teit')) return 'Nouns in -teit take de'
-    if (word.endsWith('schap')) return 'Nouns in -schap usually take de'
-    if (/(tie|sie)$/.test(word)) return 'Nouns in -tie / -sie take de'
-    if (word.endsWith('theek')) return 'Nouns in -theek take de'
+    if (word.endsWith('heid')) return translate('Nouns in -heid take de')
+    if (word.endsWith('ing') && !/^(ring|kring|koning|haring|honing|spring)$/.test(word)) return translate('Nouns in -ing take de')
+    if (word.endsWith('teit')) return translate('Nouns in -teit take de')
+    if (word.endsWith('schap')) return translate('Nouns in -schap usually take de')
+    if (/(tie|sie)$/.test(word)) return translate('Nouns in -tie / -sie take de')
+    if (word.endsWith('theek')) return translate('Nouns in -theek take de')
     return null
   }
-  if (word.endsWith('isme')) return 'Nouns in -isme take het'
-  if (word.endsWith('ment')) return 'Nouns in -ment take het'
-  if (word.endsWith('sel')) return 'Nouns in -sel usually take het'
-  if (word.length >= 4 && /[bcdfgkmpstx]je$/.test(word)) return 'Diminutives (-tje / -je) take het'
+  if (word.endsWith('isme')) return translate('Nouns in -isme take het')
+  if (word.endsWith('ment')) return translate('Nouns in -ment take het')
+  if (word.endsWith('sel')) return translate('Nouns in -sel usually take het')
+  if (word.length >= 4 && /[bcdfgkmpstx]je$/.test(word)) return translate('Diminutives (-tje / -je) take het')
   if (word.startsWith('ge') && word.length >= 5 && !word.endsWith('en')) {
-    return 'Collective or abstract ge- nouns often take het'
+    return translate('Collective or abstract ge- nouns often take het')
   }
   return null
 }
@@ -32,7 +33,7 @@ export function sampleLocalArticleSprint(userId: number, limit = 30): ArticlePra
     const tier = tiers[progress ? 0 : sameDeck ? 1 : 2]
     tier.push({
       word_id: word.id, lemma: word.lemma, syllables: word.syllables, article: word.article,
-      en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url,
+      en: word.senses[0]?.en ?? '', zh: word.senses[0]?.zh, audio_word_url: word.audio_word_url,
     })
   }
 

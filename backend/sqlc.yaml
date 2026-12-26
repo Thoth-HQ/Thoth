@@ -11,7 +11,7 @@ sql:
         emit_interface: true
         emit_empty_slices: true
         emit_pointers_for_null_types: true
-        initialisms: ["id", "url", "ipa", "pos", "en", "fsrs"]
+        initialisms: ["id", "url", "ipa", "pos", "en", "zh", "fsrs"]
         rename:
           # LockIdempotencyKey uses user_id as the hash seed ($1).
           hashtextextended: "UserID"

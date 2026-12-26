@@ -54,6 +54,7 @@ func (r *Repository) LookupToken(ctx context.Context, primary, fallback string) 
 			Pos         string
 			NL          string
 			EN          string
+			ZH          string
 			Article     *string
 			IsReflexive *bool `json:"is_reflexive"`
 		}
@@ -84,7 +85,7 @@ func (r *Repository) SearchDictionary(ctx context.Context, query, prefix string,
 	}
 	items := make([]domaindictionary.SearchMatch, len(rows))
 	for i, row := range rows {
-		items[i] = domaindictionary.SearchMatch{Lemma: row.Lemma, InWords: row.WordID != nil, WordID: row.WordID, Article: row.Article, Pos: row.POS, EN: row.EN}
+		items[i] = domaindictionary.SearchMatch{Lemma: row.Lemma, InWords: row.WordID != nil, WordID: row.WordID, Article: row.Article, Pos: row.POS, EN: row.EN, ZH: row.ZH}
 		if row.FromForm && !strings.EqualFold(row.Lemma, query) {
 			items[i].MatchedForm = &query
 		}

@@ -301,22 +301,23 @@ WHERE id = sqlc.arg(deck_id) AND owner_user_id = sqlc.arg(user_id)::bigint
 RETURNING content_version;
 
 -- name: GetUserPreferences :one
-SELECT auto_play, article_colors, syllable_breaks, review_batch_size
+SELECT auto_play, article_colors, syllable_breaks, review_batch_size, language
 FROM user_preferences WHERE user_id = $1;
 
 -- name: UpsertUserPreferences :one
-INSERT INTO user_preferences AS p (user_id, auto_play, article_colors, syllable_breaks, review_batch_size)
+INSERT INTO user_preferences AS p (user_id, auto_play, article_colors, syllable_breaks, review_batch_size, language)
 VALUES (sqlc.arg(user_id), COALESCE(sqlc.narg(auto_play)::text, 'all'),
         COALESCE(sqlc.narg(article_colors)::boolean, TRUE), COALESCE(sqlc.narg(syllable_breaks)::boolean, TRUE),
-        COALESCE(sqlc.narg(review_batch_size)::int, 0))
+        COALESCE(sqlc.narg(review_batch_size)::int, 0), COALESCE(sqlc.narg(language)::text, 'en'))
 ON CONFLICT (user_id) DO UPDATE SET
     auto_play = COALESCE(sqlc.narg(auto_play), p.auto_play),
     article_colors = COALESCE(sqlc.narg(article_colors), p.article_colors),
     syllable_breaks = COALESCE(sqlc.narg(syllable_breaks), p.syllable_breaks),
+    language = COALESCE(sqlc.narg(language), p.language),
     review_batch_size = COALESCE(sqlc.narg(review_batch_size), p.review_batch_size),
     updated_at = now()
 WHERE p.user_id = sqlc.arg(user_id)
-RETURNING auto_play, article_colors, syllable_breaks, review_batch_size;
+RETURNING auto_play, article_colors, syllable_breaks, review_batch_size, language;
 
 -- name: GetWordNote :one
 SELECT w.id AS word_id, COALESCE(n.note, '') AS note, n.updated_at
@@ -340,7 +341,7 @@ SELECT id FROM words WHERE id = sqlc.arg(word_id);
 SELECT count(*) FROM user_word_notes WHERE user_id = $1;
 
 -- name: ListWordNotes :many
-SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.audio_word_url, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = sqlc.arg(user_id)
@@ -348,7 +349,7 @@ ORDER BY n.updated_at DESC, w.id
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListWordNotesAfter :many
-SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.audio_word_url, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = sqlc.arg(user_id) AND n.word_id > sqlc.arg(after_id)::bigint
@@ -359,14 +360,14 @@ LIMIT sqlc.arg(page_size);
 SELECT count(*) FROM user_favorite_examples WHERE user_id = $1;
 
 -- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = sqlc.arg(user_id) AND id > sqlc.arg(after_id)::bigint
@@ -374,15 +375,15 @@ ORDER BY id ASC
 LIMIT sqlc.arg(page_size);
 
 -- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type, target_forms)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, target_forms)
 SELECT sqlc.arg(user_id)::bigint, sqlc.narg(word_id)::bigint, sqlc.arg(nl)::text,
-       sqlc.arg(en)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text, sqlc.arg(target_forms)::jsonb
+       sqlc.arg(en)::text, sqlc.arg(zh)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text, sqlc.arg(target_forms)::jsonb
 WHERE sqlc.narg(word_id)::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = sqlc.narg(word_id))
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type,
     target_forms = excluded.target_forms
 WHERE f.user_id = sqlc.arg(user_id)
-RETURNING id, word_id, nl, en, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created;
+RETURNING id, word_id, nl, en, zh, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created;
 
 -- name: DeleteFavoriteExample :one
 DELETE FROM user_favorite_examples WHERE id = $1 AND user_id = $2 RETURNING id;
@@ -397,10 +398,11 @@ ON CONFLICT (user_id, operation_key) DO NOTHING;
 
 -- name: ExportWords :many
 SELECT up.word_id, w.lemma, w.article, w.pos, w.plural,
-       COALESCE(w.senses->0->>'en','')::text AS en,
+       COALESCE(w.senses->0->>'en','')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        COALESCE(w.senses->0->>'nl','')::text AS nl,
        COALESCE(w.examples->0->>'nl','')::text AS example_nl,
        COALESCE(w.examples->0->>'en','')::text AS example_en,
+       COALESCE(w.examples->0->>'zh','')::text AS example_zh,
        up.status, up.is_favorite, up.reps, up.lapses,
        COALESCE(n.note,'')::text AS note, up.updated_at
 FROM user_progress up
@@ -415,18 +417,18 @@ WHERE up.user_id = sqlc.arg(user_id) AND CASE sqlc.arg(scope)::text
 ORDER BY up.updated_at DESC, up.word_id LIMIT 10001;
 
 -- name: ExportNotes :many
-SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
+SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = sqlc.arg(user_id)
 ORDER BY n.updated_at DESC, n.word_id LIMIT 10001;
 
 -- name: ExportSentences :many
-SELECT id, word_id, nl, en, source_type, created_at
+SELECT id, word_id, nl, en, zh, source_type, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT 10001;
 
 -- name: ListClozeSentenceCandidates :many
-SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.audio_url, f.target_forms,
+SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.zh, f.audio_url, f.target_forms,
        COALESCE(w.lemma, '')::text AS lemma, w.article, w.syllables,
        COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
 FROM user_favorite_examples f LEFT JOIN words w ON w.id = f.word_id

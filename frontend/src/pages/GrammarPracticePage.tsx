@@ -1,21 +1,23 @@
+import { useT, localizeLabel, gloss } from '../i18n/messages'
 import { DrillSession } from '../components/DrillSession'
 import { DrillTokenOrderCard } from '../components/DrillTokenOrder'
 import { formatGrammarSentence, getGrammarPack, type GrammarPackId, type GrammarTokenOrderItem } from '../session/grammar'
 
 function GrammarPracticeSession({ userId, packId }: { userId: number; packId: GrammarPackId }) {
+  const t = useT()
   const pack = getGrammarPack(packId)
   return (
     <DrillSession<GrammarTokenOrderItem>
       key={pack.id}
       userId={userId}
-      title={pack.title}
-      emptyTitle="No grammar prompts yet"
-      missedHeading="Missed sentences"
+      title={localizeLabel(pack.title)}
+      emptyTitle={t('No grammar prompts yet')}
+      missedHeading={t('Missed sentences')}
       sampleLocal={() => pack.items}
       fetchRemote={async () => pack.items}
       getWordId={() => null}
       getItemKey={item => item.id}
-      getLemma={item => item.rule_label}
+      getLemma={item => localizeLabel(item.rule_label)}
       getAudioUrl={() => null}
       getAudioText={() => null}
       getMissedAudioText={item => formatGrammarSentence(item.starts_with, item.tokens, item.punctuation)}
@@ -24,7 +26,7 @@ function GrammarPracticeSession({ userId, packId }: { userId: number; packId: Gr
           <p lang="nl" className="text-sm font-semibold text-[var(--ink)]">
             {formatGrammarSentence(item.starts_with, item.tokens, item.punctuation)}
           </p>
-          <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
+          <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>
         </>
       )}
       Card={DrillTokenOrderCard}

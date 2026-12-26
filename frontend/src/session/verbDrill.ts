@@ -109,9 +109,10 @@ export function sampleLocalVerbPractice(userId: number, limit = 15): VerbPractic
     if (!c?.present_sg?.trim() || !c.past_sg?.trim() || !c.past_pl?.trim() || !c.past_participle?.trim()) continue
     const progress = getCachedProgress(userId, word.id)
     const tier = tiers[progress ? 0 : sameDeck ? 1 : 2]
+    const sense = word.senses.find(s => s.pos === 'verb' && s.en) ?? word.senses[0]
     tier.push({
       word_id: word.id, lemma: word.lemma, syllables: word.syllables, is_reflexive: word.is_reflexive,
-      en: word.senses.find(s => s.pos === 'verb' && s.en)?.en ?? word.senses[0]?.en ?? '',
+      en: sense?.en ?? '', zh: sense?.zh,
       audio_word_url: word.audio_word_url, conjugations: c,
     })
   }
