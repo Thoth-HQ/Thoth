@@ -1,13 +1,11 @@
-import { clearUserCaptures } from '../session/captureStore'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { getStats, resetDemo, updateDeckSettings } from '../api/client'
+import { getStats, updateDeckSettings } from '../api/client'
 import { ExportSheet } from '../components/ExportSheet'
 import { Icon } from '../components/Icons'
 import { LoadState, useLoad } from '../components/LoadState'
 import { PaperRow } from '../components/PaperRow'
 import { invalidateLearnSession, invalidateStudyCache } from '../session/cache'
-import { clearUserPackData } from '../session/packStore'
 import { hydratePreferencesFromServer, savePreferences, usePreferences } from '../session/preferences'
 import type { DeckSettingsPatch, DeckSummary, ReviewBatchSize, StatsResult, User } from '../types/api'
 
@@ -44,13 +42,10 @@ function SwitchRow({ label, checked, disabled, onToggle }: {
   )
 }
 
-function Overview({ stats, user, resetting, resetError, onEdit, onResetDemo, onLogout }: {
+function Overview({ stats, user, onEdit, onLogout }: {
   stats: StatsResult
   user: User
-  resetting: boolean
-  resetError: string
   onEdit: () => void
-  onResetDemo: () => void
   onLogout: () => void
 }) {
   const [exportOpen, setExportOpen] = useState(false)
@@ -170,12 +165,6 @@ function Overview({ stats, user, resetting, resetError, onEdit, onResetDemo, onL
           <button type="button" onClick={() => setExportOpen(true)} className="block w-full">
             <PaperRow icon="download" label="Export" />
           </button>
-          {user.is_demo && (
-            <button type="button" disabled={resetting} onClick={onResetDemo} className="block w-full disabled:opacity-50">
-              <PaperRow icon="refresh" label={resetting ? 'Resetting…' : 'Reset demo'} />
-            </button>
-          )}
-          {resetError && <p role="alert" className="px-4 py-2 text-sm text-[var(--accent-danger)]">{resetError}</p>}
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0 wrap-anywhere">
               {user.display_name && <h2 className="font-semibold">{user.display_name}</h2>}
@@ -262,29 +251,10 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
   const { data, setData, failed, retry } = useLoad(getStats)
   const [saving, setSaving] = useState(false)
   const [deckError, setDeckError] = useState(false)
-  const [resetting, setResetting] = useState(false)
-  const [resetError, setResetError] = useState('')
 
   useEffect(() => {
     if (data?.preferences) hydratePreferencesFromServer(user.id, data.preferences)
   }, [data?.preferences, user.id])
-
-  async function handleResetDemo() {
-    if (resetting) return
-    setResetting(true)
-    setResetError('')
-    try {
-      await resetDemo()
-      await clearUserCaptures(user.id).catch(() => {})
-      invalidateLearnSession()
-      void clearUserPackData(user.id)
-      retry()
-    } catch {
-      setResetError('Could not reset demo. Try again.')
-    } finally {
-      setResetting(false)
-    }
-  }
 
   async function saveDeck(id: number, patch: DeckSettingsPatch) {
     if (saving || !data) return false
@@ -330,8 +300,8 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
     <>
       <h1 className="text-3xl font-bold tracking-tight">Me</h1>
       {data
-        ? <Overview stats={data} user={user} resetting={resetting} resetError={resetError}
-            onEdit={() => setParams({ tab: 'preferences' })} onResetDemo={() => void handleResetDemo()} onLogout={onLogout} />
+        ? <Overview stats={data} user={user}
+            onEdit={() => setParams({ tab: 'preferences' })} onLogout={onLogout} />
         : <LoadState failed={failed} retry={retry} />}
     </>
   )

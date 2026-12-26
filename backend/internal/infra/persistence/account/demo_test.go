@@ -1,30 +1,25 @@
 package infraaccount
 
 import (
-	"context"
 	"crypto/rand"
-	"os"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"thoth/backend/internal/domain/account"
 	"thoth/backend/internal/domain/srs"
-	"thoth/backend/internal/infra/database"
+	"thoth/backend/internal/infra/persistence/admin"
 	"thoth/backend/internal/infra/security"
+	"thoth/backend/internal/testdb"
 )
 
 func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		t.Skip("DATABASE_URL is unset")
-	}
 	ctx := t.Context()
-	pool, err := infradatabase.Open(ctx, url)
-	if err != nil {
+	pool := testdb.Fresh(t)
+	if _, err := infraadmin.New(pool).SeedStarter(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
-
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	if err != nil {
 		t.Fatal(err)
@@ -42,18 +37,26 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if same, err := store.EnsureDemoUser(ctx, "changed@example.invalid", hash, "Demo"); err != nil || same.ID != demoUser.ID || same.Email != "changed@example.invalid" {
+		t.Fatal(same, err)
+	}
+	if _, err := repo.UpdatePasswordByEmail(ctx, "changed@example.invalid", hash); !errors.Is(err, domainaccount.ErrNotFound) {
+		t.Fatal(err)
+	}
 	otherUser, err := repo.Create(ctx, otherEmail, hash, "Other Learner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1::bigint[])`, []int64{demoUser.ID, otherUser.ID})
-	})
-
+	if _, err := store.EnsureDemoUser(ctx, otherEmail, hash, "Demo"); !errors.Is(err, domainaccount.ErrDemoIsolation) {
+		t.Fatal(err)
+	}
+	if _, err := store.ResetDemo(ctx, otherUser.ID, time.Now()); !errors.Is(err, domainaccount.ErrDemoForbidden) {
+		t.Fatal(err)
+	}
 	if !demoUser.IsDemo || demoUser.Role != "user" {
 		t.Fatalf("unexpected demo user: %+v", demoUser)
 	}
-	_, hasProgress, err := store.DemoState(ctx, demoUser.ID)
+	hasProgress, err := store.HasDemoProgress(ctx, demoUser.ID)
 	if err != nil || hasProgress {
 		t.Fatalf("expected empty initial demo state, got hasProgress=%v err=%v", hasProgress, err)
 	}
@@ -64,7 +67,7 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := store.ResetDemo(ctx, demoUser.ID, now); err != nil {
+	if _, err := store.ResetDemo(ctx, demoUser.ID, now); err != nil {
 		t.Fatal(err)
 	}
 	// Mutate demo user with a custom deck to verify reset clears it.
@@ -73,12 +76,12 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Calling ResetDemo again must be idempotent and wipe the custom deck.
-	if err := store.ResetDemo(ctx, demoUser.ID, now); err != nil {
+	if _, err := store.ResetDemo(ctx, demoUser.ID, now); err != nil {
 		t.Fatal(err)
 	}
 
 	var versionsOK bool
-	if err := pool.QueryRow(ctx, `SELECT learn_session_version=3 AND
+	if err := pool.QueryRow(ctx, `SELECT learn_session_version=3 AND demo_session_version=3 AND
  (SELECT bool_and(schedule_version=1) FROM user_progress WHERE user_id=$1) FROM users WHERE id=$1`, demoUser.ID).Scan(&versionsOK); err != nil || !versionsOK {
 		t.Fatal("demo versions", err)
 	}
@@ -95,7 +98,7 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		Scan(&dueCount, &masteredCount, &favCount, &sentCount, &noteCount, &customDeckCount, &checkinCount); err != nil {
 		t.Fatal(err)
 	}
-	if dueCount == 0 || masteredCount == 0 || favCount == 0 || sentCount == 0 || noteCount == 0 || customDeckCount != 0 || checkinCount != 9 {
+	if dueCount != 6 || masteredCount != 2 || favCount != 3 || sentCount != 3 || noteCount != 2 || customDeckCount != 0 || checkinCount != 9 {
 		t.Fatalf("unexpected golden state: due=%d mastered=%d fav=%d sents=%d notes=%d customDecks=%d checkins=%d",
 			dueCount, masteredCount, favCount, sentCount, noteCount, customDeckCount, checkinCount)
 	}

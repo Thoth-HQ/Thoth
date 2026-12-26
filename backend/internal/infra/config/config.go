@@ -16,6 +16,8 @@ import (
 )
 
 type AdminConfig struct {
+	DemoMode    bool
+	Location    *time.Location
 	DatabaseURL string
 	PacksDir    string
 	LogLevel    slog.Level
@@ -31,6 +33,14 @@ func LoadAdmin() (AdminConfig, error) {
 		return AdminConfig{}, errors.New("DATABASE_URL is required")
 	}
 	var err error
+	c.Location, err = time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		return AdminConfig{}, err
+	}
+	c.DemoMode, err = strconv.ParseBool(env("DEMO_MODE", "false"))
+	if err != nil {
+		return AdminConfig{}, errors.New("DEMO_MODE must be boolean")
+	}
 	if c.LogLevel, err = infralogging.ParseLevel(os.Getenv("LOG_LEVEL")); err != nil {
 		return AdminConfig{}, err
 	}
@@ -57,7 +67,7 @@ type Config struct {
 	SeedAdminEmail    string
 	SeedAdminPassword string
 	DemoUserEmail     string
-	DemoResetIdle     time.Duration
+	DemoMode          bool
 	AudioDir          string
 	PacksDir          string
 	AzureSpeechKey    string
@@ -114,10 +124,8 @@ func Load() (Config, error) {
 	if err != nil || c.CaptureDailyLimit < 0 || c.CaptureDailyLimit > 1000 {
 		return Config{}, errors.New("CAPTURE_DAILY_LIMIT must be between 0 and 1000")
 	}
-	c.Location, err = time.LoadLocation("Europe/Amsterdam")
-	if err != nil {
-		return Config{}, err
-	}
+	c.Location = base.Location
+	c.DemoMode = base.DemoMode
 	if utf8.RuneCountInString(strings.TrimSpace(c.JWTSecret)) < 16 {
 		return Config{}, errors.New("JWT_SECRET requires at least 16 characters")
 	}
@@ -136,17 +144,18 @@ func Load() (Config, error) {
 	if c.SeedAdminEmail != "" && (password == "changeme" || utf8.RuneCountInString(password) < 8) {
 		return Config{}, errors.New("SEED_ADMIN_PASSWORD requires at least 8 characters and cannot be a placeholder")
 	}
-	demoIdleMinutes, err := strconv.Atoi(env("DEMO_RESET_IDLE_MINUTES", "15"))
-	if err != nil || demoIdleMinutes < 1 || demoIdleMinutes > 1440 {
-		return Config{}, errors.New("DEMO_RESET_IDLE_MINUTES must be between 1 and 1440")
+	if !c.DemoMode && c.DemoUserEmail != "" {
+		return Config{}, errors.New("DEMO_USER_EMAIL requires DEMO_MODE=true")
 	}
-	c.DemoResetIdle = time.Duration(demoIdleMinutes) * time.Minute
-	if c.DemoUserEmail != "" {
-		if err := domainaccount.ValidateEmail(c.DemoUserEmail); err != nil {
-			return Config{}, errors.New("DEMO_USER_EMAIL must be a valid email")
+	if c.DemoMode {
+		if c.AllowRegistration || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" {
+			return Config{}, errors.New("DEMO_MODE conflicts with registration or seed admin")
 		}
-		if c.SeedAdminEmail != "" && c.DemoUserEmail == domainaccount.NormalizeEmail(c.SeedAdminEmail) {
-			return Config{}, errors.New("DEMO_USER_EMAIL cannot match SEED_ADMIN_EMAIL")
+		if c.DemoUserEmail == "" {
+			c.DemoUserEmail = domainaccount.DefaultDemoEmail
+		}
+		if domainaccount.ValidateEmail(c.DemoUserEmail) != nil {
+			return Config{}, errors.New("DEMO_USER_EMAIL must be a valid email")
 		}
 	}
 	return c, nil

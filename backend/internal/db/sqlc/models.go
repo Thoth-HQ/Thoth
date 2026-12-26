@@ -109,6 +109,8 @@ type User struct {
 	Role                string
 	CreatedAt           time.Time
 	LearnSessionVersion int64
+	IsDemo              bool
+	DemoSessionVersion  int32
 }
 
 type UserDeckSetting struct {

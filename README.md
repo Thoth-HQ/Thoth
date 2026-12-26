@@ -6,7 +6,7 @@
 
 Thoth is a self-hosted Dutch vocabulary trainer. Learn when *eten* means “to eat” and when it means “food,” practice the past tense, and come back when the next review is due. Install the PWA on your phone or use it in a desktop browser.
 
-**[Try the live demo](https://thothlang.app)** — Select **Try Demo** on the login page. No sign-up is required. The shared demo starts with the 100-word **Dutch Essentials** deck, review history, and saved sentences. It blocks uploads and paid API calls. It resets automatically on the next demo login after 15 minutes of inactivity, or immediately from **Me → Reset demo**.
+**[Try the live demo](https://demo.thothlang.app)** — Select **Try Demo** to explore Dutch Essentials without signing up. Everyone shares the same learner. Progress resets at the start of each hour. Your next request returns you to Home. You can study, switch public decks, and use local captures. Notes and saved sentences are read-only. Private decks, cloud image analysis, and uncached speech synthesis are unavailable.
 
 ## Screenshots
 
@@ -38,7 +38,8 @@ Edit `.env` before starting the containers.
 
 - Set `DOMAIN` to a hostname pointing at the server, or use `:80` for local HTTP testing.
 - Replace `POSTGRES_PASSWORD` and `JWT_SECRET` with independent random values. Run `openssl rand -hex 32` once for each.
-- Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for a personal instance. For a demo-only instance, clear both fields and set `DEMO_USER_EMAIL` to a dedicated address. Keep `ALLOW_REGISTRATION=false` for closed registration.
+- For a personal instance, set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`. Keep `DEMO_MODE=false`, leave `DEMO_USER_EMAIL` empty and use `ALLOW_REGISTRATION=false` for closed registration.
+- For a [standalone Demo](deploy/DEPLOY.md#standalone-demo), use a separate empty database, set `DEMO_MODE=true` and `ALLOW_REGISTRATION=false`, and clear both seed admin fields. Operators can run `thoth-server admin demo reset` for an immediate reset.
 
 ```bash
 mkdir -p data/pgdata data/audio/lookup data/backups data/captures data/packs

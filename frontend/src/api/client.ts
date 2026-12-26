@@ -47,9 +47,15 @@ export class ApiError extends Error {
   }
 }
 
-const listeners = new Set<() => void>()
+export function writeError(error: unknown, fallback: string) {
+  return error instanceof ApiError && error.status === 403 && error.message === 'Unavailable in demo mode'
+    ? error.message : fallback
+}
 
-export function onUnauthorized(listener: () => void) {
+export type UnauthorizedReason = 'unauthorized' | 'demo_session_reset'
+const listeners = new Set<(reason: UnauthorizedReason) => void>()
+
+export function onUnauthorized(listener: (reason: UnauthorizedReason) => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
@@ -89,8 +95,12 @@ async function send(url: string, init: RequestInit, logoutOnUnauthorized: boolea
     throw new ApiError(0, 'Network request failed', true)
   }
   if (response.status === 401 && logoutOnUnauthorized && generation === authGeneration) {
-    clearToken()
-    listeners.forEach(listener => listener())
+    const payload = await response.clone().json().catch(() => null)
+    if (generation === authGeneration) {
+      clearToken()
+      const reason = payload?.error === 'demo_session_reset' ? 'demo_session_reset' : 'unauthorized'
+      listeners.forEach(listener => listener(reason))
+    }
   }
   return response
 }
@@ -131,7 +141,6 @@ export const login = (email: string, password: string) =>
 export const register = (email: string, password: string, displayName = '') =>
   request<AuthResult>('/auth/register', 'POST', { email, password, display_name: displayName })
 export const loginDemo = () => request<DemoAuthResult>('/auth/demo', 'POST')
-export const resetDemo = () => request<{ reset: boolean }>('/demo/reset', 'POST', {})
 export const getHome = () => request<HomeSummary>('/home')
 export const getDecks = () => request<{ decks: DeckSummary[] }>('/decks')
 export const createDeck = (input: CreateDeckInput) => request<DeckSummary>('/decks', 'POST', input)

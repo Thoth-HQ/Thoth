@@ -67,7 +67,7 @@ func New() *Metrics {
 		inFlight:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "thoth_http_requests_in_flight", Help: "API requests currently being served."}),
 		panics:         prometheus.NewCounter(prometheus.CounterOpts{Name: "thoth_http_panics_total", Help: "Recovered HTTP panics."}),
 		rateLimited:    fixed("thoth_auth_rate_limited_total", "Authentication requests rejected by rate limits.", "scope", "login_ip", "login_email", "register_ip", "auth_fail_ip", "demo_ip"),
-		apiRateLimited: fixed("thoth_api_rate_limited_total", "Authenticated API requests rejected by per-user rate limits.", "scope", "user_export", "user_search", "user_tts", "demo_reset"),
+		apiRateLimited: fixed("thoth_api_rate_limited_total", "Authenticated API requests rejected by per-user rate limits.", "scope", "user_export", "user_search", "user_tts"),
 		login:          fixed("thoth_auth_login_total", "Login attempts by credential outcome.", "outcome", "ok", "invalid"),
 		study:          fixed("thoth_study_events_total", "Applied study mutations.", "event", events...),
 		replays:        fixed("thoth_study_replays_total", "Successful study requests with no new mutation.", "event", events...),

@@ -559,7 +559,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 12 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 13 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {
@@ -673,5 +673,38 @@ func TestPracticeMistakesMigration(t *testing.T) {
 			('idx_study_operations_created_at'::regclass,'idx_sprint_sessions_created_at'::regclass))`).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatal("study version defaults or expiry indexes", err)
+	}
+}
+
+func TestStandaloneDemoMigration(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrations.FS.ReadFile("013_standalone_demo_mode.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(ddl)); err != nil {
+		t.Fatal(err)
+	}
+	var demo bool
+	var version int
+	if err = pool.QueryRow(ctx, `INSERT INTO users(email,password_hash,display_name,role) VALUES ('ordinary@example.invalid','!', 'User','user') RETURNING is_demo,demo_session_version`).Scan(&demo, &version); err != nil || demo || version != 1 {
+		t.Fatal(demo, version, err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE users SET is_demo=true`); err != nil {
+		t.Fatal(err)
+	}
+	for name, stmt := range map[string]string{
+		"users_demo_role_check":            `UPDATE users SET role='admin'`,
+		"users_demo_session_version_check": `UPDATE users SET demo_session_version=0`,
+		"idx_users_single_demo":            `INSERT INTO users(email,password_hash,display_name,role,is_demo) VALUES ('second@example.invalid','!','Demo','user',true)`,
+	} {
+		var pgErr *pgconn.PgError
+		if _, err = pool.Exec(ctx, stmt); !errors.As(err, &pgErr) || pgErr.ConstraintName != name {
+			t.Fatal(name, err)
+		}
 	}
 }

@@ -39,7 +39,7 @@ func TestAdminStore(t *testing.T) {
 		t.Fatal(counts, err)
 	}
 	status, err := repo.MigrationStatus(ctx)
-	if err != nil || len(status.Pending)+len(status.Applied) != 12 {
+	if err != nil || len(status.Pending)+len(status.Applied) != 13 {
 		t.Fatal(status, err)
 	}
 }

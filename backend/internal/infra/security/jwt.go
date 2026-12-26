@@ -1,6 +1,7 @@
 package infrasecurity
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -9,9 +10,14 @@ import (
 	"thoth/backend/internal/domain/account"
 )
 
+// ErrDemoVersion indicates a verified, unexpired Demo token without a valid version.
+var ErrDemoVersion = errors.New("invalid demo session version")
+
 type TokenClaims struct {
-	UserID int64  `json:"user_id"`
-	Role   string `json:"role"`
+	IsDemo         bool   `json:"is_demo,omitempty"`
+	SessionVersion int32  `json:"sv,omitempty"`
+	UserID         int64  `json:"user_id"`
+	Role           string `json:"role"`
 }
 
 type signedClaims struct {
@@ -43,6 +49,13 @@ func (m JWTManager) Issue(user domainaccount.User) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(now.Add(m.ttl)),
 		},
 	}
+	if user.IsDemo {
+		if user.DemoSessionVersion < 1 {
+			return "", ErrDemoVersion
+		}
+		claims.IsDemo = true
+		claims.SessionVersion = user.DemoSessionVersion
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }
 
@@ -52,6 +65,9 @@ func (m JWTManager) ParseToken(raw string) (TokenClaims, error) {
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithTimeFunc(m.now))
 	if err != nil || !token.Valid || claims.UserID <= 0 || strings.TrimSpace(claims.Role) == "" {
 		return TokenClaims{}, domainaccount.ErrUnauthorized
+	}
+	if claims.IsDemo && claims.SessionVersion < 1 {
+		return TokenClaims{}, ErrDemoVersion
 	}
 	return claims.TokenClaims, nil
 }

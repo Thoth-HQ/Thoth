@@ -7,13 +7,10 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"thoth/backend/internal/domain/account"
 )
-
-const defaultDemoIdle = 15 * time.Minute
 
 type Service struct {
 	repo              domainaccount.Repository
@@ -22,12 +19,8 @@ type Service struct {
 	allowRegistration bool
 	now               func() time.Time
 
-	demoStore      DemoStore
-	demoEmail      string
-	demoIdle       time.Duration
-	demoMu         sync.Mutex
-	demoUser       domainaccount.User
-	demoLastActive time.Time
+	demoStore DemoStore
+	demoEmail string
 }
 
 func New(repo domainaccount.Repository, hasher PasswordHasher, tokens TokenSigner, allowRegistration bool) *Service {
@@ -40,19 +33,14 @@ func New(repo domainaccount.Repository, hasher PasswordHasher, tokens TokenSigne
 	}
 }
 
-func (s *Service) WithDemo(store DemoStore, email string, idle time.Duration) *Service {
+func (s *Service) WithDemo(store DemoStore, email string) *Service {
 	email = domainaccount.NormalizeEmail(email)
 	if store == nil || email == "" {
 		return s
 	}
-	if idle <= 0 {
-		idle = defaultDemoIdle
-	}
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
 	s.demoStore = store
 	s.demoEmail = email
-	s.demoIdle = idle
+	s.allowRegistration = false
 	return s
 }
 
@@ -66,40 +54,12 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 func (s *Service) AllowRegistration() bool { return s.allowRegistration }
 
 func (s *Service) DemoEnabled() bool {
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	return s.demoStore != nil && s.demoEmail != ""
+	return s.demoStore != nil
 }
 
-func (s *Service) DemoUserID() int64 {
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	return s.demoUser.ID
-}
-
-func (s *Service) IsDemoUser(userID int64) bool {
-	if userID <= 0 {
-		return false
-	}
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	return s.demoUser.ID != 0 && s.demoUser.ID == userID
-}
-
-func (s *Service) TouchDemoActivity(userID int64) {
-	if userID <= 0 {
-		return
-	}
-	s.demoMu.Lock()
-	if s.demoUser.ID != 0 && s.demoUser.ID == userID {
-		s.demoLastActive = s.now().UTC()
-	}
-	s.demoMu.Unlock()
-}
-
-func (s *Service) ensureDemoLocked(ctx context.Context) error {
-	if s.demoStore == nil || s.demoEmail == "" {
-		return domainaccount.ErrDemoDisabled
+func (s *Service) EnsureDemoUser(ctx context.Context) error {
+	if !s.DemoEnabled() {
+		return nil
 	}
 	if err := domainaccount.ValidateEmail(s.demoEmail); err != nil {
 		return err
@@ -116,79 +76,47 @@ func (s *Service) ensureDemoLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	user.IsDemo = true
-	lastActive, hasProgress, err := s.demoStore.DemoState(ctx, user.ID)
-	if err != nil {
+	hasProgress, err := s.demoStore.HasDemoProgress(ctx, user.ID)
+	if err != nil || hasProgress {
 		return err
 	}
-	now := s.now().UTC()
-	if !hasProgress {
-		if err := s.demoStore.ResetDemo(ctx, user.ID, now); err != nil {
-			return err
-		}
-		lastActive = now
-	}
-	s.demoUser = user
-	s.demoLastActive = lastActive
-	slog.DebugContext(ctx, "demo user ensured", "user_id", user.ID, "seeded", !hasProgress)
-	return nil
-}
-
-func (s *Service) EnsureDemoUser(ctx context.Context) error {
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	if s.demoStore == nil || s.demoEmail == "" {
-		return nil
-	}
-	return s.ensureDemoLocked(ctx)
+	_, err = s.demoStore.ResetDemo(ctx, user.ID, s.now().UTC())
+	return err
 }
 
 func (s *Service) LoginDemo(ctx context.Context) (AuthResult, bool, error) {
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	if s.demoStore == nil || s.demoEmail == "" {
+	if !s.DemoEnabled() {
 		return AuthResult{}, false, domainaccount.ErrDemoDisabled
 	}
-	if s.demoUser.ID == 0 {
-		if err := s.ensureDemoLocked(ctx); err != nil {
-			return AuthResult{}, false, err
-		}
-	}
-	_, hasProgress, err := s.demoStore.DemoState(ctx, s.demoUser.ID)
+	user, err := s.demoStore.FindDemoUser(ctx)
 	if err != nil {
 		return AuthResult{}, false, err
 	}
-	now := s.now().UTC()
-	reset := false
-	if !hasProgress || now.Sub(s.demoLastActive) >= s.demoIdle {
-		if err := s.demoStore.ResetDemo(ctx, s.demoUser.ID, now); err != nil {
-			return AuthResult{}, false, err
-		}
-		reset = true
-	}
-	s.demoLastActive = now
-	user := s.demoUser
-	user.IsDemo = true
 	result, err := s.issue(user)
-	if err == nil {
-		slog.DebugContext(ctx, "demo login", "user_id", user.ID, "reset", reset)
-	}
-	return result, reset, err
+	return result, false, err
 }
 
-func (s *Service) ResetDemo(ctx context.Context, userID int64) error {
-	s.demoMu.Lock()
-	defer s.demoMu.Unlock()
-	if s.demoStore == nil || s.demoUser.ID == 0 || userID != s.demoUser.ID {
-		return domainaccount.ErrDemoForbidden
+func (s *Service) ValidateDemoSession(ctx context.Context, id int64, isDemo bool, version int32) (bool, error) {
+	if !s.DemoEnabled() {
+		return !isDemo, nil
 	}
-	now := s.now().UTC()
-	if err := s.demoStore.ResetDemo(ctx, userID, now); err != nil {
+	current, err := s.demoStore.GetDemoSessionVersion(ctx, id)
+	if errors.Is(err, domainaccount.ErrNotFound) {
+		return false, nil
+	}
+	return isDemo && version >= 1 && current == version, err
+}
+
+func (s *Service) ScheduledResetDemo(ctx context.Context, now time.Time) error {
+	if !s.DemoEnabled() {
+		return domainaccount.ErrDemoDisabled
+	}
+	user, err := s.demoStore.FindDemoUser(ctx)
+	if err != nil {
 		return err
 	}
-	s.demoLastActive = now
-	slog.DebugContext(ctx, "demo reset", "user_id", userID)
-	return nil
+	_, err = s.demoStore.ResetDemo(ctx, user.ID, now)
+	return err
 }
 
 func (s *Service) EnsureSeedAdmin(ctx context.Context, email, password string) error {
@@ -255,23 +183,16 @@ func (s *Service) Register(ctx context.Context, email, password, displayName str
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (AuthResult, error) {
+	if s.DemoEnabled() {
+		return AuthResult{}, domainaccount.ErrDemoForbidden
+	}
 	if len(password) > domainaccount.MaxPasswordBytes {
 		slog.DebugContext(ctx, "login attempt", "outcome", "password_too_long")
 		return AuthResult{}, domainaccount.ErrInvalidCredentials
 	}
 	normalized := domainaccount.NormalizeEmail(email)
-	s.demoMu.Lock()
-	demoEmail := s.demoEmail
-	s.demoMu.Unlock()
-	if demoEmail != "" && normalized == demoEmail {
-		s.hasher.CompareDummy(ctx, password)
-		if ctx.Err() != nil {
-			return AuthResult{}, ctx.Err()
-		}
-		return AuthResult{}, domainaccount.ErrInvalidCredentials
-	}
 	credentials, err := s.repo.FindByEmail(ctx, normalized)
-	if errors.Is(err, domainaccount.ErrNotFound) {
+	if errors.Is(err, domainaccount.ErrNotFound) || (err == nil && credentials.User.IsDemo) {
 		slog.DebugContext(ctx, "login attempt", "outcome", "not_found")
 		s.hasher.CompareDummy(ctx, password)
 		if ctx.Err() != nil {

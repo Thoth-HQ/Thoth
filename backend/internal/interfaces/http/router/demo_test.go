@@ -3,7 +3,6 @@ package interfaceshttprouter_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,7 @@ import (
 	images "thoth/backend/internal/infra/capture"
 	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/infra/persistence/account"
+	"thoth/backend/internal/infra/persistence/admin"
 	captures "thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/dictionary"
 	"thoth/backend/internal/infra/persistence/study"
@@ -28,6 +28,7 @@ import (
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/http/account"
 	"thoth/backend/internal/interfaces/http/router"
+	"thoth/backend/internal/testdb"
 )
 
 type countingTTS struct {
@@ -47,7 +48,9 @@ func (enabledVision) Analyze(context.Context, []byte) (d.Analysis, error) {
 }
 
 func TestRouterDemoSandbox(t *testing.T) {
-	pool := testPool(t)
+	pool := testdb.Fresh(t)
+	_, seedErr := infraadmin.New(pool).SeedStarter(t.Context(), true)
+	check(t, seedErr)
 	ctx := t.Context()
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	check(t, err)
@@ -67,14 +70,10 @@ func TestRouterDemoSandbox(t *testing.T) {
 	tokens := infrasecurity.NewJWTManager(rand.Text(), time.Hour)
 	demoEmail := "demo-router-" + strings.ToLower(rand.Text()) + "@example.invalid"
 	demoStore := infraaccount.NewDemo(pool, domainsrs.New(), loc)
-	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, true).
+	accounts := applicationaccount.New(infraaccount.New(pool), infrasecurity.BcryptHasher{}, tokens, false).
 		WithClock(func() time.Time { return now }).
-		WithDemo(demoStore, demoEmail, 15*time.Minute)
+		WithDemo(demoStore, demoEmail)
 	check(t, accounts.EnsureDemoUser(ctx))
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, accounts.DemoUserID())
-	})
-
 	studySvc := applicationstudy.New(infrastudy.NewCatalog(pool, t.TempDir()), infrastudy.NewProgress(pool), domainsrs.New(), loc)
 	ttsFake := &countingTTS{}
 	dictSvc := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), ttsFake)
@@ -83,20 +82,20 @@ func TestRouterDemoSandbox(t *testing.T) {
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)
 
-	normal := client{pool: pool, server: server}.register(t, rand.Text())
+	guest := client{pool: pool, server: server}
 	health = nil
-	normal.request(t, "GET", "health", "", 200, &health)
-	if health["demo_enabled"] != true {
+	guest.request(t, "GET", "health", "", 200, &health)
+	if health["allow_registration"] != false || health["demo_enabled"] != true {
 		t.Fatalf("expected demo_enabled=true, got %+v", health)
 	}
 
 	// Demo email cannot authenticate with a password.
-	normal.request(t, "POST", "auth/login", `{"email":"`+demoEmail+`","password":"WrongPassword123!"}`, 401, nil)
+	guest.request(t, "POST", "auth/login", `{"email":"`+demoEmail+`","password":"WrongPassword123!"}`, 403, &map[string]string{})
 
 	// One-click demo login returns a populated golden state.
 	var demoAuth interfaceshttpaccount.DemoAuthResult
 	client{server: server}.request(t, "POST", "auth/demo", "", 200, &demoAuth)
-	if !demoAuth.User.IsDemo || demoAuth.Token == "" || demoAuth.User.ID != accounts.DemoUserID() {
+	if !demoAuth.User.IsDemo || demoAuth.Token == "" || demoAuth.User.ID <= 0 || demoAuth.Reset {
 		t.Fatalf("unexpected demo auth: %+v", demoAuth)
 	}
 	demo := client{pool: pool, server: server, token: demoAuth.Token, id: demoAuth.User.ID, email: demoAuth.User.Email}
@@ -116,14 +115,14 @@ func TestRouterDemoSandbox(t *testing.T) {
 		Total int `json:"total"`
 	}
 	demo.request(t, "GET", "notes", "", 200, &notes)
-	if notes.Total == 0 {
+	if notes.Total != 2 {
 		t.Fatal("expected seeded demo notes")
 	}
 	var sents struct {
 		Total int `json:"total"`
 	}
 	demo.request(t, "GET", "sentences", "", 200, &sents)
-	if sents.Total == 0 {
+	if sents.Total != 3 {
 		t.Fatal("expected seeded demo sentences")
 	}
 
@@ -156,78 +155,34 @@ func TestRouterDemoSandbox(t *testing.T) {
 		t.Fatalf("expected uncached demo TTS skipped without synthesis: %+v calls=%d", missAudio, ttsFake.calls.Load())
 	}
 
-	// Normal user cannot call /api/demo/reset.
-	demoErr = nil
-	normal.request(t, "POST", "demo/reset", "{}", 403, &demoErr)
-	if demoErr["error"] != "Unavailable in demo mode" {
-		t.Fatalf("unexpected normal reset block payload: %+v", demoErr)
-	}
-
-	// Mutate demo user with a custom deck; verify within idle window keeps it, manual reset clears it,
-	// and idle timeout auto-resets it.
-	var customDeck struct {
-		ID int64 `json:"id"`
-	}
-	demo.request(t, "POST", "decks", `{"name":"Temp Demo Deck"}`, 201, &customDeck)
-	now = now.Add(5 * time.Minute)
-	var noReset interfaceshttpaccount.DemoAuthResult
-	client{server: server}.request(t, "POST", "auth/demo", "", 200, &noReset)
-	if noReset.Reset {
-		t.Fatal("did not expect reset within idle window")
-	}
-
-	var resetRes map[string]bool
-	demo.request(t, "POST", "demo/reset", "{}", 200, &resetRes)
-	if !resetRes["reset"] {
-		t.Fatalf("expected reset=true, got %+v", resetRes)
-	}
-	var decksResp struct {
-		Decks []struct {
-			Name string `json:"name"`
-		} `json:"decks"`
-	}
-	demo.request(t, "GET", "decks", "", 200, &decksResp)
-	for _, deck := range decksResp.Decks {
-		if deck.Name == "Temp Demo Deck" {
-			t.Fatal("custom deck survived manual demo reset")
+	demo.request(t, "POST", "demo/reset", "", 404, nil)
+	for _, path := range []string{"PUT words/1/note", "POST decks", "DELETE decks/1", "POST decks/1/words", "DELETE decks/1/words/1", "POST sentences", "DELETE sentences/1"} {
+		method, url, _ := strings.Cut(path, " ")
+		var body map[string]string
+		demo.request(t, method, url, "", 403, &body)
+		if body["error"] != "Unavailable in demo mode" {
+			t.Fatal(path, body)
 		}
 	}
-
-	// Create another custom deck, advance past idle window, and verify auto-reset.
-	demo.request(t, "POST", "decks", `{"name":"Stale Demo Deck"}`, 201, &customDeck)
-	now = now.Add(16 * time.Minute)
-	var autoReset interfaceshttpaccount.DemoAuthResult
-	client{server: server}.request(t, "POST", "auth/demo", "", 200, &autoReset)
-	if !autoReset.Reset {
-		t.Fatal("expected auto-reset after idle timeout")
-	}
-	demo.request(t, "GET", "decks", "", 200, &decksResp)
-	for _, deck := range decksResp.Decks {
-		if deck.Name == "Stale Demo Deck" {
-			t.Fatal("custom deck survived idle auto-reset")
+	external := infraaccount.NewDemo(pool, domainsrs.New(), loc)
+	version, err := external.ResetDemo(ctx, demo.id, now)
+	check(t, err)
+	for range 121 {
+		var body map[string]string
+		demo.request(t, "GET", "home", "", 401, &body)
+		if body["error"] != "demo_session_reset" {
+			t.Fatal(body)
 		}
 	}
-
-	// Verify rate limits on /api/demo/reset (10/min) and /api/auth/demo (30/min).
-	doReset := func() int {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/demo/reset", strings.NewReader("{}"))
-		req.RemoteAddr = "198.51.100.55:1234"
-		req.Header.Set("Authorization", "Bearer "+demo.token)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		return w.Code
+	guest.request(t, "GET", "home", "", 401, nil)
+	guest.request(t, "POST", "auth/demo", "", 200, &demoAuth)
+	claims, err := tokens.ParseToken(demoAuth.Token)
+	check(t, err)
+	if !claims.IsDemo || claims.SessionVersion != version || demoAuth.Reset {
+		t.Fatal(claims)
 	}
-	// Earlier manual reset already consumed 1 slot of demo_reset for this user.
-	for range 9 {
-		if code := doReset(); code != http.StatusOK {
-			t.Fatalf("expected 200 before demo_reset limit, got %d", code)
-		}
-	}
-	if code := doReset(); code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 on demo_reset limit, got %d", code)
-	}
-
+	demo.token = demoAuth.Token
+	demo.request(t, "GET", "home", "", 200, &home)
 	doDemoLogin := func() int {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/auth/demo", nil)
 		req.RemoteAddr = "198.51.100.77:1234"
@@ -250,11 +205,10 @@ func TestRouterDemoSandbox(t *testing.T) {
 	metricsBody := mw.Body.String()
 	for _, want := range []string{
 		`thoth_auth_rate_limited_total{scope="demo_ip"} 1`,
-		`thoth_api_rate_limited_total{scope="demo_reset"} 1`,
 	} {
 		if !strings.Contains(metricsBody, want+"\n") {
 			t.Errorf("missing metric %s", want)
 		}
 	}
-	_ = json.Valid
+
 }

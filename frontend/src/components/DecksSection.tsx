@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { createDeck, deleteDeck, getDecks, removeDeckFromShelf, updateDeckSettings } from '../api/client'
+import { createDeck, deleteDeck, getDecks, removeDeckFromShelf, updateDeckSettings, writeError } from '../api/client'
 import { invalidateStudyCache } from '../session/cache'
 import { evictPrivateDeckPack } from '../session/packStore'
 import { DeckLibrary } from './DeckLibrary'
@@ -8,7 +8,7 @@ import { LoadState, useLoad } from './LoadState'
 export function DecksSection({ userId, onActiveDeckChange }: { userId: number; onActiveDeckChange: () => void }) {
   const { data, setData, failed, retry } = useLoad(getDecks)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { decks } = data
 
@@ -17,14 +17,14 @@ export function DecksSection({ userId, onActiveDeckChange }: { userId: number; o
   async function save(change: () => Promise<void>, changesActiveDeck = false) {
     if (saving) return false
     setSaving(true)
-    setError(false)
+    setError('')
     try {
       await change()
       if (changesActiveDeck) onActiveDeckChange()
       else invalidateStudyCache()
       return true
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not update deck. Try again.'))
       return false
     } finally {
       setSaving(false)
@@ -40,7 +40,7 @@ export function DecksSection({ userId, onActiveDeckChange }: { userId: number; o
 
   return (
     <>
-      {error && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update deck. Try again.</p>}
+      {error && <p role="alert" className="text-sm text-[var(--accent-danger)]">{error}</p>}
       <DeckLibrary
         decks={decks}
         saving={saving}

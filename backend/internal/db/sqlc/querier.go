@@ -13,6 +13,7 @@ type Querier interface {
 	ActivateFallbackDeck(ctx context.Context, arg ActivateFallbackDeckParams) error
 	AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsRow, error)
 	BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error)
+	BumpDemoSessionAndLearnVersion(ctx context.Context, id int64) (int32, error)
 	BumpLearnSessionVersion(ctx context.Context, id int64) error
 	CaptureUsage(ctx context.Context, arg CaptureUsageParams) (int32, error)
 	CountFavoriteExamples(ctx context.Context, userID int64) (int64, error)
@@ -20,6 +21,7 @@ type Querier interface {
 	CountHomeBounded(ctx context.Context, arg CountHomeBoundedParams) (CountHomeBoundedRow, error)
 	CountLearnedWords(ctx context.Context, arg CountLearnedWordsParams) (int64, error)
 	CountMasteredWords(ctx context.Context, arg CountMasteredWordsParams) (int64, error)
+	CountNonDemoUsers(ctx context.Context) (int64, error)
 	CountWordNotes(ctx context.Context, userID int64) (int64, error)
 	CreateCustomDeck(ctx context.Context, arg CreateCustomDeckParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
@@ -33,7 +35,6 @@ type Querier interface {
 	DeleteExpiredStudyOperation(ctx context.Context, arg DeleteExpiredStudyOperationParams) error
 	DeleteFavoriteExample(ctx context.Context, arg DeleteFavoriteExampleParams) (int64, error)
 	DeleteWordNote(ctx context.Context, arg DeleteWordNoteParams) (int64, error)
-	EnsureDemoUser(ctx context.Context, arg EnsureDemoUserParams) error
 	EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams) error
 	EnsureUserProgress(ctx context.Context, arg EnsureUserProgressParams) error
 	ExportNotes(ctx context.Context, userID int64) ([]ExportNotesRow, error)
@@ -42,6 +43,7 @@ type Querier interface {
 	FindActiveDeck(ctx context.Context, userID int64) (FindActiveDeckRow, error)
 	FindCorpusLemmaContext(ctx context.Context, lemma string) (FindCorpusLemmaContextRow, error)
 	FindDeckMembership(ctx context.Context, arg FindDeckMembershipParams) (FindDeckMembershipRow, error)
+	FindDemoUser(ctx context.Context) (FindDemoUserRow, error)
 	FindPack(ctx context.Context, arg FindPackParams) (FindPackRow, error)
 	FindSprintSession(ctx context.Context, arg FindSprintSessionParams) (FindSprintSessionRow, error)
 	FindStudyOperation(ctx context.Context, arg FindStudyOperationParams) (FindStudyOperationRow, error)
@@ -49,6 +51,7 @@ type Querier interface {
 	FindUserWordFavorite(ctx context.Context, arg FindUserWordFavoriteParams) (bool, error)
 	FindWordAudioByLemma(ctx context.Context, lemma string) (string, error)
 	FindWordCorpusContext(ctx context.Context, id int64) (FindWordCorpusContextRow, error)
+	GetDemoSessionVersion(ctx context.Context, id int64) (int32, error)
 	GetLatestSameDayReviewRating(ctx context.Context, arg GetLatestSameDayReviewRatingParams) (string, error)
 	GetProgressTotals(ctx context.Context, arg GetProgressTotalsParams) (GetProgressTotalsRow, error)
 	GetStreakDays(ctx context.Context, arg GetStreakDaysParams) (int64, error)
@@ -56,6 +59,7 @@ type Querier interface {
 	GetUserPreferences(ctx context.Context, userID int64) (GetUserPreferencesRow, error)
 	GetWordNote(ctx context.Context, arg GetWordNoteParams) (GetWordNoteRow, error)
 	HasSameDayReview(ctx context.Context, arg HasSameDayReviewParams) (bool, error)
+	InsertDemoUser(ctx context.Context, arg InsertDemoUserParams) error
 	InsertReviewLog(ctx context.Context, arg InsertReviewLogParams) error
 	InsertSprintSession(ctx context.Context, arg InsertSprintSessionParams) (int64, error)
 	InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error
@@ -98,6 +102,7 @@ type Querier interface {
 	SearchCorpusTrigram(ctx context.Context, arg SearchCorpusTrigramParams) ([]SearchCorpusTrigramRow, error)
 	SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error)
 	SpendCaptureQuota(ctx context.Context, arg SpendCaptureQuotaParams) (int64, error)
+	UpdateDemoEmail(ctx context.Context, email string) error
 	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error)
 	UpdateUserPasswordByEmail(ctx context.Context, arg UpdateUserPasswordByEmailParams) (UpdateUserPasswordByEmailRow, error)
 	UpdateWordFlags(ctx context.Context, arg UpdateWordFlagsParams) (UpdateWordFlagsRow, error)

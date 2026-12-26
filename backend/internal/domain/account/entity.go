@@ -9,18 +9,20 @@ import (
 )
 
 const (
+	DefaultDemoEmail = "demo@demo.thothlang.app"
 	RoleAdmin        = "admin"
 	RoleUser         = "user"
 	MaxPasswordBytes = 72
 )
 
 type User struct {
-	ID          int64
-	Email       string
-	DisplayName string
-	Role        string
-	CreatedAt   time.Time
-	IsDemo      bool
+	ID                 int64
+	Email              string
+	DisplayName        string
+	Role               string
+	CreatedAt          time.Time
+	IsDemo             bool
+	DemoSessionVersion int32
 }
 
 type Credentials struct {

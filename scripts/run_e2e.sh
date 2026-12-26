@@ -15,19 +15,34 @@ E2E_BACKEND_URL="http://127.0.0.1:${E2E_BACKEND_PORT}"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/thoth-e2e.XXXXXX")"
 BIN="$TMP_DIR/thoth-server"
-mkdir -p "$TMP_DIR/packs" "$TMP_DIR/audio"
 
-BACKEND_PID=""
-PREVIEW_PID=""
+PIDS=()
+DEMO_DB="thoth_e2e_demo_$(openssl rand -hex 8)"
+DEMO_CREATED=false
+E2E_DEMO_BASE_URL="http://127.0.0.1:4174"
+E2E_DEMO_DATABASE_URL="$(node -e 'const u = new URL(process.env.DATABASE_URL); u.pathname = process.argv[1]; process.stdout.write(u.href)' "$DEMO_DB")"
+PYTHON=python3
+if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then PYTHON="$ROOT_DIR/.venv/bin/python"; fi
+
+database_command() {
+  if command -v psql >/dev/null 2>&1; then
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c "$1"
+  else
+    "$PYTHON" - "$1" <<'PYSQL'
+import os, psycopg, sys
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+    conn.execute(sys.argv[1])
+PYSQL
+  fi
+}
 
 cleanup() {
-  if [[ -n "$PREVIEW_PID" ]]; then
-    kill "$PREVIEW_PID" 2>/dev/null || true
-    wait "$PREVIEW_PID" 2>/dev/null || true
-  fi
-  if [[ -n "$BACKEND_PID" ]]; then
-    kill "$BACKEND_PID" 2>/dev/null || true
-    wait "$BACKEND_PID" 2>/dev/null || true
+  for pid in "${PIDS[@]}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  if $DEMO_CREATED; then
+    database_command "DROP DATABASE $DEMO_DB WITH (FORCE)"
   fi
   rm -rf "$TMP_DIR"
 }
@@ -41,48 +56,62 @@ if [[ "${E2E_SKIP_BUILD:-0}" != "1" ]]; then
   npm --prefix "$ROOT_DIR/frontend" run build
 fi
 
-# Start backend from TMP_DIR so godotenv.Load(".env") / ("../.env") cannot touch repo .env.
-(
-  cd "$TMP_DIR"
-  PORT="$E2E_BACKEND_PORT" \
-  DATABASE_URL="$DATABASE_URL" \
-  JWT_SECRET="e2e_test_jwt_secret_1234567890" \
-  ALLOW_REGISTRATION=true \
-  DEMO_USER_EMAIL="${DEMO_USER_EMAIL:-e2e-demo@example.invalid}" \
-  PACKS_DIR="$TMP_DIR/packs" \
-  AUDIO_DIR="$TMP_DIR/audio" \
-  exec "$BIN"
-) > "$TMP_DIR/backend.log" 2>&1 &
-BACKEND_PID=$!
+database_command "CREATE DATABASE $DEMO_DB"
+DEMO_CREATED=true
+export SEED_ADMIN_EMAIL="" SEED_ADMIN_PASSWORD="" DEMO_MODE=false DEMO_USER_EMAIL=""
+export AZURE_SPEECH_KEY="" VISION_API_KEY="" METRICS_ADDR=""
 
-backend_ready=0
-for _ in $(seq 1 60); do
-  if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
-    echo "Backend exited unexpectedly:" >&2
-    cat "$TMP_DIR/backend.log" >&2
-    exit 1
-  fi
-  if curl -sf "$E2E_BACKEND_URL/api/health" >/dev/null 2>&1; then
-    backend_ready=1
-    break
-  fi
-  sleep 0.25
-done
-if [[ "$backend_ready" -ne 1 ]]; then
-  echo "Timed out waiting for backend health:" >&2
-  cat "$TMP_DIR/backend.log" >&2
+wait_ready() {
+  local pid=$1 url=$2 log=$3
+  for _ in $(seq 1 80); do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if curl -sf "$url" >/dev/null 2>&1; then return; fi
+    sleep 0.25
+  done
+  echo "Service failed to start at $url" >&2
+  cat "$log" >&2
   exit 1
-fi
+}
+
+start_instance() {
+  local name=$1 db=$2 port=$3 preview=$4 demo=$5 registration=$6 email=$7
+  local root="$TMP_DIR/$name" backend="http://127.0.0.1:$port"
+  mkdir -p "$root/packs" "$root/audio"
+  (
+    cd "$root"
+    export PORT="$port" DATABASE_URL="$db" ALLOW_REGISTRATION="$registration"
+    export DEMO_MODE="$demo" DEMO_USER_EMAIL="$email" PACKS_DIR="$root/packs" AUDIO_DIR="$root/audio"
+    JWT_SECRET="$(openssl rand -hex 32)"
+    export JWT_SECRET
+    exec "$BIN"
+  ) > "$root/backend.log" 2>&1 &
+  PIDS+=("$!")
+  wait_ready "$!" "$backend/api/health" "$root/backend.log"
+  (
+    cd "$ROOT_DIR/frontend"
+    export THOTH_STATIC_DIR="$root" VITE_API_PROXY_TARGET="$backend" VITE_PREVIEW_PORT="$preview"
+    exec ./node_modules/.bin/vite preview --bypass-lock --host 127.0.0.1 --port "$preview" --strictPort
+  ) > "$root/preview.log" 2>&1 &
+  PIDS+=("$!")
+  wait_ready "$!" "http://127.0.0.1:$preview/" "$root/preview.log"
+}
+
+start_instance standard "$DATABASE_URL" "$E2E_BACKEND_PORT" "$E2E_PREVIEW_PORT" false true ""
+start_instance demo "$E2E_DEMO_DATABASE_URL" 18081 4174 true false demo@example.invalid
 
 SEED_RAND="$(date +%s)-$$"
 E2E_REVIEW_EMAIL="e2e-review-${SEED_RAND}@example.invalid"
-E2E_REVIEW_PASSWORD="E2eReviewPass123!"
+E2E_REVIEW_PASSWORD="$(openssl rand -hex 16)"
+E2E_MEDIA_EMAIL="e2e-media-${SEED_RAND}@example.invalid"
+E2E_MEDIA_PASSWORD="$(openssl rand -hex 16)"
+printf '%s' "$E2E_MEDIA_PASSWORD" | "$BIN" admin user create --email "$E2E_MEDIA_EMAIL" --password-stdin >/dev/null
+printf '%s' "$E2E_REVIEW_PASSWORD" | "$BIN" admin user create --email "$E2E_REVIEW_EMAIL" --password-stdin >/dev/null
 
 echo "Seeding review-due user via live API..."
-REGISTER_BODY="$(printf '{"email":"%s","password":"%s","display_name":"E2E Review"}' "$E2E_REVIEW_EMAIL" "$E2E_REVIEW_PASSWORD")"
-REGISTER_JSON="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$REGISTER_BODY" "$E2E_BACKEND_URL/api/auth/register")"
-SEED_TOKEN="$(printf '%s' "$REGISTER_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token);")"
-SEED_USER_ID="$(printf '%s' "$REGISTER_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.user.id);")"
+LOGIN_BODY="$(printf '{"email":"%s","password":"%s"}' "$E2E_REVIEW_EMAIL" "$E2E_REVIEW_PASSWORD")"
+LOGIN_JSON="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$LOGIN_BODY" "$E2E_BACKEND_URL/api/auth/login")"
+SEED_TOKEN="$(printf '%s' "$LOGIN_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token);")"
+SEED_USER_ID="$(printf '%s' "$LOGIN_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.user.id);")"
 
 SESSION_JSON="$(curl -fsS -H "Authorization: Bearer $SEED_TOKEN" "$E2E_BACKEND_URL/api/learn/session")"
 WORD_ID="$(printf '%s' "$SESSION_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const eten=d.items.find(i=>i.word.lemma==='eten'); console.log((eten??d.items[0]).word.id);")"
@@ -121,34 +150,8 @@ with psycopg.connect(url) as conn:
 PY
 fi
 
-echo "Starting Vite preview server..."
-(
-  cd "$ROOT_DIR/frontend"
-  THOTH_STATIC_DIR="$TMP_DIR" \
-  VITE_API_PROXY_TARGET="$E2E_BACKEND_URL" \
-  VITE_PREVIEW_PORT="$E2E_PREVIEW_PORT" \
-  exec ./node_modules/.bin/vite preview --host 127.0.0.1 --port "$E2E_PREVIEW_PORT" --strictPort
-) > "$TMP_DIR/preview.log" 2>&1 &
-PREVIEW_PID=$!
-
-preview_ready=0
-for _ in $(seq 1 40); do
-  if ! kill -0 "$PREVIEW_PID" 2>/dev/null; then
-    echo "Vite preview exited unexpectedly:" >&2
-    cat "$TMP_DIR/preview.log" >&2
-    exit 1
-  fi
-  if curl -sf "$E2E_BASE_URL/" >/dev/null 2>&1; then
-    preview_ready=1
-    break
-  fi
-  sleep 0.25
-done
-if [[ "$preview_ready" -ne 1 ]]; then
-  echo "Timed out waiting for Vite preview:" >&2
-  cat "$TMP_DIR/preview.log" >&2
-  exit 1
-fi
+export E2E_DEMO_BASE_URL E2E_DEMO_DATABASE_URL E2E_MEDIA_EMAIL E2E_MEDIA_PASSWORD
+export E2E_SERVER_BIN="$BIN"
 
 echo "Running Playwright E2E suite..."
 (

@@ -105,14 +105,18 @@ it('shows Try Demo only when demo_enabled is true and signs in without a passwor
   reply({ token: 'demo-token', user: demoUser, reset: true })
   reply({ ...home, learn_remaining: 5, review_due: 6 })
   open('/login', false)
-  fireEvent.click(await screen.findByRole('button', { name: 'Try Demo' }))
+  const enter = await screen.findByRole('button', { name: 'Try Demo' })
+  expect(screen.queryByLabelText('Email')).toBeNull()
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  expect(screen.queryByText('Create an account')).toBeNull()
+  fireEvent.click(enter)
   await screen.findByText('Check in')
   expect(localStorage.getItem('thoth.user')).toBe(JSON.stringify(demoUser))
   expect(localStorage.getItem('thoth.token')).toBe('demo-token')
   expect(request.mock.calls[1][0]).toBe('/api/auth/demo')
 })
 
-it('shows Reset demo on Me only for demo users and reloads stats after reset', async () => {
+it('omits visitor reset on Me in both modes', async () => {
   const stats = { checkins: [], streak_days: 4, totals: { learned: 6, mastered: 2, favorites: 3 }, decks: [deck] }
   reply(stats)
   open('/me')
@@ -126,12 +130,25 @@ it('shows Reset demo on Me only for demo users and reloads stats after reset', a
   localStorage.setItem('thoth.user', JSON.stringify(demoUser))
   localStorage.setItem('thoth.token', 'demo-token')
   reply(stats)
-  reply({ reset: true })
-  reply(stats)
-  render(<MemoryRouter initialEntries={['/me']}><App /><Location /></MemoryRouter>)
-  const resetButton = await screen.findByRole('button', { name: 'Reset demo' })
-  fireEvent.click(resetButton)
-  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/stats?days=30', '/api/demo/reset', '/api/stats?days=30']))
+  open('/me', false)
+  await screen.findByRole('button', { name: 'Sign out' })
+  expect(screen.queryByRole('button', { name: 'Reset demo' })).toBeNull()
+})
+
+it.each([true, false])('tries one Demo re-entry after reset, success %s', async success => {
+  const demo = { ...user, is_demo: true }
+  localStorage.setItem('thoth.user', JSON.stringify(demo))
+  localStorage.setItem('thoth.token', 'old')
+  localStorage.setItem('thoth.prefs.v1.1', JSON.stringify({ autoPlay: 'off' }))
+  reply({ error: 'demo_session_reset' }, 401)
+  reply({ token: 'fresh', user: demo }, success ? 200 : 429)
+  reply(success ? home : { demo_enabled: true })
+  open('/me', false)
+  await screen.findByText(success ? 'Check in' : 'Try Demo')
+  expect(screen.getByTestId('location').textContent).toBe(success ? '/' : '/login')
+  expect(localStorage.getItem('thoth.token')).toBe(success ? 'fresh' : null)
+  expect(localStorage.getItem('thoth.prefs.v1.1')).toBeNull()
+  expect(request.mock.calls.filter(([url]) => url === '/api/auth/demo')).toHaveLength(1)
 })
 
 it.each([['Learn', '/learn'], ['Review', '/review']])('prefetches both sessions and unlocks audio on %s entry', async (label, path) => {

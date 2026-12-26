@@ -186,91 +186,60 @@ func TestAccountErrors(t *testing.T) {
 }
 
 type fakeDemoStore struct {
-	user        domainaccount.User
-	lastActive  time.Time
-	hasProgress bool
-	resetCalls  int
+	user       domainaccount.User
+	resetCalls int
 }
 
-func (f *fakeDemoStore) EnsureDemoUser(_ context.Context, email, _, displayName string) (domainaccount.User, error) {
-	f.user = domainaccount.User{ID: 42, Email: email, DisplayName: displayName, Role: domainaccount.RoleUser, IsDemo: true}
+func (f *fakeDemoStore) EnsureDemoUser(_ context.Context, email, _, name string) (domainaccount.User, error) {
+	f.user = domainaccount.User{ID: 42, Email: email, DisplayName: name, Role: "user", IsDemo: true, DemoSessionVersion: 1}
 	return f.user, nil
 }
 
-func (f *fakeDemoStore) DemoState(context.Context, int64) (time.Time, bool, error) {
-	return f.lastActive, f.hasProgress, nil
+func (f *fakeDemoStore) CountNonDemoUsers(context.Context) (int64, error) { return 0, nil }
+
+func (f *fakeDemoStore) FindDemoUser(context.Context) (domainaccount.User, error) { return f.user, nil }
+
+func (f *fakeDemoStore) GetDemoSessionVersion(context.Context, int64) (int32, error) {
+	return f.user.DemoSessionVersion, nil
 }
 
-func (f *fakeDemoStore) ResetDemo(_ context.Context, _ int64, now time.Time) error {
+func (f *fakeDemoStore) HasDemoProgress(context.Context, int64) (bool, error) { return false, nil }
+
+func (f *fakeDemoStore) ResetDemo(context.Context, int64, time.Time) (int32, error) {
 	f.resetCalls++
-	f.hasProgress = true
-	f.lastActive = now
-	return nil
+	f.user.DemoSessionVersion++
+	return f.user.DemoSessionVersion, nil
 }
 
 func TestDemoServiceLifecycle(t *testing.T) {
 	ctx := t.Context()
-	disabled := New(&repository{}, &hasher{}, &signer{}, false)
-	if disabled.DemoEnabled() {
-		t.Fatal("demo should be disabled by default")
-	}
-	if _, _, err := disabled.LoginDemo(ctx); !errors.Is(err, domainaccount.ErrDemoDisabled) {
-		t.Fatalf("expected ErrDemoDisabled, got %v", err)
-	}
-	if err := disabled.ResetDemo(ctx, 1); !errors.Is(err, domainaccount.ErrDemoForbidden) {
-		t.Fatalf("expected ErrDemoForbidden, got %v", err)
-	}
-
-	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
-	store := &fakeDemoStore{}
-	h := &hasher{}
-	tokens := &signer{}
-	s := New(&repository{}, h, tokens, false).
-		WithClock(func() time.Time { return now }).
-		WithDemo(store, "Demo@Example.Invalid", 15*time.Minute)
-	if !s.DemoEnabled() {
-		t.Fatal("expected demo enabled")
-	}
-	if err := s.EnsureDemoUser(ctx); err != nil {
+	repo := &repository{}
+	s := New(repo, &hasher{}, &signer{}, true)
+	if _, _, err := s.LoginDemo(ctx); !errors.Is(err, domainaccount.ErrDemoDisabled) {
 		t.Fatal(err)
 	}
-	if store.resetCalls != 1 || !s.IsDemoUser(42) || s.IsDemoUser(7) {
-		t.Fatalf("unexpected startup demo state: resets=%d id=%d", store.resetCalls, s.DemoUserID())
+	repo.account.User.IsDemo = true
+	repo.account.PasswordHash = "hash:test"
+	if _, err := s.Login(ctx, "", "test"); !errors.Is(err, domainaccount.ErrInvalidCredentials) {
+		t.Fatal(err)
 	}
-
-	// Password login must reject demo email without hitting repo.
-	if _, err := s.Login(ctx, "demo@example.invalid", "anything123"); !errors.Is(err, domainaccount.ErrInvalidCredentials) || h.dummyPassword == "" {
-		t.Fatalf("expected password login rejected for demo email, err=%v", err)
+	store := &fakeDemoStore{}
+	s.WithDemo(store, domainaccount.DefaultDemoEmail)
+	if err := s.EnsureDemoUser(ctx); err != nil || store.resetCalls != 1 || s.AllowRegistration() {
+		t.Fatal(err)
 	}
-
-	// Within idle window: no reset.
-	now = now.Add(10 * time.Minute)
-	res, reset, err := s.LoginDemo(ctx)
-	if err != nil || reset || !res.User.IsDemo || store.resetCalls != 1 {
-		t.Fatalf("expected no reset within idle window: reset=%v calls=%d err=%v", reset, store.resetCalls, err)
+	if _, err := s.Login(ctx, "any", "test"); !errors.Is(err, domainaccount.ErrDemoForbidden) {
+		t.Fatal(err)
 	}
-
-	// Activity refreshes idle deadline.
-	now = now.Add(10 * time.Minute)
-	s.TouchDemoActivity(42)
-	now = now.Add(10 * time.Minute)
-	_, reset, err = s.LoginDemo(ctx)
-	if err != nil || reset || store.resetCalls != 1 {
-		t.Fatalf("expected touch to prevent reset: reset=%v calls=%d err=%v", reset, store.resetCalls, err)
+	if err := s.ScheduledResetDemo(ctx, time.Now()); err != nil {
+		t.Fatal(err)
 	}
-
-	// Past idle window: auto-resets.
-	now = now.Add(15 * time.Minute)
-	_, reset, err = s.LoginDemo(ctx)
-	if err != nil || !reset || store.resetCalls != 2 {
-		t.Fatalf("expected reset after idle timeout: reset=%v calls=%d err=%v", reset, store.resetCalls, err)
+	store.user.DemoSessionVersion++
+	result, reset, err := s.LoginDemo(ctx)
+	if err != nil || reset || result.User.DemoSessionVersion != 4 || store.resetCalls != 2 {
+		t.Fatal(result, reset, err)
 	}
-
-	// Non-demo user cannot call ResetDemo; demo user can.
-	if err := s.ResetDemo(ctx, 99); !errors.Is(err, domainaccount.ErrDemoForbidden) {
-		t.Fatalf("expected ErrDemoForbidden for non-demo user, got %v", err)
-	}
-	if err := s.ResetDemo(ctx, 42); err != nil || store.resetCalls != 3 {
-		t.Fatalf("expected manual reset to succeed, err=%v calls=%d", err, store.resetCalls)
+	if valid, err := s.ValidateDemoSession(ctx, 42, true, 3); err != nil || valid {
+		t.Fatal(valid, err)
 	}
 }

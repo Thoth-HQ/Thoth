@@ -87,13 +87,14 @@ func TestMiddleware(t *testing.T) {
 }
 
 func TestAuthWithRateLimit(t *testing.T) {
-	manager := infrasecurity.NewJWTManager(rand.Text(), time.Hour)
+	secret := rand.Text()
+	manager := infrasecurity.NewJWTManager(secret, time.Hour)
 	token, err := manager.Issue(domainaccount.User{ID: 7, Role: "user"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := inframetrics.New()
-	handler := AuthWithRateLimit(manager, NewRateLimiter(), 2, m)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := AuthWithRateLimit(manager, NewRateLimiter(), 2, m, true)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	call := func(auth string) *httptest.ResponseRecorder {
@@ -105,6 +106,15 @@ func TestAuthWithRateLimit(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec
+	}
+	legacy, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 7, "role": "user", "is_demo": true, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if rec := call("Bearer " + legacy); rec.Code != http.StatusUnauthorized || rec.Body.String() != `{"error":"demo_session_reset"}` {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
 	}
 	for range 2 {
 		if rec := call("Bearer invalid"); rec.Code != http.StatusUnauthorized {

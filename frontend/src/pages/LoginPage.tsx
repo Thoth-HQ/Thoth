@@ -19,7 +19,7 @@ function message(error: unknown) {
 
 export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }) {
   const [allowed, setAllowed] = useState(false)
-  const [demoEnabled, setDemoEnabled] = useState(false)
+  const [demoEnabled, setDemoEnabled] = useState<boolean>()
   const [joining, setJoining] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -82,7 +82,14 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
           <img src="/icons/thoth-mark.svg" alt="" aria-hidden="true" className="size-12 shrink-0" />
           Thoth
         </h1>
-        <form className="frost flex w-full max-w-sm flex-col gap-4 rounded-lg p-5" onSubmit={submit} aria-busy={busy}>
+        {demoEnabled && <>
+          <button type="button" disabled={busy} onClick={enterDemo}
+            className="min-h-12 w-full max-w-sm rounded-sm bg-[var(--action-primary)] font-semibold text-white disabled:opacity-70">
+            Try Demo
+          </button>
+          {error && <p role="alert" className="font-medium text-[var(--accent-danger)]">{error}</p>}
+        </>}
+        {demoEnabled === false && <form className="frost flex w-full max-w-sm flex-col gap-4 rounded-lg p-5" onSubmit={submit} aria-busy={busy}>
           <div>
             <label htmlFor="email">Email</label>
             <input id="email" name="email" className={inputStyle} type="email" autoComplete="email" required />
@@ -100,17 +107,11 @@ export function LoginPage({ onLogin }: { onLogin: (result: AuthResult) => void }
           <button type="submit" disabled={busy} className="min-h-12 rounded-sm bg-[var(--action-primary)] font-semibold text-white disabled:opacity-70">
             {joining ? 'Create account' : 'Sign in'}
           </button>
-          {demoEnabled && !joining && (
-            <button type="button" disabled={busy} onClick={enterDemo}
-              className="min-h-12 rounded-sm border border-black/15 bg-[var(--surface-glass-strong)] font-semibold text-[var(--ink)] disabled:opacity-70">
-              Try Demo
-            </button>
-          )}
           {allowed && <button type="button" className="disabled:opacity-50" disabled={busy} onClick={() => {
             setJoining(!joining)
             setError('')
           }}>{joining ? 'Back to sign in' : 'Create an account'}</button>}
-        </form>
+        </form>}
       </div>
     </main>
   )

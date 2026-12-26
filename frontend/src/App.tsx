@@ -1,7 +1,8 @@
-import { pruneExpiredCaptures } from './session/captureStore'
-import { useEffect, useState } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { clearToken, getToken, onUnauthorized, setToken } from './api/client'
+import { DemoModeProvider } from './session/demoMode'
+import { clearUserCaptures, pruneExpiredCaptures } from './session/captureStore'
+import { useEffect, useRef, useState } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { clearToken, getToken, loginDemo, onUnauthorized, setToken } from './api/client'
 import { audioPlayer } from './audio/player'
 import { AppShell } from './components/AppShell'
 import { FEATURE_MODULES } from './features/registry'
@@ -9,7 +10,7 @@ import { LoginPage } from './pages/LoginPage'
 import { setCacheUser } from './session/cache'
 import { clearLearnCheckpoint } from './session/learnCheckpoint'
 import { clearUserPackData } from './session/packStore'
-import { setPreferencesUser } from './session/preferences'
+import { clearUserPreferences, setPreferencesUser } from './session/preferences'
 import type { AuthResult, User } from './types/api'
 
 const userKey = 'thoth.user'
@@ -53,6 +54,9 @@ function LegacyStatsRedirect() {
 }
 
 export default function App() {
+  const navigate = useNavigate()
+  const [sessionEpoch, setSessionEpoch] = useState(0)
+  const demoReentryInFlight = useRef(false)
   const [user, setUser] = useState(restoreSession)
   useEffect(() => { void pruneExpiredCaptures().catch(() => {}) }, [user?.id])
 
@@ -65,20 +69,41 @@ export default function App() {
     setUser(user)
   }
 
-  function signOut() {
-    const prevUserId = user?.id ?? null
+  function clearSession() {
     audioPlayer.stop()
     clearLearnCheckpoint()
     clearToken()
     saveUser(null)
     setCacheUser(null)
     setPreferencesUser(null)
+  }
+
+  function signOut() {
+    const prevUserId = user?.id ?? null
+    clearSession()
     setUser(null)
-    if (prevUserId !== null) void clearUserPackData(prevUserId)
+    if (prevUserId !== null) void clearUserPackData(prevUserId).catch(() => {})
   }
 
   useEffect(() => {
-    const unsubscribe = onUnauthorized(signOut)
+    const unsubscribe = onUnauthorized(async reason => {
+      if (demoReentryInFlight.current) return
+      if (reason !== 'demo_session_reset' || !user?.is_demo) return signOut()
+      demoReentryInFlight.current = true
+      try {
+        clearSession()
+        clearUserPreferences(user.id)
+        await Promise.allSettled([clearUserPackData(user.id), clearUserCaptures(user.id)])
+        const fresh = await loginDemo()
+        signIn(fresh)
+        setSessionEpoch(epoch => epoch + 1)
+        navigate('/', { replace: true })
+      } catch {
+        signOut()
+      } finally {
+        demoReentryInFlight.current = false
+      }
+    })
     function syncSession(event: StorageEvent) {
       if (event.key && event.key !== userKey && event.key !== 'thoth.token') return
       audioPlayer.stop()
@@ -91,19 +116,21 @@ export default function App() {
       unsubscribe()
       window.removeEventListener('storage', syncSession)
     }
-  }, [user?.id])
+  }, [user, navigate])
 
   return (
-    <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onLogin={signIn} />} />
-      <Route element={user ? <AppShell key={user.id} /> : <Navigate to="/login" replace />}>
-        {FEATURE_MODULES.map(({ id, routePath, Page }) => Page && (
-          <Route key={id} path={routePath} element={user && <Page user={user} userId={user.id} onLogout={signOut} />} />
-        ))}
-        <Route path="/decks" element={<LegacyDecksRedirect />} />
-        <Route path="/stats" element={<LegacyStatsRedirect />} />
-      </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <DemoModeProvider value={Boolean(user?.is_demo)}>
+      <Routes>
+        <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onLogin={signIn} />} />
+        <Route element={user ? <AppShell key={`${user.id}:${sessionEpoch}`} /> : <Navigate to="/login" replace />}>
+          {FEATURE_MODULES.map(({ id, routePath, Page }) => Page && (
+            <Route key={id} path={routePath} element={user && <Page user={user} userId={user.id} onLogout={signOut} />} />
+          ))}
+          <Route path="/decks" element={<LegacyDecksRedirect />} />
+          <Route path="/stats" element={<LegacyStatsRedirect />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </DemoModeProvider>
   )
 }

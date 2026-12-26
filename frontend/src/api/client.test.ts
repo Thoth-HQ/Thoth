@@ -52,7 +52,6 @@ const routes: [string, string, () => Promise<unknown>, object?][] = [
   ['POST', '/auth/login', () => client.login('a', 'b'), { email: 'a', password: 'b' }],
   ['POST', '/auth/register', () => client.register('a', 'b', 'c'), { email: 'a', password: 'b', display_name: 'c' }],
   ['POST', '/auth/demo', client.loginDemo],
-  ['POST', '/demo/reset', client.resetDemo, {}],
   ['GET', '/home', client.getHome],
   ['GET', '/preferences', client.getPreferences],
   ['PATCH', '/preferences', () => client.updatePreferencesApi({
@@ -183,6 +182,16 @@ it.each(['replacement', 'session'])('ignores a stale 401 after setting the token
   await expect(pending).rejects.toMatchObject({ status: 401 })
   expect(client.getToken()).toBe(token)
   expect(listener).not.toHaveBeenCalled()
+  unsubscribe()
+})
+
+it('reports a reset once for concurrent stale requests', async () => {
+  const listener = vi.fn()
+  const unsubscribe = client.onUnauthorized(listener)
+  fetchMock.mockImplementation(async () => Response.json({ error: 'demo_session_reset' }, { status: 401 }))
+  await Promise.allSettled([client.getDecks(), client.getHome()])
+  expect(listener).toHaveBeenCalledExactlyOnceWith('demo_session_reset')
+  expect(client.getToken()).toBeNull()
   unsubscribe()
 })
 

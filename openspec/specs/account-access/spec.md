@@ -4,18 +4,16 @@
 
 Defines user authentication, registration gating, JWT-based multi-user isolation, per-IP and per-email rate limiting, and the passwordless Demo sandbox lifecycle.
 
-> **As-Is Baseline (`b6db191`)**: Describes currently implemented behavior. Scheduled Phase 5 changes (isolating official Demo into a standalone instance/database with a persistent demo flag, hourly reset with session invalidation, removing visitor reset, and adding `thoth-server admin demo reset`) will be introduced via dedicated OpenSpec Changes.
-
 ## Requirements
 
 ### Requirement: Service health and public auth capability discovery
 
-The system SHALL expose an unauthenticated health endpoint (`GET /api/health`) that reports service health, database connectivity, and whether self-registration and Demo login are enabled.
+The system SHALL expose an unauthenticated health endpoint (`GET /api/health`) that reports service health, database connectivity, and whether self-registration and standalone Demo mode are enabled.
 
 #### Scenario: Health check returns service capabilities
 
 - **WHEN** a client requests `GET /api/health`
-- **THEN** the system returns HTTP `200` with `{status, db, allow_registration, demo_enabled}` without requiring authentication
+- **THEN** the system returns HTTP `200` with `{status, db, allow_registration, demo_enabled}` without requiring authentication, where `demo_enabled` is `true` only when `DEMO_MODE=true`
 
 ### Requirement: Email and password authentication with rate limiting
 
@@ -69,35 +67,68 @@ Every authenticated HTTP endpoint SHALL require a valid `Authorization: Bearer <
 - **WHEN** a client requests any `/api/*` endpoint through the reverse proxy or PWA
 - **THEN** responses are served with `Cache-Control: no-store` and `NetworkOnly` semantics to prevent cross-account cache leakage
 
-### Requirement: Passwordless Demo sandbox access and abuse guards
+### Requirement: Standalone Demo configuration and startup isolation
 
-When `DEMO_USER_EMAIL` is configured (distinct from `SEED_ADMIN_EMAIL`), the system SHALL allow passwordless login via `POST /api/auth/demo` (30 req/min/IP), returning `{token, user, reset}` with `user.is_demo = true`. Password login (`POST /api/auth/login`) MUST be rejected for the Demo email, Demo sessions MUST block cloud Vision enhancement and uncached online TTS, and Demo seeding MUST NOT create mistake or weak-word records.
+Demo mode SHALL be disabled unless `DEMO_MODE=true`. When `DEMO_MODE=false`, non-empty `DEMO_USER_EMAIL` MUST fail startup. When `DEMO_MODE=true`, `ALLOW_REGISTRATION=true`, `SEED_ADMIN_*`, or any existing `is_demo = false` user MUST fail startup without modifying accounts.
 
-#### Scenario: Password login blocked for Demo email
+#### Scenario: Non-demo instance rejects Demo configuration
 
-- **WHEN** a client attempts `POST /api/auth/login` using the configured `DEMO_USER_EMAIL`
+- **WHEN** `DEMO_MODE` is `false` (default) and `DEMO_USER_EMAIL` is non-empty
+- **THEN** server startup fails and standard instances started without `DEMO_USER_EMAIL` report `demo_enabled: false`
+
+#### Scenario: Standalone Demo refuses startup with non-demo users or conflicting settings
+
+- **WHEN** `DEMO_MODE` is `true` and `ALLOW_REGISTRATION=true`, `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` are set, or any `users` row has `is_demo = false`
+- **THEN** server startup fails without modifying existing accounts
+
+### Requirement: Passwordless Demo login and abuse guards
+
+When `DEMO_MODE=true`, the system SHALL allow passwordless login solely via `POST /api/auth/demo` (30 req/min/IP), returning `{token, user, reset}` with `user.is_demo = true` and a versioned JWT, and SHALL reject `POST /api/auth/login` with HTTP `403`. Demo UI MUST omit email/password forms. Demo sessions MUST block uploads, cloud Vision, uncached TTS, and persistent free-text or private-deck writes.
+
+#### Scenario: Password login blocked in standalone Demo mode
+
+- **WHEN** `DEMO_MODE` is `true` and a client calls `POST /api/auth/login`
 - **THEN** the system rejects the request with HTTP `403 Forbidden`
 
-#### Scenario: Demo login auto-resets after idle timeout
+#### Scenario: Demo login issues a versioned Demo session without idle reset
 
-- **WHEN** a client calls `POST /api/auth/demo` and the Demo account has no progress or has been idle for at least `DEMO_RESET_IDLE_MINUTES` (default 15, range 1–1440)
-- **THEN** the system resets the Demo user's owned records to the seeded baseline (100-word Dutch Essentials progress, logs, and check-ins, with no mistakes or weak-word state) in a single atomic transaction and returns `reset: true`
+- **WHEN** `DEMO_MODE` is `true` and a client calls `POST /api/auth/demo`
+- **THEN** the system returns HTTP `200` with `{token, user, reset}` containing `user.is_demo = true` and a JWT carrying `is_demo: true` and the current `demo_session_version` without resetting on idle timeout
 
-#### Scenario: Demo session blocks uploads and paid external APIs
+#### Scenario: Demo session blocks uploads, paid APIs, and persistent free-text writes
 
-- **WHEN** an authenticated Demo user calls `POST /api/captures/enhance`
-- **THEN** the system returns HTTP `403 Forbidden`
+- **WHEN** an authenticated Demo user calls `POST /api/captures/enhance`, `PUT /api/words/{id}/note`, `POST /api/decks`, `DELETE /api/decks/{id}`, `POST /api/decks/{id}/words`, `DELETE /api/decks/{id}/words/{word_id}`, `POST /api/sentences`, or `DELETE /api/sentences/{id}`
+- **THEN** the system returns HTTP `403 Forbidden` with `{"error":"Unavailable in demo mode"}`
 
-### Requirement: Manual Demo reset restricted to Demo sessions
+### Requirement: Hourly scheduled Demo reset and session invalidation
 
-The system SHALL expose `POST /api/demo/reset` (rate-limited to 10 requests/minute per user) exclusively for the active Demo account to atomically wipe only the Demo user's owned records and restore seeded demo state.
+In `DEMO_MODE=true`, the server SHALL reset the single `is_demo = true` account at every top-of-the-hour (`:00:00`) boundary in one atomic transaction that increments `demo_session_version` and `learn_session_version`, wipes Demo-owned rows, and reseeds golden baseline state with no mistakes or weak words. Stale Demo JWTs MUST return HTTP `401` (`{"error":"demo_session_reset"}`) without consuming `auth_fail_ip` rate limits.
 
-#### Scenario: Non-demo user cannot trigger Demo reset
+#### Scenario: Hourly reset invalidates active Demo sessions
 
-- **WHEN** a standard or admin user calls `POST /api/demo/reset`
-- **THEN** the system returns HTTP `403 Forbidden`
+- **WHEN** the scheduled `:00:00` reset completes and a client sends a request with a previously issued Demo JWT
+- **THEN** the server rejects the request with HTTP `401` and `{"error":"demo_session_reset"}`
 
-#### Scenario: Demo user triggers manual reset
+#### Scenario: Frontend clears local state and auto re-enters Home after reset
 
-- **WHEN** an authenticated Demo user calls `POST /api/demo/reset`
-- **THEN** the system resets only the Demo user's owned tables in one transaction and returns HTTP `200` with `{reset: true}`
+- **WHEN** an active Demo client receives HTTP `401` with `{"error":"demo_session_reset"}`
+- **THEN** the client stops audio, clears local Demo caches (packs, captures, checkpoints, preferences, extras), calls `POST /api/auth/demo` once, remounts app state, and navigates to `/`
+
+#### Scenario: Demo JWT rejected on non-demo instance
+
+- **WHEN** a token carrying `is_demo: true` is sent to an instance running with `DEMO_MODE=false`
+- **THEN** the server rejects the request with HTTP `401 Unauthorized` without querying the database
+
+### Requirement: Emergency Demo reset Admin CLI
+
+The system SHALL provide `thoth-server admin demo reset [--json]` to invoke the same atomic `ResetDemo` transaction for emergency recovery. The command MUST succeed only when `DEMO_MODE=true`, zero non-demo users exist, and a single `is_demo = true` user exists; otherwise it MUST exit non-zero without mutating any data.
+
+#### Scenario: Admin CLI resets standalone Demo and invalidates live tokens
+
+- **WHEN** an operator runs `thoth-server admin demo reset --json` against a `DEMO_MODE=true` database
+- **THEN** the command resets Demo data, increments `demo_session_version`, prints `{reset: true, user_id, session_version}`, exits `0`, and immediately causes active server JWTs from the prior version to fail with `401 {"error":"demo_session_reset"}`
+
+#### Scenario: Admin CLI refuses non-demo instances
+
+- **WHEN** an operator runs `thoth-server admin demo reset` with `DEMO_MODE=false` or when any non-demo user exists
+- **THEN** the command exits non-zero and leaves the database unchanged

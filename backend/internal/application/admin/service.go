@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"thoth/backend/internal/domain/account"
 )
@@ -61,6 +62,7 @@ type PasswordHasher interface {
 }
 
 type Service struct {
+	demo     domainaccount.DemoResetter
 	users    domainaccount.AdminRepository
 	hasher   PasswordHasher
 	store    Store
@@ -69,6 +71,33 @@ type Service struct {
 
 func New(users domainaccount.AdminRepository, hasher PasswordHasher, store Store, verifier PackVerifier) *Service {
 	return &Service{users: users, hasher: hasher, store: store, verifier: verifier}
+}
+
+func (s *Service) WithDemo(store domainaccount.DemoResetter) *Service {
+	s.demo = store
+	return s
+}
+
+func (s *Service) DemoReset(ctx context.Context) (int64, int32, error) {
+	if s.demo == nil {
+		return 0, 0, domainaccount.ErrDemoDisabled
+	}
+	count, err := s.demo.CountNonDemoUsers(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if count != 0 {
+		return 0, 0, domainaccount.ErrDemoIsolation
+	}
+	user, err := s.demo.FindDemoUser(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !user.IsDemo {
+		return 0, 0, domainaccount.ErrNotFound
+	}
+	version, err := s.demo.ResetDemo(ctx, user.ID, time.Now().UTC())
+	return user.ID, version, err
 }
 
 func (s *Service) hash(ctx context.Context, email, password string) (string, error) {
@@ -82,6 +111,9 @@ func (s *Service) hash(ctx context.Context, email, password string) (string, err
 }
 
 func (s *Service) CreateUser(ctx context.Context, email, password, name, role string) (domainaccount.User, error) {
+	if s.demo != nil {
+		return domainaccount.User{}, domainaccount.ErrDemoForbidden
+	}
 	if err := domainaccount.ValidateRole(role); err != nil {
 		return domainaccount.User{}, err
 	}

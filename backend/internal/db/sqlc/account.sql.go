@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+const bumpDemoSessionAndLearnVersion = `-- name: BumpDemoSessionAndLearnVersion :one
+UPDATE users SET learn_session_version = learn_session_version + 1,
+                 demo_session_version = demo_session_version + 1
+WHERE id = $1 AND is_demo = TRUE RETURNING demo_session_version
+`
+
+func (q *Queries) BumpDemoSessionAndLearnVersion(ctx context.Context, id int64) (int32, error) {
+	row := q.db.QueryRow(ctx, bumpDemoSessionAndLearnVersion, id)
+	var demo_session_version int32
+	err := row.Scan(&demo_session_version)
+	return demo_session_version, err
+}
+
 const bumpLearnSessionVersion = `-- name: BumpLearnSessionVersion :exec
 UPDATE users SET learn_session_version = learn_session_version + 1 WHERE id = $1
 `
@@ -17,6 +30,17 @@ UPDATE users SET learn_session_version = learn_session_version + 1 WHERE id = $1
 func (q *Queries) BumpLearnSessionVersion(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, bumpLearnSessionVersion, id)
 	return err
+}
+
+const countNonDemoUsers = `-- name: CountNonDemoUsers :one
+SELECT count(*) FROM users WHERE is_demo = FALSE
+`
+
+func (q *Queries) CountNonDemoUsers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countNonDemoUsers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createUser = `-- name: CreateUser :one
@@ -91,23 +115,6 @@ func (q *Queries) CreateUserWithRole(ctx context.Context, arg CreateUserWithRole
 	return i, err
 }
 
-const ensureDemoUser = `-- name: EnsureDemoUser :exec
-INSERT INTO users (email, password_hash, display_name, role)
-VALUES ($1, $2, $3, 'user')
-ON CONFLICT (email) DO NOTHING
-`
-
-type EnsureDemoUserParams struct {
-	Email        string
-	PasswordHash string
-	DisplayName  string
-}
-
-func (q *Queries) EnsureDemoUser(ctx context.Context, arg EnsureDemoUserParams) error {
-	_, err := q.db.Exec(ctx, ensureDemoUser, arg.Email, arg.PasswordHash, arg.DisplayName)
-	return err
-}
-
 const ensureSeedAdmin = `-- name: EnsureSeedAdmin :exec
 INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, 'Admin', 'admin')
@@ -124,19 +131,51 @@ func (q *Queries) EnsureSeedAdmin(ctx context.Context, arg EnsureSeedAdminParams
 	return err
 }
 
+const findDemoUser = `-- name: FindDemoUser :one
+SELECT id, email, display_name, role, created_at, is_demo, demo_session_version
+FROM users WHERE is_demo = TRUE
+`
+
+type FindDemoUserRow struct {
+	ID                 int64
+	Email              string
+	DisplayName        string
+	Role               string
+	CreatedAt          time.Time
+	IsDemo             bool
+	DemoSessionVersion int32
+}
+
+func (q *Queries) FindDemoUser(ctx context.Context) (FindDemoUserRow, error) {
+	row := q.db.QueryRow(ctx, findDemoUser)
+	var i FindDemoUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Role,
+		&i.CreatedAt,
+		&i.IsDemo,
+		&i.DemoSessionVersion,
+	)
+	return i, err
+}
+
 const findUserByEmail = `-- name: FindUserByEmail :one
-SELECT id, email, password_hash, display_name, role, created_at
+SELECT id, email, password_hash, display_name, role, created_at, is_demo, demo_session_version
 FROM users
 WHERE email = $1
 `
 
 type FindUserByEmailRow struct {
-	ID           int64
-	Email        string
-	PasswordHash string
-	DisplayName  string
-	Role         string
-	CreatedAt    time.Time
+	ID                 int64
+	Email              string
+	PasswordHash       string
+	DisplayName        string
+	Role               string
+	CreatedAt          time.Time
+	IsDemo             bool
+	DemoSessionVersion int32
 }
 
 func (q *Queries) FindUserByEmail(ctx context.Context, email string) (FindUserByEmailRow, error) {
@@ -149,8 +188,37 @@ func (q *Queries) FindUserByEmail(ctx context.Context, email string) (FindUserBy
 		&i.DisplayName,
 		&i.Role,
 		&i.CreatedAt,
+		&i.IsDemo,
+		&i.DemoSessionVersion,
 	)
 	return i, err
+}
+
+const getDemoSessionVersion = `-- name: GetDemoSessionVersion :one
+SELECT demo_session_version FROM users WHERE id = $1 AND is_demo = TRUE
+`
+
+func (q *Queries) GetDemoSessionVersion(ctx context.Context, id int64) (int32, error) {
+	row := q.db.QueryRow(ctx, getDemoSessionVersion, id)
+	var demo_session_version int32
+	err := row.Scan(&demo_session_version)
+	return demo_session_version, err
+}
+
+const insertDemoUser = `-- name: InsertDemoUser :exec
+INSERT INTO users (email, password_hash, display_name, role, is_demo)
+VALUES ($1, $2, $3, 'user', TRUE)
+`
+
+type InsertDemoUserParams struct {
+	Email        string
+	PasswordHash string
+	DisplayName  string
+}
+
+func (q *Queries) InsertDemoUser(ctx context.Context, arg InsertDemoUserParams) error {
+	_, err := q.db.Exec(ctx, insertDemoUser, arg.Email, arg.PasswordHash, arg.DisplayName)
+	return err
 }
 
 const listUsersSummary = `-- name: ListUsersSummary :many
@@ -197,8 +265,17 @@ func (q *Queries) ListUsersSummary(ctx context.Context) ([]ListUsersSummaryRow, 
 	return items, nil
 }
 
+const updateDemoEmail = `-- name: UpdateDemoEmail :exec
+UPDATE users SET email = $1 WHERE is_demo = TRUE AND email <> $1
+`
+
+func (q *Queries) UpdateDemoEmail(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, updateDemoEmail, email)
+	return err
+}
+
 const updateUserPasswordByEmail = `-- name: UpdateUserPasswordByEmail :one
-UPDATE users SET password_hash = $2 WHERE email = $1
+UPDATE users SET password_hash = $2 WHERE email = $1 AND is_demo = FALSE
 RETURNING id, email, display_name, role, created_at
 `
 

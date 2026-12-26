@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { addDeckWord, getDecks } from '../api/client'
+import { addDeckWord, getDecks, writeError } from '../api/client'
 import { invalidateStudyCache } from '../session/cache'
 import { evictPrivateDeckPack } from '../session/packStore'
 import type { Word } from '../types/api'
@@ -24,7 +24,7 @@ function Dialog({ word, userId, onClose }: Props) {
   const { data, failed, retry } = useLoad(getDecks)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [addedIds, setAddedIds] = useState<number[]>([])
-  const [error, setError] = useState(false)
+  const [error, setError] = useState('')
 
   const close = useCallback(() => {
     if (closed.current) return
@@ -60,14 +60,14 @@ function Dialog({ word, userId, onClose }: Props) {
   async function add(deckId: number) {
     if (busyId !== null) return
     setBusyId(deckId)
-    setError(false)
+    setError('')
     try {
       await addDeckWord(deckId, word.id)
       if (userId !== undefined) await evictPrivateDeckPack(userId, deckId)
       invalidateStudyCache()
       setAddedIds(current => current.includes(deckId) ? current : [...current, deckId])
-    } catch {
-      setError(true)
+    } catch (reason) {
+      setError(writeError(reason, 'Could not add word. Try again.'))
     } finally {
       setBusyId(null)
     }
@@ -93,7 +93,7 @@ function Dialog({ word, userId, onClose }: Props) {
             <Icon name="close" />
           </button>
         </header>
-        {error && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not add word. Try again.</p>}
+        {error && <p role="alert" className="text-sm text-[var(--accent-danger)]">{error}</p>}
         {addedIds.length > 0 && <p role="status" className="text-sm font-medium text-[var(--accent-teal-ink)]">Added</p>}
         {!data ? (
           <LoadState failed={failed} retry={retry} />

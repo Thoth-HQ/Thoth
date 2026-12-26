@@ -19,7 +19,6 @@ func exercise(m *Metrics) {
 	m.IncRateLimited("auth_fail_ip")
 	m.IncRateLimited("demo_ip")
 	m.IncAPIRateLimited("user_export")
-	m.IncAPIRateLimited("demo_reset")
 	m.IncStudyEvent("learn_graduate")
 	m.IncStudyReplay("review_submit")
 	m.ObserveUpstream("vision", "ok", 250*time.Millisecond)
@@ -66,7 +65,6 @@ func TestExposition(t *testing.T) {
 		`thoth_auth_rate_limited_total{scope="auth_fail_ip"} 1`,
 		`thoth_auth_rate_limited_total{scope="demo_ip"} 1`,
 		`thoth_api_rate_limited_total{scope="user_export"} 1`,
-		`thoth_api_rate_limited_total{scope="demo_reset"} 1`,
 		`thoth_auth_login_total{outcome="invalid"} 1`,
 		`thoth_study_events_total{event="learn_graduate"} 1`,
 		`thoth_study_replays_total{event="review_submit"} 1`,
@@ -83,7 +81,7 @@ func TestExposition(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]int{
-		"thoth_auth_rate_limited_total": 5, "thoth_api_rate_limited_total": 4,
+		"thoth_auth_rate_limited_total": 5, "thoth_api_rate_limited_total": 3,
 		"thoth_upstream_requests_total": 12, "thoth_upstream_duration_seconds_count": 2,
 		"thoth_study_events_total": 3, "thoth_study_replays_total": 3,
 	} {

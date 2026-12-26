@@ -1,3 +1,4 @@
+import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ApiError, addDeckWord, createDeck, enhanceCaptureImage, getDecks,
@@ -54,6 +55,7 @@ export function NewCaptureSheet({ userId, file, capabilities, onCreated, onClose
 }
 
 function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps) {
+  const isDemo = useIsDemo()
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
@@ -134,7 +136,7 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
     }
   }, [file])
 
-  const canEnhance = Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
+  const canEnhance = !isDemo && Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
 
   async function save(enhance: boolean) {
     if (!compressed || saving) return
@@ -244,6 +246,7 @@ export function CaptureDetailSheet({ capture, capabilities, userId, onUpdated, o
 }
 
 function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onClose }: DetailProps) {
+  const isDemo = useIsDemo()
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
   const closed = useRef(false)
@@ -304,7 +307,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
     () => (decks.data?.decks ?? []).filter(d => d.is_public === false && d.slug !== `user-${userId}-captured` && d.name !== 'Captured'),
     [decks.data, userId],
   )
-  const canEnhance = !capture.enhanced && Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
+  const canEnhance = !isDemo && !capture.enhanced && Boolean(capabilities?.vision_enabled && capabilities.remaining_today > 0)
   const dateLabel = formatShortDate(new Date(capture.createdAt).toISOString())
   const newCount = capture.words.filter(w => w.in_words && w.status === 'new' && w.added_deck_id === null).length
 
@@ -574,7 +577,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                     const showInflection = word.surface_form && word.surface_form.toLowerCase() !== word.lemma.toLowerCase()
                     return (
                       <li key={word.lemma} className={'flex items-center gap-2 py-1 ' + (dimmed ? 'opacity-60' : '')}>
-                        {curatedId !== null ? (
+                        {isDemo ? null : curatedId !== null ? (
                           <button type="button" role="checkbox" aria-checked={checked}
                             aria-label={'Select ' + word.lemma}
                             disabled={busy || alreadyAdded}
@@ -630,7 +633,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
             {status && <p role="status" className="text-sm font-medium text-[var(--accent-teal-ink)]">{status}</p>}
           </div>
 
-          <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          {!isDemo && <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             <select aria-label="Target deck" value={targetDeckId} disabled={busy}
               onChange={event => setTargetDeckId(event.target.value)}
               className="min-h-12 max-w-[44%] rounded-md border border-black/10 bg-white px-3 text-sm font-semibold text-[var(--ink)]">
@@ -645,7 +648,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                 ? `Add ${selectedIds.length} ${selectedIds.length === 1 ? 'word' : 'words'}`
                 : 'Select words'}
             </button>
-          </footer>
+          </footer>}
         </section>
       </dialog>
       {lookupToken && <LookupSheet token={lookupToken} userId={userId} onClose={() => setLookupToken('')} />}

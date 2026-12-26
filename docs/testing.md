@@ -54,9 +54,14 @@ Run verification through the root [Makefile](../Makefile):
 - Persistence tests exercise `learn_session_version` across deck switches and Demo resets, membership checks, concurrent `schedule_version` conflicts, favorite toggles and acceptance across midnight. Domain tests cover the 23- and 25-hour days in `Europe/Amsterdam`.
 - `make test-frontend` covers versioned checkpoints, compact queue hydration, updated `Again` versions, conflict refresh and sparse choice pools. `make e2e` verifies keyed requests and rejection of a stale Learn session after a round trip between decks.
 
+### Standalone Demo regression coverage
+
+- PostgreSQL tests verify migration `013`, account isolation, password reset protection, atomic reseeding and both session versions. Router tests exercise stale tokens beyond the failed-auth limit, cached-only speech and blocked writes. Server tests use `testing/synctest` for hourly boundaries, transient failure and shutdown.
+- `make e2e` starts the standard backend and preview on ports 18080 and 4173 and the standalone Demo on 18081 and 4174. The test database role must be able to create a disposable database. The harness drops it on exit. Use a PostgreSQL URL and either `psql` or Python with `psycopg`.
+- Playwright verifies passwordless entry, seeded progress, hidden controls and API restrictions. It runs `thoth-server admin demo reset --json` in a separate process and checks that a stale request triggers one new login and returns to Home. Vitest covers failed re-entry and concurrent unauthorized responses.
+
 ## 3. Known Coverage Gaps
 
 1. **Offline & PWA Browser E2E**: `packStore` and `localStudy` are unit-tested in jsdom, but Playwright does not yet test offline network transitions, Service Worker isolation, or cross-account logout cache cleanup.
 2. **iOS Safari Standalone Verification**: Playwright runs Chromium; real iOS Safari standalone viewport (`100dvh`), audio unlock, native Dutch `SpeechSynthesis` voice quality, and storage eviction require manual device testing.
 3. **Offline Python ETL**: `scripts/import_anki.py`, `enrich_words.py`, `build_dict.py`, `generate_tts.py`, and `sync_public.sh` have no automated unit/fixture tests, and CI does not yet run `test_build_packs.py` or `test_import_corpus.py`.
-4. **Remaining Phase 5 Regression Priority**: When implementing standalone Demo mode, add targeted tests for persistent demo identity, hourly scheduled reset, session invalidation, and `thoth-server admin demo reset`.
