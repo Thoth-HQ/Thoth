@@ -181,7 +181,7 @@ async function warmPack(count = 5) {
   const pack = { deck_id: 8, content_version: 1, words, word_ids: words.map(w => w.id) }
   request.mockImplementation(async url => {
     switch (url) {
-      case '/api/home': return Response.json({ active_deck: deck, today_learned: 0, learn_remaining: 2, preferences })
+      case '/api/home': return Response.json({ active_deck: deck, session_version: 6, today_learned: 0, learn_remaining: 2, preferences })
       case '/api/notes?after_id=0&limit=100': return Response.json({ items: [{ word_id: 1, note: 'note' }] })
       case '/api/sentences?after_id=0&limit=100': return Response.json({ items: [{ nl: 'Hoi!', id: 4 }] })
       case '/api/packs/manifest': return Response.json({ packs: [] })
@@ -192,7 +192,7 @@ async function warmPack(count = 5) {
         return Response.json({ items: [], next_seq: 5, has_more: false })
       case '/api/review/queue?deck_id=8':
       case '/api/review/queue?deck_id=8&limit=10':
-        return Response.json({ items: [{ word_id: 1, intervals: { good: { label: '2d' } } }] })
+        return Response.json({ items: [{ word_id: 1, schedule_version: 7, intervals: { good: { label: '2d' } } }] })
       case '/api/review/queue?limit=10':
       case '/api/review/queue': return Response.json({ items: [{ word_id: 99 }] })
       default: return Response.json({ items: [] })
@@ -275,6 +275,7 @@ it('serves a stable synchronous Learn read from synced progress without fetching
   const session = peekLearnSession()!
   expect(session.items.map(item => item.word.id)).toEqual([2, 3])
   expect(session.items[0].choices).toHaveLength(4)
+  expect(session).toMatchObject({ deck_id: 8, session_version: 6 })
   expect(await getLearnSessionCached()).toBe(session)
   invalidateStudyCache()
   await getHomeCached()
@@ -304,7 +305,7 @@ it('shares a compact Review queue and falls back to the full session only for mi
   const pending = getReviewSessionCached(8)
   expect(getReviewSessionCached(8)).toBe(pending)
   const session = await pending
-  expect(session.items[0]).toMatchObject({ word: { id: 1, status: 'learned' }, intervals: { good: { label: '2d' } } })
+  expect(session.items[0]).toMatchObject({ word: { id: 1, status: 'learned' }, schedule_version: 7, intervals: { good: { label: '2d' } } })
   expect(peekReviewSession(8)).toBe(session)
   await getReviewSessionCached()
   expect(requestedPaths()).toEqual(['/api/review/queue?deck_id=8', '/api/review/queue', '/api/review/session'])

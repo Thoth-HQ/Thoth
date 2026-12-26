@@ -77,7 +77,7 @@ export function buildLocalLearnSession(userId: number, home: HomeSummary): Learn
   if (!pack || (deck.content_version !== undefined && deck.content_version !== pack.content_version)) return null
 
   const result: LearnSessionResult = {
-    deck, hide_article_before_answer: deck.hide_article_before_answer,
+    deck, deck_id: deck.id, session_version: home.session_version, hide_article_before_answer: deck.hide_article_before_answer,
     daily_new_limit: deck.daily_new_limit ?? 20, today_learned: home.today_learned ?? 0, items: [],
   }
   const remaining = Math.max(0, Math.min(home.learn_remaining, result.daily_new_limit - result.today_learned))
@@ -103,10 +103,10 @@ export function buildLocalLearnSession(userId: number, home: HomeSummary): Learn
 
 export function hydrateReviewQueueLocally(userId: number, queue: ReviewQueueResult): ReviewSessionResult | null {
   const items: ReviewSessionResult['items'] = []
-  for (const { word_id, intervals } of queue.items) {
+  for (const { word_id, schedule_version, intervals } of queue.items) {
     const word = getCachedWord(userId, word_id)
     if (!word) return null
-    items.push({ word: hydrateWordWithProgress(word, getCachedProgress(userId, word_id)), intervals })
+    items.push({ word: hydrateWordWithProgress(word, getCachedProgress(userId, word_id)), schedule_version, intervals })
   }
   return { today_reviewed: queue.today_reviewed, items }
 }

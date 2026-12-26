@@ -71,12 +71,12 @@ func TestLocalDay(t *testing.T) {
 }
 
 func TestIdempotencyKey(t *testing.T) {
-	for _, key := range []string{"", "  key  ", "   ", strings.Repeat("é", 64)} {
+	for _, key := range []string{"  key  ", "a b~", strings.Repeat("!", 128)} {
 		if got, err := ValidateIdempotencyKey(key); err != nil || got != strings.TrimSpace(key) {
 			t.Fatalf("%q: %q, %v", key, got, err)
 		}
 	}
-	for _, key := range []string{strings.Repeat("a", 129), strings.Repeat("é", 65), "a\nb", "x\x00", "\xff", "\u007f"} {
+	for _, key := range []string{"", " ", "\tkey", "é", "key\n", strings.Repeat("a", 129), strings.Repeat("é", 65), "a\nb", "x\x00", "\xff", "\u007f"} {
 		if _, err := ValidateIdempotencyKey(key); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("%q: %v", key, err)
 		}

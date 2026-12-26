@@ -1,21 +1,21 @@
 # 0004: Atomic Study Writes and Idempotency
 
-- **Status**: `Reconstructed` (hardened contract confirmed 2026-12-25; scheduled for Phase 5 implementation)
+- **Status**: `Reconstructed`
 - **Date**: 2026-12-25
 
 ## Context
 
-Each Learn graduation or Review submission mutates multiple tables (`user_progress`, `review_logs`, `daily_checkins`) and enforces daily limits. Mobile networks frequently drop responses and retry requests, risking double-counted quotas or corrupted FSRS transitions.
+Each Learn graduation or Review submission mutates multiple tables (`user_progress`, `review_logs`, `daily_checkins`) and must preserve consistent counters and schedules. Mobile networks frequently drop responses and retry requests, risking double-counted quotas or corrupted FSRS transitions.
 
 - **Original historical comparison of alternative consistency models at MVP inception**: `Unknown / Pending Confirmation`.
 
 ## Decision
 
-1. **As-Is atomic transactions**: Every study write executes inside a single short PostgreSQL transaction in `internal/infra/persistence/study/progress.go` following a fixed lock order: optional `LockIdempotencyKey` → `LockUserDeckSettings` → `EnsureUserProgress` (`ON CONFLICT DO NOTHING`) → `LockUserProgress*` (`FOR UPDATE`) → `user_progress` → `review_logs` → `daily_checkins` → `study_operations`. Same key + same request hash replays the stored JSON response; differing payload returns `409 Conflict`.
-2. **Confirmed Phase 5 evolution (not yet implemented in `b6db191`)**:
-   - **Mandatory `Idempotency-Key`**: Require a single ASCII key (≤ 128 bytes) on Learn graduation, Review submit, and Sprint finish (`400` if missing/empty/duplicate/invalid); retire `capture_commit_operations` as capture history moves local.
-   - **Uniform 7-day TTL**: Periodically prune idempotency rows older than 7 days without touching durable FSRS cards, `review_logs`, or `daily_checkins`.
-   - **Schedule version & session checks**: After checking valid idempotent replay, reject stale multi-device Review submissions with `409 Conflict` using a schedule version token, and reject Learn graduations from invalidated pre-switch deck sessions.
+1. Require one `Idempotency-Key` on Learn graduation, Review submission and Sprint completion. Trim spaces and accept 1–128 printable ASCII bytes. Reject missing, duplicate, blank or invalid values with `400`.
+2. Serialize retries by user and key. Remove matching records older than 168 hours before replay lookup. Return a saved result before validating current state, even after a deck switch. Include version fields in the request hash and return `409` on a payload mismatch. Startup and hourly pruning affect only `study_operations` and `sprint_sessions`.
+3. Hold the user deck settings lock before locking progress. Validate Learn membership, `deck_id` and `users.learn_session_version`. Increment the session version on effective deck changes and Demo resets. This also invalidates a session after switching back to the original deck.
+4. Check `user_progress.schedule_version` under the row lock before Review scheduling. Increment it only when graduation or Review writes a schedule. Favorites update the sync cursor independently. A version mismatch returns `409` and rolls back the transaction.
+5. Compute the `Europe/Amsterdam` business day at lock acceptance. Commit scheduling, review log, daily check-in and replay response atomically. Sprint completion commits its replay record and duration together.
 
 ## Alternatives Considered
 
@@ -26,7 +26,7 @@ Each Learn graduation or Review submission mutates multiple tables (`user_progre
 
 ## Consequences
 
-- **Good**: Atomic rollback across progress, logs, and checkins; safe client retries; protection against multi-device state clobbering once Phase 5 lands.
+- **Good**: Atomic rollback across progress, logs, and checkins; safe client retries; protection against multi-device state clobbering through version checks.
 - **Bad**: Advisory and row locks serialize concurrent writes per user; stale multi-device review tabs must refresh after `409`; 7-day TTL does not cover long-term offline replay (which will need dedicated design if offline writes are added).
 - **Neutral**: Natural idempotent mutations (favorites, deck membership) do not require idempotency ledger tables.
 
@@ -36,4 +36,5 @@ Each Learn graduation or Review submission mutates multiple tables (`user_progre
 - [backend/internal/infra/persistence/study/progress.go](../../backend/internal/infra/persistence/study/progress.go)
 - [backend/internal/db/migrations/002_study_operations.sql](../../backend/internal/db/migrations/002_study_operations.sql)
 - [backend/internal/db/migrations/008_v01_hardening.sql](../../backend/internal/db/migrations/008_v01_hardening.sql)
+- [Migration 011](../../backend/internal/db/migrations/011_harden_study_writes.sql)
 - Commit `b66ab6d`

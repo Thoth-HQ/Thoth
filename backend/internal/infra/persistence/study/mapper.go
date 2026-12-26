@@ -13,7 +13,7 @@ import (
 
 func activeDeck(row sqlcdb.FindActiveDeckRow) domainstudy.ActiveDeck {
 	return domainstudy.ActiveDeck{
-		ID: row.ID, Slug: row.Slug, Name: row.Name, Series: row.Series, Level: row.Level,
+		SessionVersion: row.LearnSessionVersion, ID: row.ID, Slug: row.Slug, Name: row.Name, Series: row.Series, Level: row.Level,
 		IsPublic: row.IsPublic, ContentVersion: int(row.ContentVersion), DailyNewLimit: int(row.DailyNewLimit),
 		HideArticleBeforeAnswer: row.HideArticleBeforeAnswer,
 	}
@@ -121,6 +121,7 @@ type previewResponse struct {
 }
 
 type reviewResponse struct {
+	ScheduleVersion int64            `json:"schedule_version"`
 	SyncSeq         int64            `json:"sync_seq"`
 	WordID          int64            `json:"word_id"`
 	Status          string           `json:"status"`
@@ -132,7 +133,7 @@ type reviewResponse struct {
 }
 
 func storedReview(r domainstudy.ReviewResult) reviewResponse {
-	saved := reviewResponse{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
+	saved := reviewResponse{ScheduleVersion: r.ScheduleVersion, WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		saved.Intervals = &previewResponse{Good: intervalResponse(p.Good), Hard: intervalResponse(p.Hard), Again: intervalResponse(p.Again)}
 	}
@@ -140,7 +141,7 @@ func storedReview(r domainstudy.ReviewResult) reviewResponse {
 }
 
 func (r reviewResponse) result() domainstudy.ReviewResult {
-	result := domainstudy.ReviewResult{WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
+	result := domainstudy.ReviewResult{ScheduleVersion: r.ScheduleVersion, WordID: r.WordID, Status: r.Status, DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed}
 	if p := r.Intervals; p != nil {
 		result.Intervals = &domainsrs.Preview{Good: domainsrs.IntervalPreview(p.Good), Hard: domainsrs.IntervalPreview(p.Hard), Again: domainsrs.IntervalPreview(p.Again)}
 	}

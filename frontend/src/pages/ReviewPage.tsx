@@ -13,7 +13,7 @@ import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { isPackStoreSupported } from '../session/packStore'
 import { usePreferences } from '../session/preferences'
 import { createStudyTimer } from '../session/timer'
-import type { CorpusSentence, ReviewIntervals, ReviewItem, ReviewRating, Word, WordExample } from '../types/api'
+import type { CorpusSentence, ReviewItem, ReviewRating, Word, WordExample } from '../types/api'
 
 const ratings = [['good', 'Good'], ['hard', 'Hard'], ['again', 'Again']] as const
 
@@ -70,7 +70,7 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
 
   useEffect(() => {
     timerRef.current?.reset()
-  }, [item?.word.id, queue?.length])
+  }, [item?.word.id, item?.schedule_version, queue?.length])
 
   useEffect(() => {
     if (queue) warmAudio(collectItemAudioUrls(queue.slice(0, 3).map(item => item.word)))
@@ -81,12 +81,12 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
     retry()
   }
 
-  function advance(retest?: ReviewIntervals) {
+  function advance(retest?: ReviewItem) {
     if (!queue || !item) return
     invalidateStudyCache()
     pending.current = null
     const next = queue.slice(1)
-    if (retest) next.splice(3 + Math.floor(Math.random() * 3), 0, { ...item, intervals: retest })
+    if (retest) next.splice(3 + Math.floor(Math.random() * 3), 0, retest)
     setRemaining(next)
     study.setNotice(retest ? 'Will repeat shortly' : '')
     setRevealed(false)
@@ -104,21 +104,27 @@ function ReviewSession({ deckId, limit, userId }: { deckId?: number; limit?: num
         pending.current = { rating, key: newIdempotencyKey(), durationMs: timerRef.current?.readMs() ?? 0 }
       }
       const { key, durationMs } = pending.current
-      const submitOptions = durationMs > 0 ? { durationMs } : undefined
-      const res = submitOptions
-        ? await submitReview(item.word.id, rating, key, submitOptions)
-        : await submitReview(item.word.id, rating, key)
+      const res = await submitReview(item.word.id, rating, item.schedule_version, key, durationMs || undefined)
       recordStudyMutation({
         word_id: res.word_id ?? item.word.id,
         status: res.status ?? item.word.status,
         due_at: res.due_at ?? null,
         reps: res.reps,
         lapses: res.lapses,
+        schedule_version: res.schedule_version,
         sync_seq: res.sync_seq,
       })
       if (res.already_reviewed) return skipReviewed()
-      advance(rating === 'again' ? res.intervals ?? item.intervals : undefined)
-    }, skipReviewed)
+      advance(rating === 'again' ? {
+        ...item, intervals: res.intervals ?? item.intervals, schedule_version: res.schedule_version,
+      } : undefined)
+    }, () => {
+      pending.current = null
+      setRevealed(false)
+      setRemaining(undefined)
+      study.setNotice('Updated on another device')
+      reload()
+    })
   }
 
   function reveal() {

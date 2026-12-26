@@ -40,6 +40,7 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
+	ScheduleVersion int64
 	Replayed        bool
 	SyncSeq         int64
 	Intervals       *domainsrs.Preview
@@ -52,13 +53,14 @@ type ReviewResult struct {
 }
 
 type ProgressItem struct {
-	WordID       int64
-	Status       string
-	IsFavorite   bool
-	DueAt        *time.Time
-	Reps, Lapses int
-	SyncSeq      int64
-	UpdatedAt    time.Time
+	ScheduleVersion int64
+	WordID          int64
+	Status          string
+	IsFavorite      bool
+	DueAt           *time.Time
+	Reps, Lapses    int
+	SyncSeq         int64
+	UpdatedAt       time.Time
 }
 
 func ValidatePull(sinceSeq int64, limit int) error {

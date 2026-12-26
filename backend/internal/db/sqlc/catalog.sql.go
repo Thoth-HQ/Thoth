@@ -30,9 +30,31 @@ func (q *Queries) DeckAccessible(ctx context.Context, arg DeckAccessibleParams) 
 	return exists, err
 }
 
+const deckContainsWord = `-- name: DeckContainsWord :one
+SELECT EXISTS (
+    SELECT 1 FROM deck_words dw JOIN decks d ON d.id = dw.deck_id
+    WHERE dw.deck_id = $1 AND dw.word_id = $2
+      AND (d.is_public OR d.owner_user_id = $3::bigint)
+)
+`
+
+type DeckContainsWordParams struct {
+	DeckID int64
+	WordID int64
+	UserID int64
+}
+
+func (q *Queries) DeckContainsWord(ctx context.Context, arg DeckContainsWordParams) (bool, error) {
+	row := q.db.QueryRow(ctx, deckContainsWord, arg.DeckID, arg.WordID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const findActiveDeck = `-- name: FindActiveDeck :one
-SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.hide_article_before_answer
+SELECT d.id, d.slug, d.name, d.series, d.level, d.is_public, d.content_version, u.daily_new_limit, u.hide_article_before_answer, a.learn_session_version
 FROM user_deck_settings u
+JOIN users a ON a.id = u.user_id
 JOIN decks d ON d.id = u.deck_id
 WHERE u.user_id = $1 AND u.is_active AND (d.is_public OR d.owner_user_id = $1)
 `
@@ -47,6 +69,7 @@ type FindActiveDeckRow struct {
 	ContentVersion          int32
 	DailyNewLimit           int32
 	HideArticleBeforeAnswer bool
+	LearnSessionVersion     int64
 }
 
 func (q *Queries) FindActiveDeck(ctx context.Context, userID int64) (FindActiveDeckRow, error) {
@@ -62,6 +85,7 @@ func (q *Queries) FindActiveDeck(ctx context.Context, userID int64) (FindActiveD
 		&i.ContentVersion,
 		&i.DailyNewLimit,
 		&i.HideArticleBeforeAnswer,
+		&i.LearnSessionVersion,
 	)
 	return i, err
 }
@@ -153,12 +177,13 @@ FROM deck_words dw JOIN words w ON w.id = dw.word_id
 JOIN decks d ON d.id = dw.deck_id
 WHERE dw.deck_id = $1 AND (d.is_public OR d.owner_user_id = $2::bigint)
 ORDER BY dw.sort_order, w.id
-LIMIT 250
+LIMIT $3::int
 `
 
 type ListDeckDistractorsParams struct {
-	DeckID int64
-	UserID int64
+	DeckID         int64
+	UserID         int64
+	CandidateLimit *int32
 }
 
 type ListDeckDistractorsRow struct {
@@ -170,7 +195,7 @@ type ListDeckDistractorsRow struct {
 }
 
 func (q *Queries) ListDeckDistractors(ctx context.Context, arg ListDeckDistractorsParams) ([]ListDeckDistractorsRow, error) {
-	rows, err := q.db.Query(ctx, listDeckDistractors, arg.DeckID, arg.UserID)
+	rows, err := q.db.Query(ctx, listDeckDistractors, arg.DeckID, arg.UserID, arg.CandidateLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +305,7 @@ SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en',
        w.lemma, FALSE AS same_deck
 FROM words w
 ORDER BY w.id
-LIMIT 150
+LIMIT $1::int
 `
 
 type ListGlobalDistractorsRow struct {
@@ -291,8 +316,8 @@ type ListGlobalDistractorsRow struct {
 	SameDeck bool
 }
 
-func (q *Queries) ListGlobalDistractors(ctx context.Context) ([]ListGlobalDistractorsRow, error) {
-	rows, err := q.db.Query(ctx, listGlobalDistractors)
+func (q *Queries) ListGlobalDistractors(ctx context.Context, candidateLimit *int32) ([]ListGlobalDistractorsRow, error) {
+	rows, err := q.db.Query(ctx, listGlobalDistractors, candidateLimit)
 	if err != nil {
 		return nil, err
 	}

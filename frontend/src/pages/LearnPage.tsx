@@ -8,7 +8,7 @@ import { Context, primary, RatingButton, SessionState, useShortcuts, useStudy } 
 import { StudyTopBar } from '../components/StudyTopBar'
 import { scrollArea, WordDetail, WordHead } from '../components/WordDetail'
 import { WordPhotoSheet } from '../components/WordPhotoSheet'
-import { collectItemAudioUrls, getLearnSessionCached, invalidateStudyCache, peekLearnSession, recordStudyMutation, warmAudio } from '../session/cache'
+import { collectItemAudioUrls, getLearnSessionCached, invalidateLearnSession, invalidateStudyCache, peekLearnSession, recordStudyMutation, warmAudio } from '../session/cache'
 import { ensureUserExtrasSynced } from '../session/extrasStore'
 import { learnDate, loadLearnCheckpoint, saveLearnCheckpoint } from '../session/learnCheckpoint'
 import { isPackStoreSupported } from '../session/packStore'
@@ -23,19 +23,21 @@ export function LearnPage({ userId }: { userId: number }) {
   const { data: session = peekLearnSession(), setData, failed, retry } = useLoad(getLearnSessionCached)
   const [progress, setProgress] = useState<LearnState>()
   const date = useMemo(() => learnDate(), [session])
-  const deckId = session?.deck?.id
+  const deckId = session?.deck_id
+  const sessionVersion = session?.session_version
   const state = useMemo(() => {
     if (progress || !session) return progress
-    const saved = deckId == null ? null : loadLearnCheckpoint(userId, deckId, date)
+    const saved = deckId == null || sessionVersion == null ? null : loadLearnCheckpoint(userId, deckId, sessionVersion, date)
     return reconcileLearnSession(session.items, saved?.queue ?? null)
-  }, [progress, session, userId, deckId, date])
+  }, [progress, session, userId, deckId, sessionVersion, date])
   const entry = state?.queue[0]
   const attempt = state?.currentAttempt
   const word = entry?.item.word
   const detail = state?.phase === 'detail'
   const stage0 = state?.phase === 'stage0'
   const correct = attempt?.outcome === 'correct'
-  const study = useStudy(word, detail, userId)
+  const selfGrade = state?.phase === 'selfGrade'
+  const study = useStudy(word, detail || selfGrade, userId)
   const graduationKey = useRef<{ key: string; durationMs: number } | null>(null)
   const timerRef = useRef<ReturnType<typeof createStudyTimer> | null>(null)
   const [deckSheetWord, setDeckSheetWord] = useState<Word | null>(null)
@@ -59,9 +61,9 @@ export function LearnPage({ userId }: { userId: number }) {
   }, [word?.id, state?.currentAttempt])
 
   useEffect(() => {
-    if (!state || deckId == null) return
-    saveLearnCheckpoint({ version: 1, userId, deckId, date, queue: exportLearnCheckpointQueue(state), savedAt: Date.now() })
-  }, [state?.queue, userId, deckId, date])
+    if (!state || deckId == null || sessionVersion == null) return
+    saveLearnCheckpoint({ version: 1, userId, deckId, sessionVersion, date, queue: exportLearnCheckpointQueue(state), savedAt: Date.now() })
+  }, [state?.queue, userId, deckId, sessionVersion, date])
 
   useEffect(() => {
     if (state) warmAudio(collectItemAudioUrls(state.queue.slice(0, 3).map(entry => entry.item.word)))
@@ -80,15 +82,13 @@ export function LearnPage({ userId }: { userId: number }) {
   }
 
   async function resync() {
-    invalidateStudyCache()
+    invalidateLearnSession()
     graduationKey.current = null
     study.setNotice('Queue updated, syncing')
     try {
       const fresh = await getLearnSessionCached()
       setData(fresh)
-      setProgress(state && fresh.deck?.id === deckId && date === learnDate()
-        ? reconcileLearnSession(fresh.items, exportLearnCheckpointQueue(state))
-        : undefined)
+      setProgress(undefined)
       study.setNotice('Queue synced')
     } catch {
       study.setNotice('')
@@ -97,16 +97,14 @@ export function LearnPage({ userId }: { userId: number }) {
   }
 
   function advance() {
-    if (!state) return
+    if (!state || !session) return
     const result = advanceDetail(state)
     const { graduate } = result
     if (!graduate) return change(result.state)
     void study.save(async () => {
       graduationKey.current ??= { key: newIdempotencyKey(), durationMs: timerRef.current?.readMs() ?? 0 }
       const { key, durationMs } = graduationKey.current
-      const res = durationMs > 0
-        ? await graduateLearn(graduate.wordId, graduate.hadErrors, key, durationMs)
-        : await graduateLearn(graduate.wordId, graduate.hadErrors, key)
+      const res = await graduateLearn(graduate.wordId, graduate.hadErrors, session, key, durationMs || undefined)
       recordStudyMutation({
         word_id: res.word_id ?? graduate.wordId,
         status: res.status ?? 'learned',
@@ -127,7 +125,7 @@ export function LearnPage({ userId }: { userId: number }) {
 
   const next = detail ? advance : stage0 ? () => change(revealStage0(state)) : undefined
   const mistake = correct && state ? () => change(markMisremembered(state)) : undefined
-  const choices = stage0 ? entry!.item.choices : []
+  const choices = stage0 && entry!.item.choices.length > 1 ? entry!.item.choices : []
   useShortcuts(study.blocked || !!deckSheetWord || !!photoWord || !word, {
     ...Object.fromEntries(choices.map((choice, i) => [i + 1, () => change(chooseOption(state!, choice.word_id))])),
     ' ': next, enter: next, h: state?.phase === 'stage1_2' ? hint : undefined,
@@ -162,7 +160,7 @@ export function LearnPage({ userId }: { userId: number }) {
           })
           change(commitMastered(state, word.id))
         }, resync)} />
-      {detail ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
+      {detail || selfGrade ? <WordDetail key={word.id} word={word} onLookup={study.lookup}
         onAddToDeck={() => setDeckSheetWord(word)}
         onShowPhoto={() => setPhotoWord(word)}
         lit={(correct ? entry.stage + 1 : entry.stage) as Mastery} /> :

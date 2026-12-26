@@ -19,6 +19,7 @@ import (
 )
 
 type ProgressRepository struct {
+	now     func() time.Time
 	pool    *pgxpool.Pool
 	queries *sqlcdb.Queries
 }
@@ -26,7 +27,7 @@ type ProgressRepository struct {
 var _ domainstudy.ProgressRepository = (*ProgressRepository)(nil)
 
 func NewProgress(pool *pgxpool.Pool) *ProgressRepository {
-	return &ProgressRepository{pool: pool, queries: sqlcdb.New(pool)}
+	return &ProgressRepository{now: time.Now, pool: pool, queries: sqlcdb.New(pool)}
 }
 
 func (r *ProgressRepository) transaction(ctx context.Context, apply func(*sqlcdb.Queries) error) error {
@@ -99,6 +100,11 @@ func (r *ProgressRepository) UpdateDeckSettings(ctx context.Context, userID, dec
 		if err != nil {
 			return err
 		}
+		if p.IsActive != nil && *p.IsActive && active.ID != deckID {
+			if err := q.BumpLearnSessionVersion(ctx, userID); err != nil {
+				return err
+			}
+		}
 		result, err = loadDeckSummary(ctx, q, userID, deckID)
 		return err
 	})
@@ -149,10 +155,23 @@ func (r *ProgressRepository) UpdateWordFlags(ctx context.Context, userID, wordID
 	return result, err
 }
 
+const replayTTL = 7 * 24 * time.Hour
+
+// PruneExpired removes replay data only. Business records have independent lifetimes.
+func (r *ProgressRepository) PruneExpired(ctx context.Context) error {
+	cutoff := r.now().Add(-replayTTL)
+	return errors.Join(r.queries.PruneStudyOperations(ctx, cutoff), r.queries.PruneSprintSessions(ctx, cutoff))
+}
+
+func (r *ProgressRepository) accept(op *domainstudy.Operation) {
+	op.OccurredAt = r.now().UTC().Truncate(time.Microsecond)
+	op.Day = domainstudy.LocalDay(op.OccurredAt, op.Location)
+}
+
 // Serialize first use of a key before locking settings or creating progress.
 func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Operation, kind string, payload []any, response any, apply func(*sqlcdb.Queries) error) (replayed bool, err error) {
 	if op.OperationKey == "" {
-		return false, r.transaction(ctx, apply)
+		return false, domainstudy.ErrInvalidInput
 	}
 	err = r.transaction(ctx, func(q *sqlcdb.Queries) error {
 		hash, err := infrapersistence.RequestHash(payload...)
@@ -161,6 +180,9 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 		}
 		key := sqlcdb.LockIdempotencyKeyParams{UserID: op.UserID, OperationKey: op.OperationKey}
 		if err := q.LockIdempotencyKey(ctx, key); err != nil {
+			return err
+		}
+		if err := q.DeleteExpiredStudyOperation(ctx, sqlcdb.DeleteExpiredStudyOperationParams{UserID: op.UserID, OperationKey: op.OperationKey, CreatedAt: r.now().Add(-replayTTL)}); err != nil {
 			return err
 		}
 		saved, err := q.FindStudyOperation(ctx, sqlcdb.FindStudyOperationParams(key))
@@ -184,7 +206,7 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 			return err
 		}
 		return q.InsertStudyOperation(ctx, sqlcdb.InsertStudyOperationParams{
-			UserID: op.UserID, WordID: op.WordID, Operation: kind, OperationKey: op.OperationKey, RequestHash: hash, Response: raw,
+			UserID: op.UserID, WordID: op.WordID, Operation: kind, OperationKey: op.OperationKey, RequestHash: hash, Response: raw, CreatedAt: r.now(),
 		})
 	})
 	return replayed && err == nil, err
@@ -192,18 +214,32 @@ func (r *ProgressRepository) runOperation(ctx context.Context, op domainstudy.Op
 
 func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.Operation, hadErrors bool, engine *domainsrs.Engine) (domainstudy.GraduateResult, error) {
 	var response graduateResponse
-	replayed, err := r.runOperation(ctx, op, "learn_graduate", []any{op.WordID, hadErrors, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
+	replayed, err := r.runOperation(ctx, op, "learn_graduate", []any{op.WordID, hadErrors, op.DurationMS, op.DeckID, op.SessionVersion}, &response, func(q *sqlcdb.Queries) error {
 		deck, err := lockSettings(ctx, q, op.UserID)
+		if errors.Is(err, domainstudy.ErrNotFound) {
+			return domainstudy.ErrConflict
+		}
 		if err != nil {
 			return err
 		}
-		if err := ensureProgress(ctx, q, op.UserID, op.WordID); err != nil {
+		if deck.ID != op.DeckID || deck.SessionVersion != op.SessionVersion {
+			return domainstudy.ErrConflict
+		}
+		member, err := q.DeckContainsWord(ctx, sqlcdb.DeckContainsWordParams{UserID: op.UserID, DeckID: deck.ID, WordID: op.WordID})
+		if err != nil {
+			return err
+		}
+		if !member {
+			return domainstudy.ErrConflict
+		}
+		if err := q.EnsureUserProgress(ctx, sqlcdb.EnsureUserProgressParams{UserID: op.UserID, WordID: op.WordID}); err != nil {
 			return err
 		}
 		row, err := q.LockUserProgressForGraduate(ctx, sqlcdb.LockUserProgressForGraduateParams{UserID: op.UserID, WordID: op.WordID})
 		if err != nil {
 			return err
 		}
+		r.accept(&op)
 		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
 		var learned int
 		if state.Status == "new" {
@@ -225,7 +261,7 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 			return nil
 		}
 		updated, err := record(ctx, q, op, *next, "learn", 1, 0)
-		response.SyncSeq = updated
+		response.SyncSeq = updated.SyncSeq
 		return err
 	})
 	return domainstudy.GraduateResult{
@@ -236,8 +272,7 @@ func (r *ProgressRepository) GraduateLearn(ctx context.Context, op domainstudy.O
 
 func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Operation, rating domainsrs.Rating, engine *domainsrs.Engine) (domainstudy.ReviewResult, error) {
 	var response reviewResponse
-	// Preserve the request hash layout for retries of pre-010 standard reviews.
-	replayed, err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, false, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
+	replayed, err := r.runOperation(ctx, op, "review_submit", []any{op.WordID, rating, op.ScheduleVersion, op.DurationMS}, &response, func(q *sqlcdb.Queries) error {
 		if err := q.LockUserDeckSettings(ctx, op.UserID); err != nil {
 			return err
 		}
@@ -248,6 +283,10 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if err != nil {
 			return err
 		}
+		if row.ScheduleVersion != op.ScheduleVersion {
+			return domainstudy.ErrConflict
+		}
+		r.accept(&op)
 		state := domainstudy.ProgressSnapshot{WordID: op.WordID, Status: row.Status, DueAt: row.DueAt, CardJSON: row.FSRSCard, Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq}
 		raw, err := q.GetLatestSameDayReviewRating(ctx, sqlcdb.GetLatestSameDayReviewRatingParams{
 			UserID: op.UserID, WordID: op.WordID, DayStart: op.Day.Start, DayEnd: op.Day.End,
@@ -262,6 +301,7 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 		if err != nil {
 			return err
 		}
+		result.ScheduleVersion = row.ScheduleVersion
 		response = storedReview(result)
 		if next == nil {
 			return nil
@@ -271,7 +311,8 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 			reviewed = 1
 		}
 		updated, err := record(ctx, q, op, *next, "review", 0, reviewed)
-		response.SyncSeq = updated
+		response.ScheduleVersion = updated.ScheduleVersion
+		response.SyncSeq = updated.SyncSeq
 		return err
 	})
 	result := response.result()
@@ -279,22 +320,22 @@ func (r *ProgressRepository) SubmitReview(ctx context.Context, op domainstudy.Op
 	return result, err
 }
 
-func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (int64, error) {
+func record(ctx context.Context, q *sqlcdb.Queries, op domainstudy.Operation, next domainsrs.Result, mode string, learned, reviewed int32) (sqlcdb.UpdateProgressScheduledRow, error) {
 	if next.Reps < 0 || next.Reps > math.MaxInt32 || next.Lapses < 0 || next.Lapses > math.MaxInt32 {
-		return 0, domainsrs.ErrInvalidCard
+		return sqlcdb.UpdateProgressScheduledRow{}, domainsrs.ErrInvalidCard
 	}
 	updated, err := q.UpdateProgressScheduled(ctx, sqlcdb.UpdateProgressScheduledParams{
 		UserID: op.UserID, WordID: op.WordID, FSRSCard: next.CardJSON, DueAt: next.DueAt,
 		Reps: int32(next.Reps), Lapses: int32(next.Lapses), OccurredAt: op.OccurredAt,
 	})
 	if err != nil {
-		return 0, err
+		return sqlcdb.UpdateProgressScheduledRow{}, err
 	}
 	err = q.InsertReviewLog(ctx, sqlcdb.InsertReviewLogParams{
 		UserID: op.UserID, WordID: op.WordID, Mode: mode, Rating: string(next.Rating), ReviewedAt: op.OccurredAt, DurationMs: optionalInt32(op.DurationMS),
 	})
 	if err != nil {
-		return 0, err
+		return sqlcdb.UpdateProgressScheduledRow{}, err
 	}
 	return updated, addCheckin(ctx, q, op, learned, reviewed)
 }
@@ -330,7 +371,7 @@ func (r *ProgressRepository) ReviewQueue(ctx context.Context, query domainstudy.
 	}
 	queue := make([]domainstudy.ReviewCandidate, len(rows))
 	for i, row := range rows {
-		queue[i] = domainstudy.ReviewCandidate{Word: domainstudy.Word{ID: row.WordID}, CardJSON: row.FSRSCard}
+		queue[i] = domainstudy.ReviewCandidate{ScheduleVersion: row.ScheduleVersion, Word: domainstudy.Word{ID: row.WordID}, CardJSON: row.FSRSCard}
 	}
 	if query.Compact || len(rows) == 0 {
 		return queue, nil
@@ -455,7 +496,7 @@ func (r *ProgressRepository) PullProgress(ctx context.Context, userID, sinceSeq 
 	}
 	items := make([]domainstudy.ProgressItem, len(rows))
 	for i, row := range rows {
-		items[i] = domainstudy.ProgressItem{WordID: row.WordID, Status: row.Status, IsFavorite: row.IsFavorite, DueAt: row.DueAt,
+		items[i] = domainstudy.ProgressItem{ScheduleVersion: row.ScheduleVersion, WordID: row.WordID, Status: row.Status, IsFavorite: row.IsFavorite, DueAt: row.DueAt,
 			Reps: int(row.Reps), Lapses: int(row.Lapses), SyncSeq: row.SyncSeq, UpdatedAt: row.UpdatedAt}
 	}
 	return items, nil

@@ -33,3 +33,6 @@ SELECT u.id, u.email, u.display_name, u.role, u.created_at,
 FROM users u LEFT JOIN user_progress p ON p.user_id = u.id
 GROUP BY u.id
 ORDER BY u.id;
+
+-- name: BumpLearnSessionVersion :exec
+UPDATE users SET learn_session_version = learn_session_version + 1 WHERE id = $1;

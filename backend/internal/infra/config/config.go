@@ -52,7 +52,6 @@ type Config struct {
 	DatabaseURL       string
 	Port              string
 	MetricsAddr       string
-	AppTZ             string
 	Location          *time.Location
 	JWTSecret         string
 	AllowRegistration bool
@@ -93,7 +92,6 @@ func Load() (Config, error) {
 		DatabaseURL:       base.DatabaseURL,
 		Port:              env("PORT", "8080"),
 		MetricsAddr:       os.Getenv("METRICS_ADDR"),
-		AppTZ:             env("APP_TZ", "Europe/Amsterdam"),
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		SeedAdminEmail:    strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")),
 		SeedAdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
@@ -123,9 +121,9 @@ func Load() (Config, error) {
 	if err != nil || c.CaptureMaxPerUser < 1 || c.CaptureMaxPerUser > 10000 {
 		return Config{}, errors.New("CAPTURE_MAX_PER_USER must be between 1 and 10000")
 	}
-	c.Location, err = time.LoadLocation(c.AppTZ)
+	c.Location, err = time.LoadLocation("Europe/Amsterdam")
 	if err != nil {
-		return Config{}, errors.New("invalid APP_TZ")
+		return Config{}, err
 	}
 	if utf8.RuneCountInString(strings.TrimSpace(c.JWTSecret)) < 16 {
 		return Config{}, errors.New("JWT_SECRET requires at least 16 characters")

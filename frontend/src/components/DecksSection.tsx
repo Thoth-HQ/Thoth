@@ -5,20 +5,23 @@ import { evictPrivateDeckPack } from '../session/packStore'
 import { DeckLibrary } from './DeckLibrary'
 import { LoadState, useLoad } from './LoadState'
 
-export function DecksSection({ userId }: { userId: number }) {
+export function DecksSection({ userId, onActiveDeckChange }: { userId: number; onActiveDeckChange: () => void }) {
   const { data, setData, failed, retry } = useLoad(getDecks)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
   if (!data) return <LoadState failed={failed} retry={retry} />
   const { decks } = data
 
-  async function save(change: () => Promise<void>) {
+  const activeId = decks.find(deck => deck.is_active)?.id
+
+  async function save(change: () => Promise<void>, changesActiveDeck = false) {
     if (saving) return false
     setSaving(true)
     setError(false)
     try {
       await change()
-      invalidateStudyCache()
+      if (changesActiveDeck) onActiveDeckChange()
+      else invalidateStudyCache()
       return true
     } catch {
       setError(true)
@@ -32,7 +35,7 @@ export function DecksSection({ userId }: { userId: number }) {
     await save(async () => {
       const updated = await updateDeckSettings(id, { is_active: activate })
       setData({ decks: decks.map(deck => deck.id === id ? updated : activate ? { ...deck, is_active: false } : deck) })
-    })
+    }, activate && id !== activeId)
   }
 
   return (
@@ -46,8 +49,9 @@ export function DecksSection({ userId }: { userId: number }) {
         onRemoveFromShelf={async id => {
           await save(async () => {
             await removeDeckFromShelf(id)
-            setData({ decks: decks.map(deck => deck.id === id ? { ...deck, in_shelf: false } : deck) })
-          })
+            if (id === activeId) retry()
+            else setData({ decks: decks.map(deck => deck.id === id ? { ...deck, in_shelf: false } : deck) })
+          }, id === activeId)
         }}
         onCreateDeck={input => save(async () => {
           const created = await createDeck(input)
@@ -55,9 +59,9 @@ export function DecksSection({ userId }: { userId: number }) {
         })}
         onDeleteDeck={id => save(async () => {
           await deleteDeck(id)
-          await evictPrivateDeckPack(userId, id)
+          void evictPrivateDeckPack(userId, id)
           retry()
-        })}
+        }, id === activeId)}
       />
     </>
   )

@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+const bumpLearnSessionVersion = `-- name: BumpLearnSessionVersion :exec
+UPDATE users SET learn_session_version = learn_session_version + 1 WHERE id = $1
+`
+
+func (q *Queries) BumpLearnSessionVersion(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, bumpLearnSessionVersion, id)
+	return err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, password_hash, display_name, role)
 VALUES ($1, $2, $3, 'user')
@@ -121,9 +130,18 @@ FROM users
 WHERE email = $1
 `
 
-func (q *Queries) FindUserByEmail(ctx context.Context, email string) (User, error) {
+type FindUserByEmailRow struct {
+	ID           int64
+	Email        string
+	PasswordHash string
+	DisplayName  string
+	Role         string
+	CreatedAt    time.Time
+}
+
+func (q *Queries) FindUserByEmail(ctx context.Context, email string) (FindUserByEmailRow, error) {
 	row := q.db.QueryRow(ctx, findUserByEmail, email)
-	var i User
+	var i FindUserByEmailRow
 	err := row.Scan(
 		&i.ID,
 		&i.Email,

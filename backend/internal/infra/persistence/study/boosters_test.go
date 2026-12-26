@@ -2,6 +2,7 @@ package infrastudy
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"reflect"
@@ -192,7 +193,7 @@ func TestArticlePracticeVisibility(t *testing.T) {
 		_, err = s.SetDeckWord(ctx, a, deck.ID, id, new(""))
 		check(t, err)
 	}
-	_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: eten})
+	_, err = s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: eten}))
 	check(t, err)
 	for _, uid := range []int64{a, b} {
 		items, err := practice.ArticlePractice(ctx, uid, 60)
@@ -262,13 +263,18 @@ func TestReviewQueueAndBatch(t *testing.T) {
 	ctx, a, b := t.Context(), user(t, s), user(t, s)
 	eten, fiets, wagen := idFor(t, s, "eten"), idFor(t, s, "fiets"), idFor(t, s, "wagen")
 	for _, id := range []int64{eten, fiets, wagen} {
-		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: id})
+		if id == wagen {
+			s.activate(t, a, "dutch-fiction")
+		} else {
+			s.activate(t, a, "dutch-core")
+		}
+		_, err := s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: id}))
 		check(t, err)
 	}
 	due, err := s.ReviewSession(ctx, a, nil)
 	check(t, err)
 	assertEmptyArray(t, due.Items)
-	in := applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood}
+	in := applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: a, WordID: eten, Rating: domainsrs.RatingGood}
 	if _, err := s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatal(err)
 	}
@@ -285,7 +291,7 @@ func TestReviewQueueAndBatch(t *testing.T) {
 		}
 	}
 	for _, id := range []int64{eten, fiets} {
-		_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: id, Rating: domainsrs.RatingAgain})
+		_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: a, WordID: id, Rating: domainsrs.RatingAgain})
 		check(t, err)
 	}
 	queue, err := s.Review(ctx, a, applicationstudy.ReviewOptions{Limit: 1})
@@ -335,14 +341,14 @@ func TestSprintAndReviewTimeExactlyOnce(t *testing.T) {
 		t.Fatal(r)
 	}
 	for range 2 {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: word, DurationMS: new(2500), OperationKey: "graduate"})
+		_, err = s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{WordID: word, DurationMS: new(2500), OperationKey: "graduate"}))
 		check(t, err)
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE user_progress SET due_at=$3 WHERE user_id=$1 AND word_id=$2`, a, word, s.now())
 	check(t, err)
 	for i, rating := range []domainsrs.Rating{domainsrs.RatingAgain, domainsrs.RatingGood} {
 		for range 2 {
-			_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: word, Rating: rating, DurationMS: new(4499 + i), OperationKey: fmt.Sprint(i)})
+			_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: int64(i + 1), UserID: a, WordID: word, Rating: rating, DurationMS: new(4499 + i), OperationKey: fmt.Sprint(i)})
 			check(t, err)
 		}
 	}
@@ -379,7 +385,8 @@ func TestSpellingPracticeVisibility(t *testing.T) {
 	_, err = s.SetDeckWord(ctx, a, deck.ID, private, new(""))
 	check(t, err)
 	for _, lemma := range []string{"eten", "leven"} {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
+		s.activate(t, a, "dutch-core")
+		_, err = s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: idFor(t, s, lemma)}))
 		check(t, err)
 	}
 	cfg := s.pool.Config()
@@ -431,7 +438,8 @@ func TestVerbPracticeVisibility(t *testing.T) {
 	_, err = s.SetDeckWord(ctx, a, deck.ID, private, new(""))
 	check(t, err)
 	for _, lemma := range []string{"eten", "leven"} {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: idFor(t, s, lemma)})
+		s.activate(t, a, "dutch-core")
+		_, err = s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: idFor(t, s, lemma)}))
 		check(t, err)
 	}
 	cfg := s.pool.Config()

@@ -556,7 +556,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 10 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 11 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {
@@ -595,7 +595,7 @@ func TestPracticeMistakesMigration(t *testing.T) {
 		}
 		exec(string(ddl))
 	}
-	for _, name := range []string{"001_init.sql", "003_multi_deck_packs.sql", "004_study_boosters.sql"} {
+	for _, name := range []string{"001_init.sql", "002_study_operations.sql", "003_multi_deck_packs.sql", "004_study_boosters.sql"} {
 		apply(name)
 	}
 	exec(`INSERT INTO users(email,password_hash) VALUES ('practice@example.invalid','!');
@@ -659,5 +659,16 @@ func TestPracticeMistakesMigration(t *testing.T) {
 		AND (SELECT count(*)=2 FROM user_favorite_examples WHERE user_id=1 AND target_forms='[]')`).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatal("retirement or preserved study data", err)
+	}
+	for range 2 {
+		apply("011_harden_study_writes.sql")
+	}
+	err = pool.QueryRow(ctx, `SELECT
+		(SELECT learn_session_version=1 FROM users WHERE id=1)
+		AND (SELECT schedule_version=0 AND lapses=5 FROM user_progress WHERE user_id=1 AND word_id=1)
+		AND (SELECT count(*)=2 FROM pg_index WHERE indisvalid AND indexrelid IN
+			('idx_study_operations_created_at'::regclass,'idx_sprint_sessions_created_at'::regclass))`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("study version defaults or expiry indexes", err)
 	}
 }

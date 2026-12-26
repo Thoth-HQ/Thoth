@@ -23,6 +23,7 @@ const pack: DeckPack = {
   words, word_ids: [4, 3, 2, 1, 5], sections: {},
 }
 const home: HomeSummary = {
+  session_version: 8,
   active_deck: {
     id: 7, slug: 'core', name: 'Core', daily_new_limit: 4,
     hide_article_before_answer: true, content_version: 2,
@@ -31,7 +32,7 @@ const home: HomeSummary = {
 }
 const learned: ProgressItem = {
   word_id: 4, status: 'learned', is_favorite: true, reps: 3, lapses: 1,
-  due_at: '2026-03-05', sync_seq: 10, updated_at: '2026-03-01',
+  due_at: '2026-03-05', sync_seq: 10, schedule_version: 2, updated_at: '2026-03-01',
 }
 
 beforeEach(() => {
@@ -103,7 +104,7 @@ it('follows word_ids, skips learned and mastered words, and caps the global dail
   expect(session.items.every(item => item.choices.length === 4)).toBe(true)
   expect(buildLocalLearnSession(1, { ...home, learn_remaining: 1 })?.items).toHaveLength(1)
   expect(buildLocalLearnSession(1, { ...home, today_learned: 5 })).toEqual({
-    deck: home.active_deck, hide_article_before_answer: true, daily_new_limit: 4, today_learned: 5, items: [],
+    deck: home.active_deck, deck_id: 7, session_version: 8, hide_article_before_answer: true, daily_new_limit: 4, today_learned: 5, items: [],
   })
 })
 
@@ -127,12 +128,13 @@ it('falls back for incomplete, unsynced or mismatched local data', () => {
 
 it('preserves server intervals and queue order, rejecting a missing word anywhere in the queue', () => {
   const intervals = { good: { label: '2d' } } as IntervalsPreview
-  const queue = { today_reviewed: 1, items: [{ word_id: 4, intervals }, { word_id: 1, intervals }] }
+  const queue = { today_reviewed: 1, items: [{ word_id: 4, schedule_version: 3, intervals }, { word_id: 1, schedule_version: 3, intervals }] }
   const session = hydrateReviewQueueLocally(1, queue)!
   expect(session.items.map(item => item.word.id)).toEqual([4, 1])
   expect(session.items[0].word.status).toBe('learned')
+  expect(session.items[0].schedule_version).toBe(3)
   expect(session.items[0].intervals).toBe(intervals)
   expect(session.today_reviewed).toBe(1)
-  queue.items.push({ word_id: 99, intervals })
+  queue.items.push({ word_id: 99, schedule_version: 3, intervals })
   expect(hydrateReviewQueueLocally(1, queue)).toBeNull()
 })

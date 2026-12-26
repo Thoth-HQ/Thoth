@@ -90,6 +90,9 @@ func (s *DemoStore) ResetDemo(ctx context.Context, userID int64, now time.Time) 
 		if err := q.LockUserDeckSettings(ctx, userID); err != nil {
 			return err
 		}
+		if err := q.BumpLearnSessionVersion(ctx, userID); err != nil {
+			return err
+		}
 		// Remove only the demo user's records across user-owned tables.
 		for _, stmt := range []string{
 			`DELETE FROM review_logs WHERE user_id = $1`,
@@ -203,8 +206,8 @@ func (s *DemoStore) seedProgress(ctx context.Context, tx pgx.Tx, userID int64, w
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO user_progress
-			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at)
-			VALUES ($1, $2, 'learned', $3, $4, $5, $6, $7, $8, nextval('user_progress_sync_seq'), $9)`,
+			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at,schedule_version)
+			VALUES ($1, $2, 'learned', $3, $4, $5, $6, $7, $8, nextval('user_progress_sync_seq'), $9,1)`,
 			userID, w.id, fav, card.CardJSON, card.DueAt, card.Reps, card.Lapses, gradTime, now); err != nil {
 			return err
 		}
@@ -222,8 +225,8 @@ func (s *DemoStore) seedProgress(ctx context.Context, tx pgx.Tx, userID int64, w
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO user_progress
-			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at)
-			VALUES ($1, $2, 'mastered', FALSE, $3, $4, $5, $6, $7, nextval('user_progress_sync_seq'), $8)`,
+			(user_id, word_id, status, is_favorite, fsrs_card, due_at, reps, lapses, last_review_at, sync_seq, updated_at,schedule_version)
+			VALUES ($1, $2, 'mastered', FALSE, $3, $4, $5, $6, $7, nextval('user_progress_sync_seq'), $8,1)`,
 			userID, w.id, card.CardJSON, card.DueAt, card.Reps, card.Lapses, gradTime, now); err != nil {
 			return err
 		}

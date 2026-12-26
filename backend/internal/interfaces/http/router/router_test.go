@@ -224,6 +224,7 @@ func TestValidation(t *testing.T) {
 	for _, path := range []string{"words?filter=learned&deck_id=9223372036854775807", "review/session?deck_id=9223372036854775807", "lookup?word=zzzzthothunknown"} {
 		c.request(t, "GET", path, "", 404, nil)
 	}
+	c.key = "validation"
 	for _, tc := range []struct {
 		method, path, body string
 		code               int
@@ -243,11 +244,11 @@ func TestValidation(t *testing.T) {
 		{"PATCH", "words/1/flags", `{"mastered":true,"user_id":999}`, 400},
 		{"PATCH", "decks/1/settings", `{"daily_new_limit":0}`, 400},
 		{"PATCH", "words/1/flags", "{}", 400},
-		{"POST", "review/submit", `{"word_id":0,"rating":"good"}`, 400},
-		{"POST", "review/submit", `{"word_id":1,"rating":"easy"}`, 400},
-		{"POST", "learn/graduate", `{"word_id":-1}`, 400},
+		{"POST", "review/submit", `{"word_id":0,"rating":"good","schedule_version":0}`, 400},
+		{"POST", "review/submit", `{"word_id":1,"rating":"easy","schedule_version":0}`, 400},
+		{"POST", "learn/graduate", `{"word_id":-1,"had_errors":false,"deck_id":1,"session_version":1}`, 400},
 		{"POST", "learn/graduate", `{"word_id":1,"user_id":999}`, 400},
-		{"POST", "learn/graduate", `{"word_id":9223372036854775807}`, 404},
+		{"POST", "learn/graduate", `{"word_id":9223372036854775807,"had_errors":false,"deck_id":1,"session_version":1}`, 409},
 	} {
 		c.request(t, tc.method, tc.path, tc.body, tc.code, nil)
 	}
@@ -294,6 +295,13 @@ func (c client) due(t *testing.T, id int64) {
 	}
 }
 
+func graduationBody(session interfaceshttpstudy.LearnSessionResult, id int64, hadErrors bool) string {
+	return fmt.Sprintf(`{"word_id":%d,"had_errors":%t,"deck_id":%d,"session_version":%d}`, id, hadErrors, session.DeckID, session.SessionVersion)
+}
+func ratingBody(id int64, rating string, version int64) string {
+	return fmt.Sprintf(`{"word_id":%d,"rating":%q,"schedule_version":%d}`, id, rating, version)
+}
+
 func TestLifecycle(t *testing.T) {
 	c := start(t, true).register(t, rand.Text())
 	home := get[interfaceshttpstudy.HomeSummary](t, c, "home")
@@ -305,21 +313,26 @@ func TestLifecycle(t *testing.T) {
 	var settings interfaceshttpstudy.DeckSummary
 	c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings", deck), `{"daily_new_limit":1,"hide_article_before_answer":true}`, 200, &settings)
 	learn := get[interfaceshttpstudy.LearnSessionResult](t, c, "learn/session")
-	if settings.ID != deck || len(learn.Items) != 1 || !learn.HideArticleBeforeAnswer || len(learn.Items[0].Choices) != 4 {
+	if home.SessionVersion != 1 || learn.SessionVersion != home.SessionVersion || learn.DeckID != deck || settings.ID != deck || len(learn.Items) != 1 || !learn.HideArticleBeforeAnswer || len(learn.Items[0].Choices) != 4 {
 		t.Fatal(settings, len(learn.Items))
 	}
 	id := learn.Items[0].Word.ID
-	graduate := fmt.Sprintf(`{"word_id":%d,"had_errors":false}`, id)
-	good := fmt.Sprintf(`{"word_id":%d,"rating":"good"}`, id)
+	graduate := graduationBody(learn, id, false)
+	good := ratingBody(id, "good", 1)
+	c.key = rand.Text()
 	c.request(t, "POST", "review/submit", good, 409, nil)
 	var first, repeat interfaceshttpstudy.GraduateResult
+	c.key = rand.Text()
 	c.request(t, "POST", "learn/graduate", graduate, 200, &first)
+	c.key = rand.Text()
 	c.request(t, "POST", "review/submit", good, 409, nil)
 	other := learn.Items[0].Choices[0].WordID
 	if other == id {
 		other = learn.Items[0].Choices[1].WordID
 	}
-	c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d}`, other), 409, nil)
+	c.key = rand.Text()
+	c.request(t, "POST", "learn/graduate", graduationBody(learn, other, false), 409, nil)
+	c.key = rand.Text()
 	c.request(t, "POST", "learn/graduate", graduate, 200, &repeat)
 	if first.WordID != id || first.AlreadyGraduated || !repeat.AlreadyGraduated || !first.DueAt.After(time.Now()) || !first.DueAt.Equal(repeat.DueAt) {
 		t.Fatal(first, repeat)
@@ -329,8 +342,9 @@ func TestLifecycle(t *testing.T) {
 	if len(review.Items) != 1 || review.Items[0].Word.ID != id || review.Items[0].Intervals.Good.IntervalSeconds <= 0 {
 		t.Fatal("missing due review")
 	}
-	for i, body := range []string{strings.Replace(good, "good", "again", 1), good} {
+	for i, body := range []string{ratingBody(id, "again", 1), ratingBody(id, "good", 2)} {
 		var result interfaceshttpstudy.ReviewResult
+		c.key = rand.Text()
 		c.request(t, "POST", "review/submit", body, 200, &result)
 		if result.AlreadyReviewed || result.WordID != id || result.Reps != i+2 || !result.DueAt.After(time.Now()) {
 			t.Fatal(result)
@@ -340,7 +354,8 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	var duplicate interfaceshttpstudy.ReviewResult
-	c.request(t, "POST", "review/submit", good, 200, &duplicate)
+	c.key = rand.Text()
+	c.request(t, "POST", "review/submit", ratingBody(id, "good", 3), 200, &duplicate)
 	if !duplicate.AlreadyReviewed || duplicate.Reps != 3 || duplicate.WordID != id {
 		t.Fatal(duplicate)
 	}
@@ -362,6 +377,7 @@ func TestLifecycle(t *testing.T) {
 	if !flags.IsFavorite || flags.Status != "mastered" || flags.WordID != id {
 		t.Fatal(flags)
 	}
+	c.key = rand.Text()
 	c.request(t, "POST", "learn/graduate", graduate, 409, nil)
 	stats := get[interfaceshttpstudy.StatsResult](t, c, "stats?days=30")
 	if stats.Totals != (interfaceshttpstudy.Totals{Mastered: 1, Favorites: 1}) || len(stats.Checkins) != 1 || stats.Checkins[0].LearnedCount != 1 || stats.Checkins[0].ReviewedCount != 1 {
@@ -384,14 +400,16 @@ func TestLifecycle(t *testing.T) {
 func TestIdempotencyKey(t *testing.T) {
 	server := start(t, true)
 	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
-	items := get[interfaceshttpstudy.LearnSessionResult](t, a, "learn/session").Items
+	learn := get[interfaceshttpstudy.LearnSessionResult](t, a, "learn/session")
+	items := learn.Items
 	id, other := items[0].Word.ID, items[1].Word.ID
-	graduate := fmt.Sprintf(`{"word_id":%d,"had_errors":false}`, id)
-	again := fmt.Sprintf(`{"word_id":%d,"rating":"again"}`, id)
-	for _, invalid := range []string{strings.Repeat("x", 129), "embedded\ttab"} {
+	graduate := graduationBody(learn, id, false)
+	again := ratingBody(id, "again", 1)
+	for _, invalid := range []string{"", "  ", "café", strings.Repeat("x", 129), "embedded\ttab"} {
 		a.key = invalid
 		a.request(t, "POST", "learn/graduate", graduate, 400, nil)
 		a.request(t, "POST", "review/submit", again, 400, nil)
+		a.request(t, "POST", "practice/sprint/finish", `{"total":2,"correct":1,"duration_ms":1000}`, 400, nil)
 	}
 	for _, c := range []client{a, b} {
 		c.key = "graduate"
@@ -401,7 +419,7 @@ func TestIdempotencyKey(t *testing.T) {
 		if string(first) != string(replay) {
 			t.Fatal("graduation response changed on replay")
 		}
-		c.request(t, "POST", "learn/graduate", fmt.Sprintf(`{"word_id":%d}`, other), 409, nil)
+		c.request(t, "POST", "learn/graduate", graduationBody(learn, other, false), 409, nil)
 		c.request(t, "POST", "review/submit", again, 409, nil)
 		c.due(t, id)
 		c.key = "review"
@@ -445,14 +463,10 @@ func TestConcurrentIsolation(t *testing.T) {
 	parallel("write", func(t *testing.T, i int, c client) {
 		t.Helper()
 		other := users[1-i].id
-		var deck interfaceshttpstudy.DeckSummary
-		c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings?user_id=%d", targets[i], other), fmt.Sprintf(`{"is_active":true,"daily_new_limit":%d}`, i+3), 200, &deck)
-		if !deck.IsActive || deck.ID != targets[i] {
-			t.Fatal(deck)
-		}
 		for j, id := range words {
 			var grad interfaceshttpstudy.GraduateResult
-			c.request(t, "POST", fmt.Sprintf("learn/graduate?user_id=%d", other), fmt.Sprintf(`{"word_id":%d,"had_errors":%t}`, id, i == 1), 200, &grad)
+			c.key = rand.Text()
+			c.request(t, "POST", fmt.Sprintf("learn/graduate?user_id=%d", other), graduationBody(initial, id, i == 1), 200, &grad)
 			if grad.AlreadyGraduated || grad.WordID != id || grad.Reps != 1 {
 				t.Fatal(grad)
 			}
@@ -461,6 +475,11 @@ func TestConcurrentIsolation(t *testing.T) {
 			if flags.IsFavorite != (i == j) {
 				t.Fatal(flags)
 			}
+		}
+		var deck interfaceshttpstudy.DeckSummary
+		c.request(t, "PATCH", fmt.Sprintf("decks/%d/settings?user_id=%d", targets[i], other), fmt.Sprintf(`{"is_active":true,"daily_new_limit":%d}`, i+3), 200, &deck)
+		if !deck.IsActive || deck.ID != targets[i] {
+			t.Fatal(deck)
 		}
 		c.due(t, words[i])
 	})
@@ -471,20 +490,21 @@ func TestConcurrentIsolation(t *testing.T) {
 			t.Fatal("incorrect due queue")
 		}
 		if i == 1 {
-			c.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":"hard"}`, words[0]), 409, nil)
+			c.key = rand.Text()
+			c.request(t, "POST", "review/submit", ratingBody(words[0], "hard", 1), 409, nil)
 			c.due(t, words[0])
 		}
 		for j := 0; j <= i; j++ {
 			var result interfaceshttpstudy.ReviewResult
 			path := fmt.Sprintf("review/submit?user_id=%d", users[1-i].id)
-			body := fmt.Sprintf(`{"word_id":%d,"rating":%q}`, words[j], []string{"good", "hard"}[i])
+			body := ratingBody(words[j], []string{"good", "hard"}[i], 1)
+			c.key = rand.Text()
 			c.request(t, "POST", path, body, 200, &result)
 			if result.AlreadyReviewed || result.Reps != 2 || result.WordID != words[j] {
 				t.Fatal(result)
 			}
 			var retry interfaceshttpstudy.ReviewResult
 			c.request(t, "POST", path, body, 200, &retry)
-			result.AlreadyReviewed = true
 			if retry != result {
 				t.Fatal(retry, result)
 			}
@@ -568,7 +588,11 @@ func TestCustomDeckLifecycleAndIsolation(t *testing.T) {
 	if !home.ActiveDeck.IsPublic || home.ActiveDeck.Series != "frequency-dutch" || home.ActiveDeck.Level != "b1-b2" || home.ActiveDeck.ContentVersion != 1 {
 		t.Fatal(home)
 	}
-	a.request(t, "DELETE", public+"/shelf", "", 400, nil)
+	a.request(t, "DELETE", public+"/shelf", "", 200, new(map[string]bool))
+	after := get[interfaceshttpstudy.HomeSummary](t, a, "home")
+	if after.ActiveDeck.ID == home.ActiveDeck.ID || after.SessionVersion != home.SessionVersion+1 {
+		t.Fatal(after)
+	}
 	a.request(t, "DELETE", public, "", 404, nil)
 	a.request(t, "POST", public+"/words", `{"word_id":1}`, 404, nil)
 	a.request(t, "DELETE", public+"/words/1", "", 404, nil)
@@ -760,8 +784,10 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 	learn := get[interfaceshttpstudy.LearnSessionResult](t, a, "learn/session")
 	id, other := learn.Items[0].Word.ID, learn.Items[1].Word.ID
 	var grad, duplicate interfaceshttpstudy.GraduateResult
-	body := fmt.Sprintf(`{"word_id":%d}`, id)
+	body := graduationBody(learn, id, false)
+	a.key = rand.Text()
 	a.request(t, "POST", "learn/graduate", body, 200, &grad)
+	a.key = rand.Text()
 	a.request(t, "POST", "learn/graduate", body, 200, &duplicate)
 	if grad.SyncSeq <= 0 || duplicate.SyncSeq != grad.SyncSeq || !duplicate.AlreadyGraduated {
 		t.Fatal(grad, duplicate)
@@ -796,7 +822,7 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 		var queue interfaceshttpstudy.ReviewQueueResult
 		check(t, json.Unmarshal(raw, &queue))
 		if strings.Contains(string(raw), `"word"`) || strings.Contains(string(raw), `"lemma"`) || len(queue.Items) != 1 || len(full.Items) != 1 ||
-			queue.Items[0].WordID != full.Items[0].Word.ID || queue.TodayReviewed != full.TodayReviewed {
+			queue.Items[0].ScheduleVersion != full.Items[0].ScheduleVersion || queue.Items[0].WordID != full.Items[0].Word.ID || queue.TodayReviewed != full.TodayReviewed {
 			t.Fatal(string(raw))
 		}
 		q, f := queue.Items[0].Intervals, full.Items[0].Intervals
@@ -806,15 +832,17 @@ func TestSyncPullAndReviewQueue(t *testing.T) {
 			}
 		}
 		var result interfaceshttpstudy.ReviewResult
-		a.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":%q}`, id, rating), 200, &result)
+		a.key = rand.Text()
+		a.request(t, "POST", "review/submit", ratingBody(id, rating, queue.Items[0].ScheduleVersion), 200, &result)
 		page := get[interfaceshttpstudy.PullResult](t, a, fmt.Sprintf("sync/pull?since_seq=%d", since))
-		if result.SyncSeq <= since || page.NextSeq != result.SyncSeq || len(page.Items) != 1 || page.Items[0].SyncSeq != result.SyncSeq || page.Items[0].Reps != result.Reps || page.Items[0].Lapses != result.Lapses {
+		if result.ScheduleVersion != queue.Items[0].ScheduleVersion+1 || page.Items[0].ScheduleVersion != result.ScheduleVersion || result.SyncSeq <= since || page.NextSeq != result.SyncSeq || len(page.Items) != 1 || page.Items[0].SyncSeq != result.SyncSeq || page.Items[0].Reps != result.Reps || page.Items[0].Lapses != result.Lapses {
 			t.Fatal(page, result)
 		}
 		since = result.SyncSeq
 	}
 	var repeat interfaceshttpstudy.ReviewResult
-	a.request(t, "POST", "review/submit", fmt.Sprintf(`{"word_id":%d,"rating":"good"}`, id), 200, &repeat)
+	a.key = rand.Text()
+	a.request(t, "POST", "review/submit", ratingBody(id, "good", 4), 200, &repeat)
 	if !repeat.AlreadyReviewed || repeat.SyncSeq != since {
 		t.Fatal(repeat)
 	}
@@ -1361,4 +1389,36 @@ func TestCaptureDeadlinesAndConflict(t *testing.T) {
 			t.Fatal(left)
 		}
 	}
+}
+
+func TestRequiredStudyHeadersAndVersions(t *testing.T) {
+	c := start(t, true).register(t, rand.Text())
+	learn := get[interfaceshttpstudy.LearnSessionResult](t, c, "learn/session")
+	id := learn.Items[0].Word.ID
+	for path, body := range map[string]string{
+		"learn/graduate":         graduationBody(learn, id, false),
+		"review/submit":          ratingBody(id, "good", 0),
+		"practice/sprint/finish": `{"total":2,"correct":1,"duration_ms":1000}`,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, c.server.URL+"/api/"+path, strings.NewReader(body))
+		check(t, err)
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Add("Idempotency-Key", "one")
+		req.Header.Add("Idempotency-Key", "two")
+		res, err := c.server.Client().Do(req)
+		check(t, err)
+		check(t, res.Body.Close())
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatal(path, res.StatusCode)
+		}
+	}
+	c.key = rand.Text()
+	for _, body := range []string{`{"word_id":1,"had_errors":false,"deck_id":1}`, `{"word_id":1,"had_errors":false,"session_version":1}`, `{"word_id":1,"deck_id":1,"session_version":1}`} {
+		c.request(t, "POST", "learn/graduate", body, 400, nil)
+	}
+	for _, body := range []string{`{"word_id":1,"rating":"good"}`, ratingBody(id, "good", -1), `{"word_id":1,"rating":"good","schedule_version":null}`} {
+		c.request(t, "POST", "review/submit", body, 400, nil)
+	}
+	c.request(t, "POST", "review/submit", ratingBody(id, "good", 0), 409, nil)
 }

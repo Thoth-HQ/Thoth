@@ -30,10 +30,8 @@ func TestCustomDeckValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, owned := range []bool{false, true} {
-		for _, active := range []bool{false, true} {
-			if (errors.Is(ValidateShelfRemoval(owned, active), ErrInvalidInput)) != (owned || active) {
-				t.Fatal(owned, active)
-			}
+		if errors.Is(ValidateShelfRemoval(owned), ErrInvalidInput) != owned {
+			t.Fatal(owned)
 		}
 	}
 }

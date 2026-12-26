@@ -7,45 +7,21 @@ FROM study_operations
 WHERE user_id = $1 AND operation_key = $2;
 
 -- name: InsertStudyOperation :exec
-INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash)
-VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: LockUserDeckSettings :exec
 SELECT pg_advisory_xact_lock(hashtext('thoth.user_deck_settings'), hashtext(sqlc.arg(user_id)::bigint::text));
 
--- name: InsertDefaultActiveDeck :exec
+-- name: ActivateFallbackDeck :exec
 INSERT INTO user_deck_settings (user_id, deck_id, is_active)
 SELECT sqlc.arg(user_id)::bigint, d.id, TRUE
 FROM decks d
-WHERE d.is_public = TRUE
-ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id
+WHERE d.id <> sqlc.arg(excluded_id) AND (d.is_public OR d.owner_user_id = sqlc.arg(user_id))
+  AND NOT EXISTS (SELECT 1 FROM user_deck_settings WHERE user_id = sqlc.arg(user_id) AND is_active)
+ORDER BY d.is_public DESC, (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id
 LIMIT 1
-ON CONFLICT DO NOTHING;
-
--- name: ActivateDefaultDeckIfNone :exec
-UPDATE user_deck_settings AS u
-SET is_active = TRUE, updated_at = now()
-WHERE u.user_id = sqlc.arg(user_id)
-  AND u.deck_id = (
-      SELECT d.id FROM decks d WHERE d.is_public = TRUE
-      ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id LIMIT 1
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM user_deck_settings a WHERE a.user_id = sqlc.arg(user_id) AND a.is_active
-  );
-
--- name: ActivateOwnedFallbackIfNone :exec
-UPDATE user_deck_settings AS u
-SET is_active = TRUE, updated_at = now()
-WHERE u.user_id = sqlc.arg(user_id)
-  AND u.deck_id = (
-      SELECT d.id FROM decks d
-      WHERE d.owner_user_id = sqlc.arg(user_id) AND d.id <> sqlc.arg(excluded_id)
-      ORDER BY d.id LIMIT 1
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM user_deck_settings a WHERE a.user_id = sqlc.arg(user_id) AND a.is_active
-  );
+ON CONFLICT (user_id, deck_id) DO UPDATE SET is_active = TRUE, updated_at = now();
 
 -- name: DeactivateOtherDecks :exec
 UPDATE user_deck_settings
@@ -80,7 +56,7 @@ WHERE user_id = $1 AND word_id = $2
 FOR UPDATE;
 
 -- name: LockUserProgressForReview :one
-SELECT status, fsrs_card, due_at, reps, lapses, sync_seq
+SELECT status, fsrs_card, due_at, reps, lapses, sync_seq, schedule_version
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE;
@@ -147,7 +123,7 @@ WITH latest AS (
       AND l.reviewed_at >= sqlc.arg(day_start) AND l.reviewed_at < sqlc.arg(day_end)
     ORDER BY l.word_id, l.reviewed_at DESC, l.id DESC
 )
-SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
+SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses, p.schedule_version
 FROM user_progress p LEFT JOIN latest l ON l.word_id = p.word_id
 WHERE p.user_id = sqlc.arg(user_id) AND p.status = 'learned'
   AND (p.due_at <= sqlc.arg(occurred_at)::timestamptz OR l.rating = 'again')
@@ -176,10 +152,11 @@ SELECT EXISTS (
 UPDATE user_progress
 SET status = 'learned', fsrs_card = sqlc.arg(fsrs_card), due_at = sqlc.arg(due_at)::timestamptz,
     reps = sqlc.arg(reps), lapses = sqlc.arg(lapses),
+    schedule_version = schedule_version + 1,
     sync_seq = nextval('user_progress_sync_seq'),
     last_review_at = sqlc.arg(occurred_at)::timestamptz, updated_at = sqlc.arg(occurred_at)
 WHERE user_id = sqlc.arg(user_id) AND word_id = sqlc.arg(word_id)
-RETURNING sync_seq;
+RETURNING sync_seq, schedule_version;
 
 -- name: InsertReviewLog :exec
 INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
@@ -283,7 +260,7 @@ ORDER BY p.updated_at DESC, w.id
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: PullProgress :many
-SELECT word_id, status, is_favorite, due_at, reps, lapses, sync_seq, updated_at
+SELECT word_id, status, is_favorite, due_at, reps, lapses, sync_seq, updated_at, schedule_version
 FROM user_progress
 WHERE user_id = sqlc.arg(user_id) AND sync_seq > 0 AND sync_seq > sqlc.arg(since_seq)
 ORDER BY sync_seq
@@ -470,3 +447,15 @@ WHERE cw.user_id = sqlc.arg(user_id)
   AND (sqlc.narg(word_id)::bigint IS NULL OR cw.word_id = sqlc.narg(word_id))
   AND cw.context_sentence <> '' AND cw.surface_form <> ''
 ORDER BY c.created_at DESC, cw.capture_id DESC, cw.sort_order, cw.lemma LIMIT sqlc.arg(candidate_limit);
+
+-- name: DeleteExpiredStudyOperation :exec
+DELETE FROM study_operations WHERE user_id = $1 AND operation_key = $2 AND created_at < $3;
+
+-- name: DeleteExpiredSprintSession :exec
+DELETE FROM sprint_sessions WHERE user_id = $1 AND operation_key = $2 AND created_at < $3;
+
+-- name: PruneStudyOperations :exec
+DELETE FROM study_operations WHERE created_at < $1;
+
+-- name: PruneSprintSessions :exec
+DELETE FROM sprint_sessions WHERE created_at < $1;

@@ -118,7 +118,11 @@ test('learn three-stage graduation persists across reload', async ({ page }) => 
         res => res.request().method() === 'POST' && res.url().includes('/api/learn/graduate') && res.status() === 200,
       )
       await nextButton.click()
-      await graduatePromise
+      const graduate = await graduatePromise
+      expect(graduate.request().headers()['idempotency-key']).toBeTruthy()
+      expect(graduate.request().postDataJSON()).toMatchObject({
+        deck_id: expect.any(Number), session_version: 1, had_errors: false,
+      })
       graduated = true
     } else {
       await nextButton.click()
@@ -134,6 +138,35 @@ test('learn three-stage graduation persists across reload', async ({ page }) => 
   await expect(page.getByRole('button', { name: /Learn\s*1/ })).toBeVisible()
 
   errors.assertClean()
+})
+
+test('switching away and back invalidates a Learn checkpoint and rejects the old session', async ({ page }) => {
+  await registerViaUI(page, `e2e-switch-${Date.now()}@example.invalid`, 'StrongPass123!', 'Deck Test')
+  await page.getByRole('button', { name: /Learn\s*2/ }).click()
+  await page.getByRole('button', { name: wordGlosses.eten }).click()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  const checkpoint = () => page.evaluate(() => JSON.parse(localStorage.getItem('thoth.learn.checkpoint.v1') ?? 'null'))
+  await expect.poll(async () => (await checkpoint())?.queue.some((entry: { stage: number }) => entry.stage === 1)).toBe(true)
+  const saved = await checkpoint()
+  await page.goto('/library?view=decks')
+  await page.getByRole('tab', { name: 'Catalog' }).click()
+  const core = page.getByRole('button').filter({ hasText: 'Core' })
+  const general = page.getByRole('button').filter({ hasText: 'General' })
+  await core.click()
+  await expect(general).toBeEnabled()
+  expect(await checkpoint()).toBeNull()
+  await general.click()
+  await expect(core).toBeEnabled()
+
+  const headers = { Authorization: 'Bearer ' + await page.evaluate(() => localStorage.getItem('thoth.token')) }
+  const fresh = await (await page.request.get('/api/learn/session', { headers })).json()
+  expect(fresh).toMatchObject({ deck_id: saved.deckId, session_version: saved.sessionVersion + 2 })
+  const data = { word_id: fresh.items[0].word.id, deck_id: saved.deckId, session_version: saved.sessionVersion, had_errors: false }
+  expect((await page.request.post('/api/learn/graduate', { headers, data })).status()).toBe(400)
+  const stale = await page.request.post('/api/learn/graduate', {
+    headers: { ...headers, 'Idempotency-Key': 'stale-session' }, data,
+  })
+  expect(stale.status()).toBe(409)
 })
 
 test('a due word is reviewable after 150 reviews and stays complete across reload', async ({ page }) => {
@@ -161,7 +194,10 @@ test('a due word is reviewable after 150 reviews and stays complete across reloa
     res => res.request().method() === 'POST' && res.url().includes('/api/review/submit') && res.status() === 200,
   )
   await page.getByRole('button', { name: /Good/ }).click()
-  await submitPromise
+  const submit = await submitPromise
+  expect(submit.request().headers()['idempotency-key']).toBeTruthy()
+  expect(submit.request().postDataJSON()).toMatchObject({ rating: 'good', schedule_version: 1 })
+  expect(await submit.json()).toMatchObject({ schedule_version: 2 })
 
   await expect(page.getByRole('heading', { name: 'All due reviews done for today' })).toBeVisible()
 

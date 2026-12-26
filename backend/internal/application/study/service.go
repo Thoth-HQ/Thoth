@@ -108,13 +108,23 @@ func (s *Service) LearnSession(ctx context.Context, userID int64) (LearnSessionR
 	if err != nil || len(questions) == 0 {
 		return result, err
 	}
-	pool, err := s.catalog.Distractors(ctx, userID, deck.ID)
+	pool, err := s.catalog.Distractors(ctx, userID, deck.ID, false)
 	if err != nil {
 		return result, err
 	}
+	exhaustive := false
 	for _, q := range questions {
 		answer := domainstudy.Choice{WordID: q.ID, POS: q.POS, EN: q.EN}
-		result.Items = append(result.Items, LearnItem{Word: q.Word, Choices: domainstudy.SelectChoices(answer, q.Excluded, pool)})
+		choices := domainstudy.SelectChoices(answer, q.Excluded, pool)
+		if len(choices) < 4 && !exhaustive {
+			pool, err = s.catalog.Distractors(ctx, userID, deck.ID, true)
+			if err != nil {
+				return result, err
+			}
+			exhaustive = true
+			choices = domainstudy.SelectChoices(answer, q.Excluded, pool)
+		}
+		result.Items = append(result.Items, LearnItem{Word: q.Word, Choices: choices})
 	}
 	return result, nil
 }
@@ -132,14 +142,18 @@ func (s *Service) operation(userID, wordID int64, at time.Time, rawKey string, m
 		at = s.now()
 	}
 	at = at.UTC().Truncate(time.Microsecond)
-	return domainstudy.Operation{UserID: userID, WordID: wordID, OccurredAt: at, Day: domainstudy.LocalDay(at, s.loc), OperationKey: key, DurationMS: duration, StudySeconds: seconds}, nil
+	return domainstudy.Operation{Location: s.loc, UserID: userID, WordID: wordID, OccurredAt: at, Day: domainstudy.LocalDay(at, s.loc), OperationKey: key, DurationMS: duration, StudySeconds: seconds}, nil
 }
 
 func (s *Service) GraduateLearn(ctx context.Context, in GraduateInput) (domainstudy.GraduateResult, error) {
+	if in.DeckID <= 0 || in.SessionVersion <= 0 {
+		return domainstudy.GraduateResult{}, domainstudy.ErrInvalidInput
+	}
 	op, err := s.operation(in.UserID, in.WordID, in.OccurredAt, in.OperationKey, in.DurationMS)
 	if err != nil {
 		return domainstudy.GraduateResult{}, err
 	}
+	op.DeckID, op.SessionVersion = in.DeckID, in.SessionVersion
 	result, err := s.progress.GraduateLearn(ctx, op, in.HadErrors, s.engine)
 	if err == nil {
 		slog.DebugContext(ctx, "learn graduate completed", "word_id", op.WordID, "had_errors", in.HadErrors, "has_op_key", op.OperationKey != "",
@@ -204,7 +218,7 @@ func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) 
 		if err != nil {
 			return result, err
 		}
-		result.Items = append(result.Items, ReviewItem{Word: candidate.Word, Intervals: intervals})
+		result.Items = append(result.Items, ReviewItem{ScheduleVersion: candidate.ScheduleVersion, Word: candidate.Word, Intervals: intervals})
 	}
 	slog.DebugContext(ctx, "review queue built", "mode", mode, "compact", opts.Compact, "has_deck_filter", opts.DeckID != nil, "limit", limit,
 		"today_reviewed", result.TodayReviewed, "items_count", len(result.Items))
@@ -212,6 +226,9 @@ func (s *Service) Review(ctx context.Context, userID int64, opts ReviewOptions) 
 }
 
 func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy.ReviewResult, error) {
+	if in.ScheduleVersion < 0 {
+		return domainstudy.ReviewResult{}, domainstudy.ErrInvalidInput
+	}
 	if _, err := domainsrs.ParseRating(string(in.Rating)); err != nil {
 		return domainstudy.ReviewResult{}, domainstudy.ErrInvalidInput
 	}
@@ -219,6 +236,7 @@ func (s *Service) SubmitReview(ctx context.Context, in ReviewInput) (domainstudy
 	if err != nil {
 		return domainstudy.ReviewResult{}, err
 	}
+	op.ScheduleVersion = in.ScheduleVersion
 	result, err := s.progress.SubmitReview(ctx, op, in.Rating, s.engine)
 	if err == nil {
 		slog.DebugContext(ctx, "review submit completed", "word_id", op.WordID, "rating", in.Rating, "has_op_key", op.OperationKey != "",

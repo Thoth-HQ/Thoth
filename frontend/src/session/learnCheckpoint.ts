@@ -16,6 +16,7 @@ export interface LearnCheckpoint {
   version: 1
   userId: number
   deckId: number
+  sessionVersion: number
   date: string
   queue: LearnCheckpointEntry[]
   savedAt: number
@@ -28,10 +29,11 @@ function validEntry(entry: LearnCheckpointEntry) {
     Number.isSafeInteger(entry.lastExampleIndex) && entry.lastExampleIndex >= -1
 }
 
-export function loadLearnCheckpoint(userId: number, deckId: number, date = learnDate()): LearnCheckpoint | null {
+export function loadLearnCheckpoint(userId: number, deckId: number, sessionVersion: number, date = learnDate()): LearnCheckpoint | null {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (saved?.version !== 1 || saved.userId !== userId || saved.deckId !== deckId || saved.date !== date ||
+        !Number.isSafeInteger(sessionVersion) || sessionVersion <= 0 || saved.sessionVersion !== sessionVersion ||
         !Number.isSafeInteger(saved.savedAt) || saved.savedAt < 0 ||
         !Array.isArray(saved.queue) || !saved.queue.length || !saved.queue.every(validEntry)) return null
     return saved
@@ -44,7 +46,7 @@ export function saveLearnCheckpoint(checkpoint: LearnCheckpoint): void {
   if (!checkpoint.queue.length) return clearLearnCheckpoint()
   try {
     localStorage.setItem(key, JSON.stringify(checkpoint, [
-      'version', 'userId', 'deckId', 'date', 'queue', 'savedAt',
+      'version', 'userId', 'deckId', 'sessionVersion', 'date', 'queue', 'savedAt',
       'wordId', 'stage', 'sessionErrors', 'lastExampleIndex',
     ]))
   } catch {

@@ -13,15 +13,18 @@ import (
 )
 
 type graduateRequest struct {
-	DurationMS optional[int] `json:"duration_ms"`
-	WordID     int64         `json:"word_id"`
-	HadErrors  bool          `json:"had_errors"`
+	DeckID         int64         `json:"deck_id"`
+	SessionVersion int64         `json:"session_version"`
+	DurationMS     optional[int] `json:"duration_ms"`
+	WordID         int64         `json:"word_id"`
+	HadErrors      *bool         `json:"had_errors"`
 }
 
 type reviewRequest struct {
-	DurationMS optional[int]    `json:"duration_ms"`
-	WordID     int64            `json:"word_id"`
-	Rating     domainsrs.Rating `json:"rating"`
+	ScheduleVersion *int64           `json:"schedule_version"`
+	DurationMS      optional[int]    `json:"duration_ms"`
+	WordID          int64            `json:"word_id"`
+	Rating          domainsrs.Rating `json:"rating"`
 }
 
 type DeckList struct {
@@ -29,6 +32,7 @@ type DeckList struct {
 }
 
 type ActiveDeck struct {
+	SessionVersion          int64  `json:"-"`
 	ID                      int64  `json:"id"`
 	Slug                    string `json:"slug"`
 	Name                    string `json:"name"`
@@ -58,6 +62,7 @@ type DeckSettingsPatch struct {
 }
 
 type HomeSummary struct {
+	SessionVersion int64             `json:"session_version"`
 	Preferences    PreferencesResult `json:"preferences"`
 	ActiveDeck     ActiveDeck        `json:"active_deck"`
 	LearnRemaining int               `json:"learn_remaining"`
@@ -146,6 +151,8 @@ type LearnItem struct {
 }
 
 type LearnSessionResult struct {
+	SessionVersion          int64       `json:"session_version"`
+	DeckID                  int64       `json:"deck_id"`
 	Deck                    ActiveDeck  `json:"deck"`
 	HideArticleBeforeAnswer bool        `json:"hide_article_before_answer"`
 	DailyNewLimit           int         `json:"daily_new_limit"`
@@ -154,8 +161,9 @@ type LearnSessionResult struct {
 }
 
 type ReviewItem struct {
-	Word      Word    `json:"word"`
-	Intervals Preview `json:"intervals"`
+	ScheduleVersion int64   `json:"schedule_version"`
+	Word            Word    `json:"word"`
+	Intervals       Preview `json:"intervals"`
 }
 
 type ReviewSessionResult struct {
@@ -181,6 +189,7 @@ type GraduateResult struct {
 }
 
 type ReviewResult struct {
+	ScheduleVersion int64     `json:"schedule_version"`
 	SyncSeq         int64     `json:"sync_seq"`
 	Intervals       *Preview  `json:"intervals,omitempty"`
 	AlreadyReviewed bool      `json:"already_reviewed"`
@@ -221,7 +230,7 @@ func deckSummary(d domainstudy.DeckSummary) DeckSummary {
 
 func homeSummary(h domainstudy.HomeSummary) HomeSummary {
 	return HomeSummary{
-		ActiveDeck: ActiveDeck(h.ActiveDeck), LearnRemaining: h.LearnRemaining, ReviewDue: h.ReviewDue,
+		SessionVersion: h.ActiveDeck.SessionVersion, ActiveDeck: ActiveDeck(h.ActiveDeck), LearnRemaining: h.LearnRemaining, ReviewDue: h.ReviewDue,
 		TodayLearned: h.TodayLearned, TodayReviewed: h.TodayReviewed, CheckedInToday: h.CheckedInToday,
 		StreakDays: h.StreakDays, Preferences: PreferencesResult(h.Preferences),
 	}
@@ -242,7 +251,7 @@ func word(w domainstudy.Word) Word {
 
 func learnSession(s applicationstudy.LearnSessionResult) LearnSessionResult {
 	return LearnSessionResult{
-		Deck: ActiveDeck(s.Deck), HideArticleBeforeAnswer: s.HideArticleBeforeAnswer,
+		DeckID: s.Deck.ID, SessionVersion: s.Deck.SessionVersion, Deck: ActiveDeck(s.Deck), HideArticleBeforeAnswer: s.HideArticleBeforeAnswer,
 		DailyNewLimit: s.DailyNewLimit, TodayLearned: s.TodayLearned,
 		Items: mapSlice(s.Items, func(item applicationstudy.LearnItem) LearnItem {
 			return LearnItem{
@@ -261,7 +270,7 @@ func reviewSession(s applicationstudy.ReviewSessionResult) ReviewSessionResult {
 	return ReviewSessionResult{
 		TodayReviewed: s.TodayReviewed,
 		Items: mapSlice(s.Items, func(item applicationstudy.ReviewItem) ReviewItem {
-			return ReviewItem{Word: word(item.Word), Intervals: preview(item.Intervals)}
+			return ReviewItem{ScheduleVersion: item.ScheduleVersion, Word: word(item.Word), Intervals: preview(item.Intervals)}
 		}),
 	}
 }
@@ -275,7 +284,7 @@ func graduateResult(r domainstudy.GraduateResult) GraduateResult {
 
 func reviewResult(r domainstudy.ReviewResult) ReviewResult {
 	result := ReviewResult{
-		SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
+		ScheduleVersion: r.ScheduleVersion, SyncSeq: r.SyncSeq, AlreadyReviewed: r.AlreadyReviewed, WordID: r.WordID, Status: r.Status,
 		DueAt: r.DueAt, Reps: r.Reps, Lapses: r.Lapses,
 	}
 	if r.Intervals != nil {
@@ -361,14 +370,15 @@ func deckPack(p domainstudy.DeckPack) DeckPack {
 }
 
 type ProgressItem struct {
-	WordID     int64      `json:"word_id"`
-	Status     string     `json:"status"`
-	IsFavorite bool       `json:"is_favorite"`
-	DueAt      *time.Time `json:"due_at"`
-	Reps       int        `json:"reps"`
-	Lapses     int        `json:"lapses"`
-	SyncSeq    int64      `json:"sync_seq"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ScheduleVersion int64      `json:"schedule_version"`
+	WordID          int64      `json:"word_id"`
+	Status          string     `json:"status"`
+	IsFavorite      bool       `json:"is_favorite"`
+	DueAt           *time.Time `json:"due_at"`
+	Reps            int        `json:"reps"`
+	Lapses          int        `json:"lapses"`
+	SyncSeq         int64      `json:"sync_seq"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 type PullResult struct {
@@ -379,8 +389,9 @@ type PullResult struct {
 }
 
 type QueueItem struct {
-	WordID    int64   `json:"word_id"`
-	Intervals Preview `json:"intervals"`
+	ScheduleVersion int64   `json:"schedule_version"`
+	WordID          int64   `json:"word_id"`
+	Intervals       Preview `json:"intervals"`
 }
 
 type ReviewQueueResult struct {

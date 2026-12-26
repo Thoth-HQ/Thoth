@@ -88,7 +88,10 @@ SEED_USER_ID="$(printf '%s' "$REGISTER_JSON" | node -e "const d=JSON.parse(requi
 SESSION_JSON="$(curl -fsS -H "Authorization: Bearer $SEED_TOKEN" "$E2E_BACKEND_URL/api/learn/session")"
 WORD_ID="$(printf '%s' "$SESSION_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const eten=d.items.find(i=>i.word.lemma==='eten'); console.log((eten??d.items[0]).word.id);")"
 
-GRADUATE_BODY="$(printf '{"word_id":%s,"had_errors":false}' "$WORD_ID")"
+GRADUATE_BODY="$(printf '%s' "$SESSION_JSON" | node -e "
+  const {deck_id, session_version} = JSON.parse(require('fs').readFileSync(0,'utf8'))
+  console.log(JSON.stringify({word_id: Number(process.argv[1]), had_errors: false, deck_id, session_version}))
+" "$WORD_ID")"
 curl -fsS -X POST \
   -H "Authorization: Bearer $SEED_TOKEN" \
   -H "Content-Type: application/json" \

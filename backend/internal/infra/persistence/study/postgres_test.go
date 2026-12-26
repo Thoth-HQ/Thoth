@@ -2,6 +2,7 @@ package infrastudy
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/domain/study"
 	"thoth/backend/internal/infra/database"
+	"thoth/backend/internal/testdb"
 )
 
 func check(t *testing.T, err error) {
@@ -47,9 +49,25 @@ func testService(t *testing.T) *fixture {
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	check(t, err)
 	s := &fixture{pool: pool, loc: loc}
-	s.Service = applicationstudy.NewWithClock(NewCatalog(pool, ""), NewProgress(pool), domainsrs.New(), loc, func() time.Time { return s.now() })
+	repo := NewProgress(pool)
+	repo.now = func() time.Time { return s.now() }
+	s.Service = applicationstudy.NewWithClock(NewCatalog(pool, ""), repo, domainsrs.New(), loc, func() time.Time { return s.now() })
 	s.now = func() time.Time { return time.Date(2026, 3, 28, 23, 59, 59, 0, loc) }
 	return s
+}
+
+func (s *fixture) graduation(t *testing.T, uid int64, in applicationstudy.GraduateInput) applicationstudy.GraduateInput {
+	t.Helper()
+	deck, err := NewProgress(s.pool).EnsureActiveDeck(t.Context(), uid)
+	check(t, err)
+	in.UserID, in.DeckID, in.SessionVersion = uid, deck.ID, deck.SessionVersion
+	return in
+}
+
+func (s *fixture) activate(t *testing.T, uid int64, slug string) {
+	t.Helper()
+	_, err := s.UpdateDeckSettings(t.Context(), uid, idFor(t, s, slug), domainstudy.DeckSettingsPatch{IsActive: new(true)})
+	check(t, err)
 }
 
 func user(t *testing.T, s *fixture) int64 {
@@ -158,7 +176,7 @@ func TestSharedProgressAndGrammar(t *testing.T) {
 	if len(found) != 3 {
 		t.Fatal(found)
 	}
-	_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: eten, HadErrors: false})
+	_, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: eten, HadErrors: false}))
 	check(t, err)
 	d, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{IsActive: new(true)})
 	check(t, err)
@@ -178,7 +196,7 @@ func TestLastNewWordChoices(t *testing.T) {
 		t.Fatal(len(session.Items))
 	}
 	last, learned := session.Items[0].Word.ID, session.Items[1].Word.ID
-	_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: learned, HadErrors: false})
+	_, err = s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: learned, HadErrors: false}))
 	check(t, err)
 	_, err = s.pool.Exec(ctx, `INSERT INTO user_progress(user_id,word_id,status)
  SELECT $1,id,'mastered' FROM words WHERE id NOT IN ($2,$3)`, u, last, learned)
@@ -244,8 +262,11 @@ func TestConcurrentGraduate(t *testing.T) {
 	s := testService(t)
 	u, ctx, w := user(t, s), t.Context(), idFor(t, s, "eten")
 	var results [8]domainstudy.GraduateResult
+	input := s.graduation(t, u, applicationstudy.GraduateInput{WordID: w, HadErrors: true})
 	concurrent(t, func(i int) error {
-		r, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: true})
+		in := input
+		in.OperationKey = fmt.Sprint(i)
+		r, err := s.GraduateLearn(ctx, in)
 		results[i] = r
 		return err
 	})
@@ -269,10 +290,13 @@ func TestConcurrentGraduate(t *testing.T) {
 func TestConcurrentIdempotencyKeys(t *testing.T) {
 	s := testService(t)
 	ctx, u, w := t.Context(), user(t, s), idFor(t, s, "eten")
+	// Keep the later post-midnight retry within the seven-day window.
+	s.now = func() time.Time { return time.Date(2026, 10, 20, 12, 0, 0, 0, s.loc) }
+	input := s.graduation(t, u, applicationstudy.GraduateInput{WordID: w, OperationKey: " graduate "})
 	var graduates [8]domainstudy.GraduateResult
 	concurrent(t, func(i int) error {
 		var err error
-		graduates[i], err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false, OperationKey: " graduate "})
+		graduates[i], err = s.GraduateLearn(ctx, input)
 		return err
 	})
 	wantGraduate := graduates[0]
@@ -296,7 +320,7 @@ func TestConcurrentIdempotencyKeys(t *testing.T) {
 	var reviews [8]domainstudy.ReviewResult
 	concurrent(t, func(i int) error {
 		var err error
-		reviews[i], err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
+		reviews[i], err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
 		return err
 	})
 	wantReview := reviews[0]
@@ -320,12 +344,12 @@ func TestConcurrentIdempotencyKeys(t *testing.T) {
 	if len(session.Items) != 0 {
 		t.Fatal("unfinished retest carried past local midnight")
 	}
-	replay, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
+	replay, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, UserID: u, WordID: w, Rating: domainsrs.RatingAgain, OperationKey: "review"})
 	check(t, err)
 	if !reflect.DeepEqual(replay, wantReview) {
 		t.Fatal("review response changed after midnight", replay)
 	}
-	grad, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false, OperationKey: "graduate"})
+	grad, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{WordID: w, HadErrors: false, OperationKey: "graduate"}))
 	check(t, err)
 	if grad != wantGraduate {
 		t.Fatal("graduation replay returned later review state", grad)
@@ -346,13 +370,14 @@ func TestReviewSessionRetests(t *testing.T) {
 	ctx, u := t.Context(), user(t, s)
 	general := idFor(t, s, "dutch-general")
 	eten, fiets := idFor(t, s, "eten"), idFor(t, s, "fiets")
+	s.activate(t, u, "dutch-core")
 	for _, id := range []int64{eten, fiets} {
-		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id, HadErrors: false})
+		_, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: id, HadErrors: false}))
 		check(t, err)
 	}
 	now := time.Date(2026, 10, 25, 23, 59, 59, 0, s.loc)
 	s.now = func() time.Time { return now }
-	again, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: eten, Rating: domainsrs.RatingAgain})
+	again, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: eten, Rating: domainsrs.RatingAgain})
 	check(t, err)
 	session, err := s.ReviewSession(ctx, u, nil)
 	check(t, err)
@@ -360,7 +385,7 @@ func TestReviewSessionRetests(t *testing.T) {
 		again.Intervals == nil || *again.Intervals != session.Items[1].Intervals {
 		t.Fatal("expected one due card and updated retest preview", len(session.Items), again)
 	}
-	_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: fiets, Rating: domainsrs.RatingAgain})
+	_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: fiets, Rating: domainsrs.RatingAgain})
 	check(t, err)
 	session, err = s.ReviewSession(ctx, u, &general)
 	check(t, err)
@@ -376,7 +401,7 @@ func TestReviewSessionRetests(t *testing.T) {
 		t.Fatal("expected both retests exactly once", len(session.Items))
 	}
 	for id, rating := range map[int64]domainsrs.Rating{eten: domainsrs.RatingGood, fiets: domainsrs.RatingHard} {
-		result, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: rating})
+		result, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 2, OperationKey: rand.Text(), UserID: u, WordID: id, Rating: rating})
 		check(t, err)
 		if result.AlreadyReviewed || result.Intervals != nil {
 			t.Fatal(result)
@@ -392,13 +417,16 @@ func TestReviewSessionRetests(t *testing.T) {
 func TestConcurrentDailyNewLimit(t *testing.T) {
 	s := testService(t)
 	ctx, u := t.Context(), user(t, s)
-	words := []int64{idFor(t, s, "eten"), idFor(t, s, "fiets")}
+	words := []int64{idFor(t, s, "eten"), idFor(t, s, "uitspraak")}
 	_, err := s.UpdateDeckSettings(ctx, u, idFor(t, s, "dutch-general"), domainstudy.DeckSettingsPatch{DailyNewLimit: new(1)})
 	check(t, err)
 	var results [8]domainstudy.GraduateResult
 	var errs [8]error
+	input := s.graduation(t, u, applicationstudy.GraduateInput{})
 	concurrent(t, func(i int) error {
-		results[i], errs[i] = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: words[i%2], HadErrors: false})
+		in := input
+		in.OperationKey, in.WordID = fmt.Sprint(i), words[i%2]
+		results[i], errs[i] = s.GraduateLearn(ctx, in)
 		return nil
 	})
 	var winner domainstudy.GraduateResult
@@ -419,7 +447,7 @@ func TestConcurrentDailyNewLimit(t *testing.T) {
 	if fresh != 1 || blocked != 4 {
 		t.Fatal(fresh, blocked)
 	}
-	retry, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: winner.WordID, HadErrors: true})
+	retry, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: winner.WordID, HadErrors: true}))
 	check(t, err)
 	winner.AlreadyGraduated = true
 	if retry != winner {
@@ -439,25 +467,28 @@ func TestConcurrentReviewRetries(t *testing.T) {
 		t.Run(string(rating), func(t *testing.T) {
 			s := testService(t)
 			ctx, u, w := t.Context(), user(t, s), idFor(t, s, "eten")
-			grad, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: w, HadErrors: false})
+			grad, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: w, HadErrors: false}))
 			check(t, err)
-			if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: rating}); !errors.Is(err, domainstudy.ErrNotDue) {
+			if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: w, Rating: rating}); !errors.Is(err, domainstudy.ErrNotDue) {
 				t.Fatal(err)
 			}
 			s.now = func() time.Time { return grad.DueAt }
-			var results [8]domainstudy.ReviewResult
+			var conflicts [8]bool
 			concurrent(t, func(i int) error {
-				r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: rating})
-				results[i] = r
+				r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: w, Rating: rating, ScheduleVersion: 1, OperationKey: fmt.Sprint(i)})
+				if errors.Is(err, domainstudy.ErrConflict) {
+					conflicts[i] = true
+					return nil
+				}
+				if err == nil && (r.WordID != w || r.Status != "learned" || r.Reps != 2 || r.ScheduleVersion != 2 || r.AlreadyReviewed) {
+					return fmt.Errorf("unexpected review: %+v", r)
+				}
 				return err
 			})
 			fresh := 0
-			for _, r := range results {
-				if !r.AlreadyReviewed {
+			for _, conflict := range conflicts {
+				if !conflict {
 					fresh++
-				}
-				if r.WordID != w || r.Status != "learned" || r.Reps != 2 || r.Lapses != 0 || !r.DueAt.Equal(results[0].DueAt) {
-					t.Fatal(r)
 				}
 			}
 			var logs, reps, reviewed int
@@ -485,7 +516,7 @@ func TestLocalDayAndLimits(t *testing.T) {
 		if len(session.Items) != 1 {
 			t.Fatal(len(session.Items))
 		}
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: session.Items[0].Word.ID, HadErrors: false})
+		_, err = s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: session.Items[0].Word.ID, HadErrors: false}))
 		check(t, err)
 		session, err = s.LearnSession(ctx, u)
 		check(t, err)
@@ -537,7 +568,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 	_, err := s.UpdateDeckSettings(ctx, a, core, domainstudy.DeckSettingsPatch{IsActive: new(true)})
 	check(t, err)
 	for _, w := range []int64{fiets, eten} {
-		_, err = s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: a, WordID: w, HadErrors: false})
+		_, err = s.GraduateLearn(ctx, s.graduation(t, a, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: w, HadErrors: false}))
 		check(t, err)
 	}
 	_, err = s.UpdateWordFlags(ctx, a, eten, domainstudy.WordFlagsPatch{IsFavorite: new(true)})
@@ -564,13 +595,13 @@ func TestReviewsAndIsolation(t *testing.T) {
 	if h.ReviewDue != 2 || h.CheckedInToday {
 		t.Fatal(h)
 	}
-	r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingAgain})
+	r, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: a, WordID: eten, Rating: domainsrs.RatingAgain})
 	check(t, err)
 	if !r.DueAt.Equal(preview.Again.DueAt) || r.Reps != 2 {
 		t.Fatal(r)
 	}
 	now = now.Add(24*time.Hour + 58*time.Minute)
-	r, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood})
+	r, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 2, OperationKey: rand.Text(), UserID: a, WordID: eten, Rating: domainsrs.RatingGood})
 	check(t, err)
 	if r.Reps != 3 {
 		t.Fatal(r)
@@ -609,7 +640,7 @@ func TestReviewsAndIsolation(t *testing.T) {
 			t.Fatal(filter)
 		}
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: b, WordID: eten, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 0, OperationKey: rand.Text(), UserID: b, WordID: eten, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
 		t.Fatal(err)
 	}
 	flags, err := s.UpdateWordFlags(ctx, b, eten, domainstudy.WordFlagsPatch{Mastered: new(true)})
@@ -618,10 +649,10 @@ func TestReviewsAndIsolation(t *testing.T) {
 		t.Fatal(flags)
 	}
 	now = now.Add(time.Minute)
-	if _, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingHard}); !errors.Is(err, domainstudy.ErrNotDue) {
+	if _, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 3, OperationKey: rand.Text(), UserID: a, WordID: eten, Rating: domainsrs.RatingHard}); !errors.Is(err, domainstudy.ErrNotDue) {
 		t.Fatalf("previous day's review allowed: %v", err)
 	}
-	_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: fiets, Rating: domainsrs.RatingHard})
+	_, err = s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: a, WordID: fiets, Rating: domainsrs.RatingHard})
 	check(t, err)
 	stats, err = s.Stats(ctx, a, 2)
 	check(t, err)
@@ -635,7 +666,8 @@ func TestFlagsPaginationStats(t *testing.T) {
 	u, ctx := user(t, s), t.Context()
 	fiets, eten := idFor(t, s, "fiets"), idFor(t, s, "eten")
 	general := idFor(t, s, "dutch-general")
-	_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: eten, HadErrors: false})
+	s.activate(t, u, "dutch-core")
+	_, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: eten, HadErrors: false}))
 	check(t, err)
 	for _, id := range []int64{fiets, eten} {
 		flags, err := s.UpdateWordFlags(ctx, u, id, domainstudy.WordFlagsPatch{Mastered: new(true), IsFavorite: new(true)})
@@ -643,10 +675,10 @@ func TestFlagsPaginationStats(t *testing.T) {
 		if flags.Status != "mastered" || !flags.IsFavorite {
 			t.Fatal(flags)
 		}
-		if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id, HadErrors: false}); !errors.Is(err, domainstudy.ErrWordMastered) {
+		if _, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: id, HadErrors: false})); !errors.Is(err, domainstudy.ErrWordMastered) {
 			t.Fatal(err)
 		}
-		if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
+		if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: map[bool]int64{true: 1}[id == eten], OperationKey: rand.Text(), UserID: u, WordID: id, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotLearned) {
 			t.Fatal(err)
 		}
 	}
@@ -698,13 +730,13 @@ func TestValidation(t *testing.T) {
 	if _, err := s.UpdateDeckSettings(ctx, u, missing, domainstudy.DeckSettingsPatch{IsActive: new(true)}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: missing, HadErrors: false}); !errors.Is(err, domainstudy.ErrNotFound) {
+	if _, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: missing, HadErrors: false})); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: "easy"}); !errors.Is(err, domainstudy.ErrInvalidInput) {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: missing, Rating: "easy"}); !errors.Is(err, domainstudy.ErrInvalidInput) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: missing, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotFound) {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: missing, Rating: domainsrs.RatingGood}); !errors.Is(err, domainstudy.ErrNotFound) {
 		t.Fatal(err)
 	}
 	if _, err := s.ReviewSession(ctx, u, &missing); !errors.Is(err, domainstudy.ErrNotFound) {
@@ -804,14 +836,17 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 	ctx, a, b := t.Context(), user(t, s), user(t, s)
 	eten, fiets := idFor(t, s, "eten"), idFor(t, s, "fiets")
 	at := time.Date(2026, 3, 29, 0, 1, 0, 123456789, s.loc)
-	input := applicationstudy.GraduateInput{UserID: a, WordID: eten, OperationKey: "same", OccurredAt: at}
+	s.now = func() time.Time { return at }
+	s.activate(t, a, "dutch-core")
+	s.activate(t, b, "dutch-core")
+	input := s.graduation(t, a, applicationstudy.GraduateInput{WordID: eten, OperationKey: "same", OccurredAt: at})
 	grad, err := s.GraduateLearn(ctx, input)
 	check(t, err)
 	input.WordID = fiets
 	if _, err := s.GraduateLearn(ctx, input); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
-	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingGood, OperationKey: "same"}); !errors.Is(err, domainstudy.ErrConflict) {
+	if _, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, UserID: a, WordID: eten, Rating: domainsrs.RatingGood, OperationKey: "same"}); !errors.Is(err, domainstudy.ErrConflict) {
 		t.Fatal(err)
 	}
 	input.UserID = b
@@ -825,9 +860,11 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 	if logged != at.UTC().Truncate(time.Microsecond) {
 		t.Fatal(logged)
 	}
-	review := applicationstudy.ReviewInput{UserID: a, WordID: eten, Rating: domainsrs.RatingAgain, OccurredAt: grad.DueAt, OperationKey: "again"}
+	s.now = func() time.Time { return grad.DueAt }
+	review := applicationstudy.ReviewInput{ScheduleVersion: 1, UserID: a, WordID: eten, Rating: domainsrs.RatingAgain, OccurredAt: grad.DueAt, OperationKey: "again"}
 	_, err = s.SubmitReview(ctx, review)
 	check(t, err)
+	review.ScheduleVersion++
 	review.Rating, review.OperationKey = domainsrs.RatingHard, "hard"
 	_, err = s.SubmitReview(ctx, review)
 	check(t, err)
@@ -850,9 +887,9 @@ func TestOperationScopeAndStoredResponse(t *testing.T) {
 		}
 	}
 	assertKeys(read("same"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_graduated")
-	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed")
+	assertKeys(read("hard"), "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "schedule_version", "already_reviewed")
 	again := read("again")
-	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "already_reviewed", "intervals")
+	assertKeys(again, "word_id", "status", "due_at", "reps", "lapses", "sync_seq", "schedule_version", "already_reviewed", "intervals")
 	var intervals map[string]json.RawMessage
 	check(t, json.Unmarshal(again["intervals"], &intervals))
 	assertKeys(intervals, "good", "hard", "again")
@@ -906,11 +943,15 @@ func TestDeckWordConcurrentEdits(t *testing.T) {
 	if pack.ContentVersion != 5 || len(pack.Words) != 0 {
 		t.Fatal(pack)
 	}
+	stale := applicationstudy.GraduateInput{UserID: a, WordID: ids[0], DeckID: d.ID, SessionVersion: session.Deck.SessionVersion, OperationKey: "removed"}
+	if _, err := s.GraduateLearn(ctx, stale); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal("removed word", err)
+	}
 	check(t, s.DeleteDeck(ctx, a, d.ID))
-	var slug string
-	check(t, s.pool.QueryRow(ctx, `SELECT d.slug FROM user_deck_settings u JOIN decks d ON d.id=u.deck_id WHERE u.user_id=$1 AND u.is_active`, a).Scan(&slug))
-	if slug != "dutch-general" {
-		t.Fatal(slug)
+	home, err := s.Home(ctx, a)
+	check(t, err)
+	if home.ActiveDeck.Slug != "dutch-general" || home.ActiveDeck.SessionVersion != session.Deck.SessionVersion+1 {
+		t.Fatal(home)
 	}
 }
 
@@ -924,7 +965,7 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 	check(t, err)
 	flags, err := s.UpdateWordFlags(ctx, a, word, domainstudy.WordFlagsPatch{IsFavorite: new(true)})
 	check(t, err)
-	input := applicationstudy.GraduateInput{UserID: a, WordID: word, OperationKey: "learn"}
+	input := s.graduation(t, a, applicationstudy.GraduateInput{WordID: word, OperationKey: "learn"})
 	g, err := s.GraduateLearn(ctx, input)
 	check(t, err)
 	if flags.SyncSeq <= 0 || g.SyncSeq <= flags.SyncSeq {
@@ -953,7 +994,7 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 			session.Items[0].Word.Lemma != "eten" || compact.Items[0].Intervals != session.Items[0].Intervals {
 			t.Fatal(session, compact)
 		}
-		review := applicationstudy.ReviewInput{UserID: a, WordID: word, Rating: rating, OperationKey: fmt.Sprint(i)}
+		review := applicationstudy.ReviewInput{ScheduleVersion: compact.Items[0].ScheduleVersion, UserID: a, WordID: word, Rating: rating, OperationKey: fmt.Sprint(i)}
 		result, err := s.SubmitReview(ctx, review)
 		check(t, err)
 		replay, err := s.SubmitReview(ctx, review)
@@ -966,7 +1007,7 @@ func TestProgressSyncAndCompactQueue(t *testing.T) {
 	}
 	replay, err := s.GraduateLearn(ctx, input)
 	check(t, err)
-	input.OperationKey = ""
+	input.OperationKey = "second"
 	duplicate, err := s.GraduateLearn(ctx, input)
 	check(t, err)
 	if replay.SyncSeq != g.SyncSeq || duplicate.SyncSeq != last || !duplicate.AlreadyGraduated {
@@ -1006,9 +1047,9 @@ func TestOwnedFallbackWithoutPublicDecks(t *testing.T) {
 func TestConcurrentReviewsWithoutActiveDeck(t *testing.T) {
 	s := testService(t)
 	u, ctx := user(t, s), t.Context()
-	words := []int64{idFor(t, s, "eten"), idFor(t, s, "fiets")}
+	words := []int64{idFor(t, s, "eten"), idFor(t, s, "uitspraak")}
 	for _, id := range words {
-		_, err := s.GraduateLearn(ctx, applicationstudy.GraduateInput{UserID: u, WordID: id})
+		_, err := s.GraduateLearn(ctx, s.graduation(t, u, applicationstudy.GraduateInput{OperationKey: rand.Text(), WordID: id}))
 		check(t, err)
 	}
 	now := s.now().AddDate(0, 1, 0)
@@ -1018,7 +1059,7 @@ func TestConcurrentReviewsWithoutActiveDeck(t *testing.T) {
 	results := make(chan error, 2)
 	for _, id := range words {
 		go func() {
-			_, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{UserID: u, WordID: id, Rating: domainsrs.RatingAgain})
+			_, err := s.SubmitReview(ctx, applicationstudy.ReviewInput{ScheduleVersion: 1, OperationKey: rand.Text(), UserID: u, WordID: id, Rating: domainsrs.RatingAgain})
 			results <- err
 		}()
 	}
@@ -1036,7 +1077,7 @@ func TestConcurrentReviewsWithoutActiveDeck(t *testing.T) {
 func TestOperationPayloadMismatch(t *testing.T) {
 	s := testService(t)
 	uid, ctx, id := user(t, s), t.Context(), idFor(t, s, "eten")
-	learn := applicationstudy.GraduateInput{UserID: uid, WordID: id, OperationKey: "learn", DurationMS: new(100)}
+	learn := s.graduation(t, uid, applicationstudy.GraduateInput{WordID: id, OperationKey: "learn", DurationMS: new(100)})
 	grad, err := s.GraduateLearn(ctx, learn)
 	check(t, err)
 	changed := learn
@@ -1055,10 +1096,11 @@ func TestOperationPayloadMismatch(t *testing.T) {
 	if got, err := s.GraduateLearn(ctx, changed); err != nil || got != grad {
 		t.Fatal(got, err)
 	}
-	review := applicationstudy.ReviewInput{UserID: uid, WordID: id, OperationKey: "review", Rating: domainsrs.RatingHard, OccurredAt: grad.DueAt}
+	s.now = func() time.Time { return grad.DueAt }
+	review := applicationstudy.ReviewInput{ScheduleVersion: 1, UserID: uid, WordID: id, OperationKey: "review", Rating: domainsrs.RatingHard, OccurredAt: grad.DueAt}
 	_, err = s.SubmitReview(ctx, review)
 	check(t, err)
-	for i := range 3 {
+	for i := range 4 {
 		changed := review
 		switch i {
 		case 0:
@@ -1067,9 +1109,138 @@ func TestOperationPayloadMismatch(t *testing.T) {
 			changed.Rating = domainsrs.RatingAgain
 		case 2:
 			changed.DurationMS = new(99)
+		case 3:
+			changed.ScheduleVersion++
 		}
 		if _, err = s.SubmitReview(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
 			t.Fatal(i, err)
 		}
+	}
+}
+
+func TestLearnSessionSwitchBackAndMembership(t *testing.T) {
+	s := testService(t)
+	ctx, uid := t.Context(), user(t, s)
+	first, err := s.LearnSession(ctx, uid)
+	check(t, err)
+	deck := first.Deck
+	_, err = s.UpdateDeckSettings(ctx, uid, deck.ID, domainstudy.DeckSettingsPatch{DailyNewLimit: new(17), HideArticleBeforeAnswer: new(true), IsActive: new(true)})
+	check(t, err)
+	in := applicationstudy.GraduateInput{UserID: uid, WordID: idFor(t, s, "fiets"), DeckID: deck.ID, SessionVersion: deck.SessionVersion, OperationKey: "learn"}
+	if _, err = s.GraduateLearn(ctx, in); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal(err)
+	}
+	in.WordID = first.Items[0].Word.ID
+	original, err := s.GraduateLearn(ctx, in)
+	check(t, err)
+	s.activate(t, uid, "dutch-core")
+	changed := in
+	changed.DeckID = idFor(t, s, "dutch-core")
+	if _, err := s.GraduateLearn(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal("key reused with another deck", err)
+	}
+	changed = in
+	changed.SessionVersion++
+	if _, err := s.GraduateLearn(ctx, changed); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal("key reused with another version", err)
+	}
+	replay, err := s.GraduateLearn(ctx, in)
+	check(t, err)
+	original.Replayed = true
+	if replay != original {
+		t.Fatal(replay)
+	}
+	in.OperationKey = "stale"
+	in.WordID = first.Items[1].Word.ID
+	if _, err = s.GraduateLearn(ctx, in); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal(err)
+	}
+	s.activate(t, uid, "dutch-general")
+	if _, err = s.GraduateLearn(ctx, in); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal(err)
+	}
+	home, err := s.Home(ctx, uid)
+	check(t, err)
+	if home.ActiveDeck.SessionVersion != deck.SessionVersion+2 || home.TodayLearned != 1 || home.LearnRemaining != 1 {
+		t.Fatal(home)
+	}
+}
+
+func TestStudyReplayExpiry(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Fresh(t)
+	_, err := pool.Exec(ctx, `INSERT INTO users(email,password_hash) VALUES ('expiry@example.invalid','!');
+ INSERT INTO decks(slug,name,is_public) VALUES ('dutch-general','General',true);
+ INSERT INTO words(lemma,senses,examples) VALUES ('eten','[]','[]');
+ INSERT INTO deck_words(deck_id,word_id,sort_order) VALUES (1,1,1)`)
+	check(t, err)
+	loc, err := time.LoadLocation("Europe/Amsterdam")
+	check(t, err)
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, loc)
+	repo := NewProgress(pool)
+	repo.now = func() time.Time { return now }
+	s := applicationstudy.NewWithClock(NewCatalog(pool, ""), repo, domainsrs.New(), loc, repo.now)
+	const uid int64 = 1
+	learn := applicationstudy.GraduateInput{UserID: uid, DeckID: 1, SessionVersion: 1, WordID: 1, OperationKey: "learn"}
+	sprint := applicationstudy.SprintInput{UserID: uid, OperationKey: "sprint", Total: 3, Correct: 2, DurationMS: 2000}
+	write := func(replay, already bool) {
+		t.Helper()
+		g, err := s.GraduateLearn(ctx, learn)
+		check(t, err)
+		r, err := s.FinishSprint(ctx, sprint)
+		check(t, err)
+		if g.Replayed != replay || g.AlreadyGraduated != already || r.AlreadyRecorded != replay {
+			t.Fatal(g, r)
+		}
+	}
+	write(false, false)
+	now = now.Add(168 * time.Hour)
+	check(t, repo.PruneExpired(ctx))
+	write(true, false)
+	now = now.Add(time.Microsecond)
+	write(false, true)
+	now = now.Add(169 * time.Hour)
+	check(t, repo.PruneExpired(ctx))
+	var valid bool
+	check(t, pool.QueryRow(ctx, `SELECT
+ NOT EXISTS(SELECT FROM study_operations WHERE user_id=$1)
+ AND NOT EXISTS(SELECT FROM sprint_sessions WHERE user_id=$1)
+ AND (SELECT count(*)=1 FROM review_logs WHERE user_id=$1)
+ AND (SELECT schedule_version=1 FROM user_progress WHERE user_id=$1)
+ AND (SELECT sum(learned_count)=1 AND sum(study_seconds)=4 FROM daily_checkins WHERE user_id=$1)`, uid).Scan(&valid))
+	if !valid {
+		t.Fatal("expiry changed study data or left expired records")
+	}
+}
+
+func TestReviewAcceptanceAfterMidnightAndFavorite(t *testing.T) {
+	s := testService(t)
+	ctx, uid := t.Context(), user(t, s)
+	word := idFor(t, s, "eten")
+	_, err := s.GraduateLearn(ctx, s.graduation(t, uid, applicationstudy.GraduateInput{WordID: word, OperationKey: "graduate"}))
+	check(t, err)
+	accepted := time.Date(2026, 10, 26, 0, 0, 1, 0, s.loc)
+	s.now = func() time.Time { return accepted }
+	queue, err := s.ReviewQueue(ctx, uid, nil)
+	check(t, err)
+	_, err = s.UpdateWordFlags(ctx, uid, word, domainstudy.WordFlagsPatch{IsFavorite: new(true)})
+	check(t, err)
+	in := applicationstudy.ReviewInput{UserID: uid, WordID: word, OperationKey: "again", Rating: domainsrs.RatingAgain, ScheduleVersion: queue.Items[0].ScheduleVersion, OccurredAt: accepted.Add(-2 * time.Second)}
+	r, err := s.SubmitReview(ctx, in)
+	check(t, err)
+	if r.ScheduleVersion != 2 {
+		t.Fatal(r)
+	}
+	in.OperationKey = "another-device"
+	if _, err = s.SubmitReview(ctx, in); !errors.Is(err, domainstudy.ErrConflict) {
+		t.Fatal(err)
+	}
+	var ok bool
+	check(t, s.pool.QueryRow(ctx, `SELECT
+ (SELECT reviewed_count=1 AND checkin_date='2026-10-26' FROM daily_checkins WHERE user_id=$1 AND reviewed_count>0)
+ AND (SELECT count(*)=1 AND max(reviewed_at)=$2 FROM review_logs WHERE user_id=$1 AND mode='review')
+ AND (SELECT is_favorite AND schedule_version=2 AND reps=2 FROM user_progress WHERE user_id=$1)`, uid, accepted).Scan(&ok))
+	if !ok {
+		t.Fatal("incorrect acceptance time or stale write")
 	}
 }

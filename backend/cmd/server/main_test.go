@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -62,7 +64,15 @@ func TestServe(t *testing.T) {
 				metrics.Addr = busy.Addr().String()
 			}
 			done := make(chan error, 1)
-			go func() { done <- serve(ctx, api, metrics) }()
+			cleanup := make(chan struct{})
+			go func() {
+				done <- serve(ctx, api, metrics, func(ctx context.Context) error { close(cleanup); <-ctx.Done(); return ctx.Err() })
+			}()
+			select {
+			case <-cleanup:
+			case <-ctx.Done():
+				t.Fatal("cleanup did not start")
+			}
 			waitReady := func(ready <-chan net.Listener) net.Listener {
 				t.Helper()
 				select {
@@ -150,7 +160,32 @@ func TestServeAPIBindFailure(t *testing.T) {
 	}
 	defer func() { _ = busy.Close() }()
 	api := &http.Server{ReadHeaderTimeout: time.Second, Addr: busy.Addr().String()}
-	if err := serve(t.Context(), api, nil); err == nil {
+	if err := serve(t.Context(), api, nil, nil); err == nil {
 		t.Fatal("expected API bind error")
 	}
+}
+
+func TestPruneStudyReplays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var calls atomic.Int32
+		go pruneStudyReplays(ctx, func(context.Context) error { calls.Add(1); return nil })
+		synctest.Wait()
+		if calls := calls.Load(); calls != 1 {
+			t.Fatal("startup", calls)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if calls := calls.Load(); calls != 2 {
+			t.Fatal("hourly", calls)
+		}
+		cancel()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if calls := calls.Load(); calls != 2 {
+			t.Fatal("after shutdown", calls)
+		}
+	})
 }

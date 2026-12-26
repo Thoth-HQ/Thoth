@@ -89,7 +89,7 @@ it('samples synchronously by seen, active deck and remaining words', () => {
     if (id < 3) return
     return {
       word_id: id, status: id === 5 ? 'mastered' : 'learned', is_favorite: false, due_at: null,
-      reps: 3, lapses: 3, sync_seq: 10, updated_at: '2026-01-03',
+      reps: 3, lapses: 3, sync_seq: 10, schedule_version: 2, updated_at: '2026-01-03',
     }
   })
   const items = sampleLocalSpelling(7)!

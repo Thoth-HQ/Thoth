@@ -3,6 +3,7 @@ package domainstudy
 import "time"
 
 type ActiveDeck struct {
+	SessionVersion          int64
 	ID                      int64
 	Slug                    string
 	Name                    string
@@ -76,6 +77,7 @@ type LearnQuestion struct {
 }
 
 type ReviewCandidate struct {
+	ScheduleVersion int64
 	Word
 	CardJSON []byte
 }

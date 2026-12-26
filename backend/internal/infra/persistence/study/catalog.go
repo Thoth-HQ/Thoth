@@ -54,12 +54,16 @@ func (r *CatalogRepository) NewDeckWords(ctx context.Context, userID, deckID int
 	return questions, nil
 }
 
-func (r *CatalogRepository) Distractors(ctx context.Context, userID, deckID int64) ([]domainstudy.Candidate, error) {
-	deck, err := r.queries.ListDeckDistractors(ctx, sqlcdb.ListDeckDistractorsParams{UserID: userID, DeckID: deckID})
+func (r *CatalogRepository) Distractors(ctx context.Context, userID, deckID int64, exhaustive bool) ([]domainstudy.Candidate, error) {
+	var deckLimit, globalLimit *int32
+	if !exhaustive {
+		deckLimit, globalLimit = new(int32(250)), new(int32(150))
+	}
+	deck, err := r.queries.ListDeckDistractors(ctx, sqlcdb.ListDeckDistractorsParams{CandidateLimit: deckLimit, UserID: userID, DeckID: deckID})
 	if err != nil {
 		return nil, err
 	}
-	global, err := r.queries.ListGlobalDistractors(ctx)
+	global, err := r.queries.ListGlobalDistractors(ctx, globalLimit)
 	if err != nil {
 		return nil, err
 	}

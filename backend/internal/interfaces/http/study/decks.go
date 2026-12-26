@@ -154,6 +154,6 @@ func (h Handler) ReviewQueue(_ http.ResponseWriter, r *http.Request, uid int64) 
 	result, err := h.review(r, uid, true)
 	return ReviewQueueResult{TodayReviewed: result.TodayReviewed,
 		Items: mapSlice(result.Items, func(item applicationstudy.ReviewItem) QueueItem {
-			return QueueItem{WordID: item.Word.ID, Intervals: preview(item.Intervals)}
+			return QueueItem{ScheduleVersion: item.ScheduleVersion, WordID: item.Word.ID, Intervals: preview(item.Intervals)}
 		})}, err
 }

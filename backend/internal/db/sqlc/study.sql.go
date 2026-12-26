@@ -13,45 +13,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activateDefaultDeckIfNone = `-- name: ActivateDefaultDeckIfNone :exec
-UPDATE user_deck_settings AS u
-SET is_active = TRUE, updated_at = now()
-WHERE u.user_id = $1
-  AND u.deck_id = (
-      SELECT d.id FROM decks d WHERE d.is_public = TRUE
-      ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id LIMIT 1
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM user_deck_settings a WHERE a.user_id = $1 AND a.is_active
-  )
+const activateFallbackDeck = `-- name: ActivateFallbackDeck :exec
+INSERT INTO user_deck_settings (user_id, deck_id, is_active)
+SELECT $1::bigint, d.id, TRUE
+FROM decks d
+WHERE d.id <> $2 AND (d.is_public OR d.owner_user_id = $1)
+  AND NOT EXISTS (SELECT 1 FROM user_deck_settings WHERE user_id = $1 AND is_active)
+ORDER BY d.is_public DESC, (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id
+LIMIT 1
+ON CONFLICT (user_id, deck_id) DO UPDATE SET is_active = TRUE, updated_at = now()
 `
 
-func (q *Queries) ActivateDefaultDeckIfNone(ctx context.Context, userID int64) error {
-	_, err := q.db.Exec(ctx, activateDefaultDeckIfNone, userID)
-	return err
-}
-
-const activateOwnedFallbackIfNone = `-- name: ActivateOwnedFallbackIfNone :exec
-UPDATE user_deck_settings AS u
-SET is_active = TRUE, updated_at = now()
-WHERE u.user_id = $1
-  AND u.deck_id = (
-      SELECT d.id FROM decks d
-      WHERE d.owner_user_id = $1 AND d.id <> $2
-      ORDER BY d.id LIMIT 1
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM user_deck_settings a WHERE a.user_id = $1 AND a.is_active
-  )
-`
-
-type ActivateOwnedFallbackIfNoneParams struct {
+type ActivateFallbackDeckParams struct {
 	UserID     int64
 	ExcludedID int64
 }
 
-func (q *Queries) ActivateOwnedFallbackIfNone(ctx context.Context, arg ActivateOwnedFallbackIfNoneParams) error {
-	_, err := q.db.Exec(ctx, activateOwnedFallbackIfNone, arg.UserID, arg.ExcludedID)
+func (q *Queries) ActivateFallbackDeck(ctx context.Context, arg ActivateFallbackDeckParams) error {
+	_, err := q.db.Exec(ctx, activateFallbackDeck, arg.UserID, arg.ExcludedID)
 	return err
 }
 
@@ -269,6 +248,36 @@ func (q *Queries) DeleteDeckWord(ctx context.Context, arg DeleteDeckWordParams) 
 	var word_id int64
 	err := row.Scan(&word_id)
 	return word_id, err
+}
+
+const deleteExpiredSprintSession = `-- name: DeleteExpiredSprintSession :exec
+DELETE FROM sprint_sessions WHERE user_id = $1 AND operation_key = $2 AND created_at < $3
+`
+
+type DeleteExpiredSprintSessionParams struct {
+	UserID       int64
+	OperationKey string
+	CreatedAt    time.Time
+}
+
+func (q *Queries) DeleteExpiredSprintSession(ctx context.Context, arg DeleteExpiredSprintSessionParams) error {
+	_, err := q.db.Exec(ctx, deleteExpiredSprintSession, arg.UserID, arg.OperationKey, arg.CreatedAt)
+	return err
+}
+
+const deleteExpiredStudyOperation = `-- name: DeleteExpiredStudyOperation :exec
+DELETE FROM study_operations WHERE user_id = $1 AND operation_key = $2 AND created_at < $3
+`
+
+type DeleteExpiredStudyOperationParams struct {
+	UserID       int64
+	OperationKey string
+	CreatedAt    time.Time
+}
+
+func (q *Queries) DeleteExpiredStudyOperation(ctx context.Context, arg DeleteExpiredStudyOperationParams) error {
+	_, err := q.db.Exec(ctx, deleteExpiredStudyOperation, arg.UserID, arg.OperationKey, arg.CreatedAt)
+	return err
 }
 
 const deleteFavoriteExample = `-- name: DeleteFavoriteExample :one
@@ -755,21 +764,6 @@ func (q *Queries) HasSameDayReview(ctx context.Context, arg HasSameDayReviewPara
 	return exists, err
 }
 
-const insertDefaultActiveDeck = `-- name: InsertDefaultActiveDeck :exec
-INSERT INTO user_deck_settings (user_id, deck_id, is_active)
-SELECT $1::bigint, d.id, TRUE
-FROM decks d
-WHERE d.is_public = TRUE
-ORDER BY (d.slug = 'dutch-essentials') DESC, (d.slug = 'dutch-general') DESC, d.id
-LIMIT 1
-ON CONFLICT DO NOTHING
-`
-
-func (q *Queries) InsertDefaultActiveDeck(ctx context.Context, userID int64) error {
-	_, err := q.db.Exec(ctx, insertDefaultActiveDeck, userID)
-	return err
-}
-
 const insertReviewLog = `-- name: InsertReviewLog :exec
 INSERT INTO review_logs (user_id, word_id, mode, rating, reviewed_at, duration_ms)
 VALUES ($1, $2, $3, $4, $5, $6::int)
@@ -827,8 +821,8 @@ func (q *Queries) InsertSprintSession(ctx context.Context, arg InsertSprintSessi
 }
 
 const insertStudyOperation = `-- name: InsertStudyOperation :exec
-INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO study_operations (user_id, operation_key, operation, word_id, response, request_hash, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertStudyOperationParams struct {
@@ -838,6 +832,7 @@ type InsertStudyOperationParams struct {
 	WordID       int64
 	Response     json.RawMessage
 	RequestHash  string
+	CreatedAt    time.Time
 }
 
 func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error {
@@ -848,6 +843,7 @@ func (q *Queries) InsertStudyOperation(ctx context.Context, arg InsertStudyOpera
 		arg.WordID,
 		arg.Response,
 		arg.RequestHash,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -1452,7 +1448,7 @@ WITH latest AS (
       AND l.reviewed_at >= $5 AND l.reviewed_at < $6
     ORDER BY l.word_id, l.reviewed_at DESC, l.id DESC
 )
-SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses
+SELECT p.word_id, p.fsrs_card, p.status, p.is_favorite, p.due_at, p.reps, p.lapses, p.schedule_version
 FROM user_progress p LEFT JOIN latest l ON l.word_id = p.word_id
 WHERE p.user_id = $1 AND p.status = 'learned'
   AND (p.due_at <= $2::timestamptz OR l.rating = 'again')
@@ -1474,13 +1470,14 @@ type ListReviewQueueParams struct {
 }
 
 type ListReviewQueueRow struct {
-	WordID     int64
-	FSRSCard   json.RawMessage
-	Status     string
-	IsFavorite bool
-	DueAt      *time.Time
-	Reps       int32
-	Lapses     int32
+	WordID          int64
+	FSRSCard        json.RawMessage
+	Status          string
+	IsFavorite      bool
+	DueAt           *time.Time
+	Reps            int32
+	Lapses          int32
+	ScheduleVersion int64
 }
 
 func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error) {
@@ -1507,6 +1504,7 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 			&i.DueAt,
 			&i.Reps,
 			&i.Lapses,
+			&i.ScheduleVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -1705,7 +1703,7 @@ func (q *Queries) LockUserProgressForGraduate(ctx context.Context, arg LockUserP
 }
 
 const lockUserProgressForReview = `-- name: LockUserProgressForReview :one
-SELECT status, fsrs_card, due_at, reps, lapses, sync_seq
+SELECT status, fsrs_card, due_at, reps, lapses, sync_seq, schedule_version
 FROM user_progress
 WHERE user_id = $1 AND word_id = $2
 FOR UPDATE
@@ -1717,12 +1715,13 @@ type LockUserProgressForReviewParams struct {
 }
 
 type LockUserProgressForReviewRow struct {
-	Status   string
-	FSRSCard json.RawMessage
-	DueAt    *time.Time
-	Reps     int32
-	Lapses   int32
-	SyncSeq  int64
+	Status          string
+	FSRSCard        json.RawMessage
+	DueAt           *time.Time
+	Reps            int32
+	Lapses          int32
+	SyncSeq         int64
+	ScheduleVersion int64
 }
 
 func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserProgressForReviewParams) (LockUserProgressForReviewRow, error) {
@@ -1735,12 +1734,31 @@ func (q *Queries) LockUserProgressForReview(ctx context.Context, arg LockUserPro
 		&i.Reps,
 		&i.Lapses,
 		&i.SyncSeq,
+		&i.ScheduleVersion,
 	)
 	return i, err
 }
 
+const pruneSprintSessions = `-- name: PruneSprintSessions :exec
+DELETE FROM sprint_sessions WHERE created_at < $1
+`
+
+func (q *Queries) PruneSprintSessions(ctx context.Context, createdAt time.Time) error {
+	_, err := q.db.Exec(ctx, pruneSprintSessions, createdAt)
+	return err
+}
+
+const pruneStudyOperations = `-- name: PruneStudyOperations :exec
+DELETE FROM study_operations WHERE created_at < $1
+`
+
+func (q *Queries) PruneStudyOperations(ctx context.Context, createdAt time.Time) error {
+	_, err := q.db.Exec(ctx, pruneStudyOperations, createdAt)
+	return err
+}
+
 const pullProgress = `-- name: PullProgress :many
-SELECT word_id, status, is_favorite, due_at, reps, lapses, sync_seq, updated_at
+SELECT word_id, status, is_favorite, due_at, reps, lapses, sync_seq, updated_at, schedule_version
 FROM user_progress
 WHERE user_id = $1 AND sync_seq > 0 AND sync_seq > $2
 ORDER BY sync_seq
@@ -1754,14 +1772,15 @@ type PullProgressParams struct {
 }
 
 type PullProgressRow struct {
-	WordID     int64
-	Status     string
-	IsFavorite bool
-	DueAt      *time.Time
-	Reps       int32
-	Lapses     int32
-	SyncSeq    int64
-	UpdatedAt  time.Time
+	WordID          int64
+	Status          string
+	IsFavorite      bool
+	DueAt           *time.Time
+	Reps            int32
+	Lapses          int32
+	SyncSeq         int64
+	UpdatedAt       time.Time
+	ScheduleVersion int64
 }
 
 func (q *Queries) PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error) {
@@ -1782,6 +1801,7 @@ func (q *Queries) PullProgress(ctx context.Context, arg PullProgressParams) ([]P
 			&i.Lapses,
 			&i.SyncSeq,
 			&i.UpdatedAt,
+			&i.ScheduleVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -1811,10 +1831,11 @@ const updateProgressScheduled = `-- name: UpdateProgressScheduled :one
 UPDATE user_progress
 SET status = 'learned', fsrs_card = $1, due_at = $2::timestamptz,
     reps = $3, lapses = $4,
+    schedule_version = schedule_version + 1,
     sync_seq = nextval('user_progress_sync_seq'),
     last_review_at = $5::timestamptz, updated_at = $5
 WHERE user_id = $6 AND word_id = $7
-RETURNING sync_seq
+RETURNING sync_seq, schedule_version
 `
 
 type UpdateProgressScheduledParams struct {
@@ -1827,7 +1848,12 @@ type UpdateProgressScheduledParams struct {
 	WordID     int64
 }
 
-func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (int64, error) {
+type UpdateProgressScheduledRow struct {
+	SyncSeq         int64
+	ScheduleVersion int64
+}
+
+func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error) {
 	row := q.db.QueryRow(ctx, updateProgressScheduled,
 		arg.FSRSCard,
 		arg.DueAt,
@@ -1837,9 +1863,9 @@ func (q *Queries) UpdateProgressScheduled(ctx context.Context, arg UpdateProgres
 		arg.UserID,
 		arg.WordID,
 	)
-	var sync_seq int64
-	err := row.Scan(&sync_seq)
-	return sync_seq, err
+	var i UpdateProgressScheduledRow
+	err := row.Scan(&i.SyncSeq, &i.ScheduleVersion)
+	return i, err
 }
 
 const updateWordFlags = `-- name: UpdateWordFlags :one

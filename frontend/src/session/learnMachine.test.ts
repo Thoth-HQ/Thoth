@@ -23,7 +23,7 @@ function item(id: number): LearnItem {
       collocations: [], derivatives: [], morphology: null, synonyms: [], audio_word_url: null,
       status: 'new', is_favorite: false, due_at: null, reps: 0, lapses: 0,
     },
-    choices: [{ word_id: id, pos: 'noun', en: 'car' }],
+    choices: [{ word_id: id, pos: 'noun', en: 'car' }, { word_id: 99, pos: 'noun', en: 'bus' }],
   }
 }
 
@@ -76,6 +76,19 @@ describe('Learn', () => {
     expect(restored.undoStack).toEqual([])
     expect(advanceDetail(markKnown(restored)).state.queue).toEqual(second().queue)
     expect(exportLearnCheckpointQueue(markKnown(second()))[0].stage).toBe(2)
+  })
+
+  it('never counts a single choice or its reveal as a correct answer', () => {
+    const target = item(1)
+    const prompt = initLearnSession([{ ...target, choices: target.choices.slice(0, 1) }])
+    expect(chooseOption(prompt, 1)).toBe(prompt)
+    expect(markKnown(prompt)).toBe(prompt)
+    const revealed = revealStage0(prompt)
+    expect(advanceDetail(revealed).state).toBe(revealed)
+    const retry = markUnknown(revealed)
+    expect(retry.queue[0]).toMatchObject({ stage: 0, sessionErrors: 1 })
+    expect(undo(retry)).toEqual(revealed)
+    expect(markKnown(revealStage0(retry)).queue[0]).toMatchObject({ stage: 1, sessionErrors: 1 })
   })
 
   it('initializes an empty session and ignores invalid actions', () => {

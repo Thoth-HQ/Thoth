@@ -37,8 +37,8 @@ func NormalizeSection(section string) (string, error) {
 	return section, nil
 }
 
-func ValidateShelfRemoval(owned, active bool) error {
-	if owned || active {
+func ValidateShelfRemoval(owned bool) error {
+	if owned {
 		return ErrInvalidInput
 	}
 	return nil
