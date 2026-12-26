@@ -68,6 +68,7 @@ type Sense struct {
 	POS         string  `json:"pos"`
 	NL          string  `json:"nl"`
 	EN          string  `json:"en"`
+	ZH          string  `json:"zh"`
 	Article     *string `json:"article"`
 	IsReflexive bool    `json:"is_reflexive"`
 }
@@ -77,6 +78,7 @@ type Example struct {
 	ID          int      `json:"id"`
 	NL          string   `json:"nl"`
 	EN          string   `json:"en"`
+	ZH          string   `json:"zh"`
 	TargetForms []string `json:"target_forms"`
 	AudioURL    *string  `json:"audio_url"`
 }
@@ -85,6 +87,7 @@ type Example struct {
 type Collocation struct {
 	Phrase string `json:"phrase"`
 	EN     string `json:"en"`
+	ZH     string `json:"zh"`
 }
 
 // Derivative stores a related word form.
@@ -92,27 +95,32 @@ type Derivative struct {
 	Word string `json:"word"`
 	POS  string `json:"pos"`
 	EN   string `json:"en"`
+	ZH   string `json:"zh"`
 }
 
-// Morphology breaks a word into morphemes with an English summary.
+// Morphology breaks a word into morphemes with a bilingual summary.
 type Morphology struct {
-	Parts   []MorphPart `json:"parts"`
-	Summary string      `json:"summary"`
+	Parts     []MorphPart `json:"parts"`
+	Summary   string      `json:"summary"`
+	SummaryZH string      `json:"summary_zh"`
 }
 
 // MorphPart describes one morpheme.
 type MorphPart struct {
-	Piece   string `json:"piece"`
-	Type    string `json:"type"`
-	Meaning string `json:"meaning"`
+	Piece     string `json:"piece"`
+	Type      string `json:"type"`
+	Meaning   string `json:"meaning"`
+	MeaningZH string `json:"meaning_zh"`
 }
 
 // Synonym stores a related word and its nuance.
 type Synonym struct {
-	Word   string `json:"word"`
-	POS    string `json:"pos"`
-	EN     string `json:"en"`
-	Nuance string `json:"nuance"`
+	Word     string `json:"word"`
+	POS      string `json:"pos"`
+	EN       string `json:"en"`
+	ZH       string `json:"zh"`
+	Nuance   string `json:"nuance"`
+	NuanceZH string `json:"nuance_zh"`
 }
 
 // DictEntry mirrors a dict_entries row.

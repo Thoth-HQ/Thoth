@@ -20,6 +20,7 @@ type WordSense struct {
 	Pos         string
 	NL          string
 	EN          string
+	ZH          string
 	Article     *string
 	IsReflexive *bool
 }
@@ -90,6 +91,7 @@ type SearchMatch struct {
 	Article     *string
 	Pos         *string
 	EN          string
+	ZH          string
 	MatchedForm *string
 }
 

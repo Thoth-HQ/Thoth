@@ -1,3 +1,4 @@
+import { translate } from '../i18n/messages'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Backdrop } from './Backdrop'
 
@@ -53,28 +54,28 @@ export class ErrorBoundary extends Component<Props, State> {
 
     const card = (
       <section role="alert" className="frost frost-strong flex w-full max-w-sm flex-col items-center gap-4 rounded-lg p-6 text-center">
-        <Heading className="text-xl font-semibold text-[var(--ink)]">This screen could not load</Heading>
+        <Heading className="text-xl font-semibold text-[var(--ink)]">{translate('This screen could not load')}</Heading>
         <div className="grid w-full grid-cols-2 gap-3">
           {variant === 'fullscreen' ? (
             <>
               <button type="button" onClick={this.reload}
                 className="min-h-[44px] rounded-sm bg-[var(--action-primary)] px-4 font-semibold text-white">
-                Reload
+                {translate('Reload')}
               </button>
               <button type="button" onClick={this.goHome}
                 className="min-h-[44px] rounded-sm border border-black/10 bg-white/75 px-4 font-medium text-[var(--ink)]">
-                Home
+                {translate('Home')}
               </button>
             </>
           ) : (
             <>
               <button type="button" onClick={this.reset}
                 className="min-h-[44px] rounded-sm bg-[var(--action-primary)] px-4 font-semibold text-white">
-                Try again
+                {translate('Try again')}
               </button>
               <button type="button" onClick={this.reload}
                 className="min-h-[44px] rounded-sm border border-black/10 bg-white/75 px-4 font-medium text-[var(--ink)]">
-                Reload
+                {translate('Reload')}
               </button>
             </>
           )}
@@ -87,7 +88,7 @@ export class ErrorBoundary extends Component<Props, State> {
     }
 
     return (
-      <main lang="en" className="safe-frame pb-[env(safe-area-inset-bottom)] isolate h-[100dvh] overflow-y-auto">
+      <main className="safe-frame pb-[env(safe-area-inset-bottom)] isolate h-[100dvh] overflow-y-auto">
         <Backdrop variant="soft" />
         <div className="flex min-h-full items-center justify-center p-5">{card}</div>
       </main>

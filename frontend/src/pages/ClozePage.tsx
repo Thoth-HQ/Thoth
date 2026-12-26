@@ -1,3 +1,4 @@
+import { useT, translate, gloss } from '../i18n/messages'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getClozePractice } from '../api/client'
 import { DrillClozeCard } from '../components/DrillCloze'
@@ -16,13 +17,14 @@ function parseSource(raw: string | null): ClozeSource {
 
 function backTarget(from: string | null): [string, string] {
   switch (from) {
-    case 'library-sentences': return ['/library?view=sentences', 'Back to Sentences']
-    case 'library': return ['/library', 'Back to Library']
-    default: return ['/practice', 'Back to Practice']
+    case 'library-sentences': return ['/library?view=sentences', translate('Back to Sentences')]
+    case 'library': return ['/library', translate('Back to Library')]
+    default: return ['/practice', translate('Back to Practice')]
   }
 }
 
 export function ClozePage({ userId }: { userId: number }) {
+  const t = useT()
   const [params] = useSearchParams()
   const source = parseSource(params.get('source'))
   const sentenceId = positiveInt(params.get('sentence_id'))
@@ -40,14 +42,14 @@ export function ClozePage({ userId }: { userId: number }) {
     <DrillSession<ClozeItem>
       key={params.toString()}
       userId={userId}
-      title="Sentence Cloze"
-      emptyTitle="No cloze sentences yet"
-      missedHeading="Missed sentences"
+      title={t('Sentence Cloze')}
+      emptyTitle={t('No cloze sentences yet')}
+      missedHeading={t('Missed sentences')}
       backTo={backTo}
       backLabel={backLabel}
       emptyAction={
         <Link to="/library?view=sentences" className="frost frost-strong flex min-h-[44px] items-center rounded-md px-5 text-sm font-semibold">
-          Saved sentences
+          {t('Saved sentences')}
         </Link>
       }
       sampleLocal={() => null}
@@ -61,7 +63,7 @@ export function ClozePage({ userId }: { userId: number }) {
       renderMissedContent={item => (
         <>
           <p lang="nl" className="text-sm font-semibold text-[var(--ink)]">{item.nl}</p>
-          {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
+          {gloss(item) && <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>}
         </>
       )}
       Card={DrillClozeCard}

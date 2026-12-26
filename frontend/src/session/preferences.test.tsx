@@ -34,7 +34,7 @@ afterEach(() => {
 
 it('starts with defaults without writing to localStorage on read', () => {
   setPreferencesUser(1)
-  expect(getPreferences()).toEqual({ autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
+  expect(getPreferences()).toEqual({ language: 'en', autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
   expect(localStorage.length).toBe(0)
 })
 
@@ -42,21 +42,21 @@ it('isolates persisted preferences per user and recovers from invalid JSON', () 
   setPreferencesUser(1)
   updatePreferences({ autoPlay: 'off', articleColors: false })
   expect(JSON.parse(localStorage.getItem('thoth.prefs.v1.1')!)).toEqual({
-    autoPlay: 'off',
+    language: 'en', autoPlay: 'off',
     articleColors: false,
     syllableBreaks: true,
     reviewBatchSize: 0,
   })
 
   setPreferencesUser(2)
-  expect(getPreferences()).toEqual({ autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
+  expect(getPreferences()).toEqual({ language: 'en', autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
 
   localStorage.setItem('thoth.prefs.v1.2', '{broken')
   setPreferencesUser(2)
-  expect(getPreferences()).toEqual({ autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
+  expect(getPreferences()).toEqual({ language: 'en', autoPlay: 'all', articleColors: true, syllableBreaks: true, reviewBatchSize: 0 })
 
   setPreferencesUser(1)
-  expect(getPreferences()).toEqual({ autoPlay: 'off', articleColors: false, syllableBreaks: true, reviewBatchSize: 0 })
+  expect(getPreferences()).toEqual({ language: 'en', autoPlay: 'off', articleColors: false, syllableBreaks: true, reviewBatchSize: 0 })
 })
 
 it('updates subscribed components reactively across edits and user switches', () => {

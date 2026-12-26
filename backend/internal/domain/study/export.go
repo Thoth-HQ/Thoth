@@ -27,9 +27,11 @@ type ExportWord struct {
 	Pos        *string
 	Plural     *string
 	EN         string
+	ZH         string
 	NL         string
 	ExampleNL  string
 	ExampleEN  string
+	ExampleZH  string
 	Status     string
 	IsFavorite bool
 	Reps       int32
@@ -43,6 +45,7 @@ type ExportNote struct {
 	Lemma     string
 	Article   *string
 	EN        string
+	ZH        string
 	Note      string
 	UpdatedAt time.Time
 }
@@ -52,6 +55,7 @@ type ExportSentence struct {
 	WordID     *int64
 	NL         string
 	EN         string
+	ZH         string
 	SourceType string
 	CreatedAt  time.Time
 }

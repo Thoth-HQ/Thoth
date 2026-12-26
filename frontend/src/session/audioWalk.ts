@@ -1,3 +1,4 @@
+import { gloss } from '../i18n/messages'
 import { getLearnSession, listWords } from '../api/client'
 import { audioPlayer, audioTargetKey, createSilentWavDataUrl } from '../audio/player'
 import type { LexicalWord, Word } from '../types/api'
@@ -14,8 +15,9 @@ export interface AudioWalkTrack {
   syllables: string | null
   article: string | null
   en: string
+  zh?: string
   audio_word_url: string | null
-  example: { nl: string; en: string; audio_url: string | null } | null
+  example: { nl: string; en: string; zh?: string; audio_url: string | null } | null
   is_favorite: boolean
 }
 
@@ -33,8 +35,8 @@ export function buildAudioWalkTrack(word: LexicalWord, isFavorite: boolean): Aud
   const example = word.examples.find(item => item.audio_url?.trim()) ?? word.examples[0]
   return {
     word_id: word.id, lemma: word.lemma, syllables: word.syllables, article: word.article,
-    en: word.senses[0]?.en ?? '', audio_word_url: word.audio_word_url?.trim() || null, is_favorite: isFavorite,
-    example: example ? { nl: example.nl, en: example.en, audio_url: example.audio_url?.trim() || null } : null,
+    en: word.senses[0]?.en ?? '', zh: word.senses[0]?.zh, audio_word_url: word.audio_word_url?.trim() || null, is_favorite: isFavorite,
+    example: example ? { nl: example.nl, en: example.en, zh: example.zh, audio_url: example.audio_url?.trim() || null } : null,
   }
 }
 
@@ -114,7 +116,7 @@ export function createAudioWalkController({
       else if (patch.index !== undefined && typeof MediaMetadata !== 'undefined') {
         mediaSession.metadata = new MediaMetadata({
           title: (track.article ? track.article + ' ' : '') + track.lemma,
-          artist: track.en, album: 'Thoth',
+          artist: gloss(track), album: 'Thoth',
           artwork: [
             { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
             { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },

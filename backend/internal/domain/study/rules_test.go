@@ -12,14 +12,14 @@ import (
 )
 
 func TestChoiceTiers(t *testing.T) {
-	target := Choice{1, "noun", "food"}
+	target := Choice{1, "noun", "food", ""}
 	pool := []Candidate{
 		{target, "eten", true},
-		{Choice{2, "noun", "meal"}, "Maaltijd", true},
-		{Choice{3, "noun", "book"}, "boek", true},
-		{Choice{4, "verb", "to say"}, "zeggen", true},
-		{Choice{5, "noun", "chair"}, "stoel", false},
-		{Choice{6, "verb", "to work"}, "werken", false},
+		{Choice{2, "noun", "meal", ""}, "Maaltijd", true},
+		{Choice{3, "noun", "book", ""}, "boek", true},
+		{Choice{4, "verb", "to say", ""}, "zeggen", true},
+		{Choice{5, "noun", "chair", ""}, "stoel", false},
+		{Choice{6, "verb", "to work", ""}, "werken", false},
 	}
 	for _, tc := range []struct {
 		skip int
@@ -40,11 +40,11 @@ func TestChoiceTiers(t *testing.T) {
 }
 
 func TestReflexiveSynonyms(t *testing.T) {
-	target := Choice{1, "verb", "to be ashamed"}
+	target := Choice{1, "verb", "to be ashamed", ""}
 	for _, synonym := range []string{"zich generen", "Generen (zich)"} {
 		pool := []Candidate{
-			{Choice{2, "verb", "to feel embarrassed"}, "generen", true},
-			{Choice{3, "verb", ""}, "werken", true},
+			{Choice{2, "verb", "to feel embarrassed", ""}, "generen", true},
+			{Choice{3, "verb", "", ""}, "werken", true},
 		}
 		if got := SelectChoices(target, []string{synonym}, pool); !slices.Equal(got, []Choice{target}) {
 			t.Fatalf("%s: %v", synonym, got)
@@ -179,13 +179,13 @@ func TestPlanReview(t *testing.T) {
 }
 
 func TestUniqueGlossAcrossTiers(t *testing.T) {
-	target := Choice{1, "noun", "a car"}
+	target := Choice{1, "noun", "a car", ""}
 	pool := []Candidate{
-		{Choice{2, " NOUN ", "A  Car "}, "auto", true},
-		{Choice{3, "noun", "a bike"}, "fiets", true},
-		{Choice{4, "Noun", " A BIKE"}, "rijwiel", false},
-		{Choice{5, "verb", "to say"}, "zeggen", false},
-		{Choice{6, "noun", "book"}, "boek", false},
+		{Choice{2, " NOUN ", "A  Car ", ""}, "auto", true},
+		{Choice{3, "noun", "a bike", ""}, "fiets", true},
+		{Choice{4, "Noun", " A BIKE", ""}, "rijwiel", false},
+		{Choice{5, "verb", "to say", ""}, "zeggen", false},
+		{Choice{6, "noun", "book", ""}, "boek", false},
 	}
 	for range 20 {
 		got := SelectChoices(target, nil, pool)

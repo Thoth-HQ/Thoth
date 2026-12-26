@@ -17,11 +17,11 @@ import (
 
 func TestBoosterHTTPValidation(t *testing.T) {
 	c := start(t, true).register(t, rand.Text())
-	for _, body := range []string{"{}", "null", `{"auto_play":"on"}`, `{"article_colors":"false"}`, `{"syllable_breaks":1}`, `{"review_batch_size":30}`,
+	for _, body := range []string{"{}", "null", `{"language":"fr"}`, `{"auto_play":"on"}`, `{"article_colors":"false"}`, `{"syllable_breaks":1}`, `{"review_batch_size":30}`,
 		`{"review_batch_size":10.5}`, `{"auto_play":false}`, `{"user_id":1}`, `{"auto_play":"all","unknown":true}`} {
 		c.request(t, "PATCH", "preferences", body, 400, nil)
 	}
-	for _, field := range []string{"auto_play", "article_colors", "syllable_breaks", "review_batch_size"} {
+	for _, field := range []string{"auto_play", "article_colors", "syllable_breaks", "review_batch_size", "language"} {
 		c.request(t, "PATCH", "preferences", fmt.Sprintf(`{"article_colors":true,%q:null}`, field), 400, nil)
 	}
 	for _, path := range []string{"review/queue", "review/session"} {
@@ -78,7 +78,7 @@ func TestBoosterHTTPValidation(t *testing.T) {
 func TestBoosterHTTPLibrary(t *testing.T) {
 	server := start(t, true)
 	a, b := server.register(t, rand.Text()), server.register(t, rand.Text())
-	defaults := interfaceshttpstudy.PreferencesResult{AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}
+	defaults := interfaceshttpstudy.PreferencesResult{Language: "en", AutoPlay: "all", ArticleColors: true, SyllableBreaks: true}
 	if p := get[interfaceshttpstudy.PreferencesResult](t, a, "preferences"); p != defaults {
 		t.Fatal(p)
 	}
@@ -87,8 +87,8 @@ func TestBoosterHTTPLibrary(t *testing.T) {
 	if p.AutoPlay != "off" || p.ArticleColors || !p.SyllableBreaks {
 		t.Fatal(p)
 	}
-	a.request(t, "PATCH", "preferences", `{"review_batch_size":20,"syllable_breaks":false}`, 200, &p)
-	if p != (interfaceshttpstudy.PreferencesResult{AutoPlay: "off", ReviewBatchSize: 20}) || get[interfaceshttpstudy.HomeSummary](t, a, "home").Preferences != p ||
+	a.request(t, "PATCH", "preferences", `{"language":"zh","review_batch_size":20,"syllable_breaks":false}`, 200, &p)
+	if p != (interfaceshttpstudy.PreferencesResult{Language: "zh", AutoPlay: "off", ReviewBatchSize: 20}) || get[interfaceshttpstudy.HomeSummary](t, a, "home").Preferences != p ||
 		get[interfaceshttpstudy.PreferencesResult](t, b, fmt.Sprintf("preferences?user_id=%d", a.id)) != defaults {
 		t.Fatal(p)
 	}
@@ -116,11 +116,11 @@ func TestBoosterHTTPLibrary(t *testing.T) {
 	if other := get[interfaceshttpstudy.WordNote](t, b, path); other.Note != "" || other.UpdatedAt != nil {
 		t.Fatal(other)
 	}
-	body := fmt.Sprintf(`{"word_id":%d,"nl":" Wij eten. ","en":"We eat.","audio_url":"/audio/examples/a.mp3","source_type":"corpus"}`, word.ID)
+	body := fmt.Sprintf(`{"word_id":%d,"nl":" Wij eten. ","zh":" 我们吃饭。 ","en":"We eat.","audio_url":"/audio/examples/a.mp3","source_type":"corpus"}`, word.ID)
 	var first, again interfaceshttpstudy.FavoriteExample
 	a.request(t, "POST", "sentences", body, 201, &first)
 	a.request(t, "POST", "sentences", body, 200, &again)
-	if !reflect.DeepEqual(first, again) || first.ID < 1 || first.NL != "Wij eten." || first.EN != "We eat." || first.WordID == nil || *first.WordID != word.ID || first.CreatedAt.IsZero() || first.SourceType != "corpus" || first.AudioURL == nil {
+	if !reflect.DeepEqual(first, again) || first.ID < 1 || first.NL != "Wij eten." || first.ZH != "我们吃饭。" || first.EN != "We eat." || first.WordID == nil || *first.WordID != word.ID || first.CreatedAt.IsZero() || first.SourceType != "corpus" || first.AudioURL == nil {
 		t.Fatal(first, again)
 	}
 	items := get[interfaceshttpstudy.Page[interfaceshttpstudy.FavoriteExample]](t, a, "sentences?limit=1")

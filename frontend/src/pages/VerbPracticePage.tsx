@@ -1,3 +1,4 @@
+import { useT, localizeLabel, gloss } from '../i18n/messages'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { getVerbPractice } from '../api/client'
 import { DrillAudioButton, DrillSession, type DrillCardProps } from '../components/DrillSession'
@@ -15,18 +16,20 @@ const allTenses: VerbTense[] = ['present_sg', 'past_sg', 'past_pl', 'past_partic
 function toVerbPracticeItem(word: LexicalWord): VerbPracticeItem | null {
   const c = word.conjugations
   if (!c?.present_sg?.trim() || !c.past_sg?.trim() || !c.past_pl?.trim() || !c.past_participle?.trim()) return null
+  const sense = word.senses.find(s => s.pos === 'verb' && s.en) ?? word.senses[0]
   return {
     word_id: word.id,
     lemma: word.lemma,
     syllables: word.syllables,
     is_reflexive: word.is_reflexive,
-    en: word.senses.find(s => s.pos === 'verb' && s.en)?.en ?? word.senses[0]?.en ?? '',
+    en: sense?.en ?? '', zh: sense?.zh,
     audio_word_url: word.audio_word_url,
     conjugations: c,
   }
 }
 
 export function VerbPracticePage({ userId }: { userId: number }) {
+  const t = useT()
   const [params] = useSearchParams()
   const location = useLocation()
   const rawWordId = Number(params.get('word_id'))
@@ -52,11 +55,11 @@ export function VerbPracticePage({ userId }: { userId: number }) {
     <DrillSession<VerbDrillCard>
       key={focusedWordId ?? 'all'}
       userId={userId}
-      title="Verbs"
-      emptyTitle="No verb cards yet"
-      missedHeading="Missed verbs"
+      title={t('Verbs')}
+      emptyTitle={t('No verb cards yet')}
+      missedHeading={t('Missed verbs')}
       backTo={fromLibrary ? '/library' : '/practice'}
-      backLabel={fromLibrary ? 'Back to Library' : 'Back to Practice'}
+      backLabel={fromLibrary ? t('Back to Library') : t('Back to Practice')}
       getItemKey={card => `${card.item.word_id}:${card.tense}`}
       sampleLocal={sampleLocal}
       fetchRemote={() => getVerbPractice(15).then(r => buildVerbSession(r.items))}
@@ -74,15 +77,16 @@ function missedVerb({ item, label, expected }: VerbDrillCard) {
     <>
       <div className="flex flex-wrap items-baseline gap-2">
         <span lang="nl" className="font-semibold">{item.lemma}</span>
-        <span className="text-sm text-[var(--accent-terracotta)]">{label}</span>
+        <span className="text-sm text-[var(--accent-terracotta)]">{localizeLabel(label)}</span>
         <span lang="nl" className="text-sm font-medium text-[var(--ink)]">{primaryVerbTarget(expected)}</span>
       </div>
-      <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
+      <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>
     </>
   )
 }
 
 function VerbCard(session: DrillCardProps<VerbDrillCard>) {
+  const t = useT()
   const { item: card, syllableBreaks, replay } = session
   const { item } = card
   const { conjugations } = item
@@ -93,9 +97,9 @@ function VerbCard(session: DrillCardProps<VerbDrillCard>) {
       session={session}
       word={item}
       target={primaryVerbTarget(card.expected)}
-      inputLabel={'Conjugate ' + item.lemma}
-      placeholder="Type verb form"
-      expectedLabel="Form"
+      inputLabel={t('Conjugate') + ' ' + item.lemma}
+      placeholder={t('Type verb form')}
+      expectedLabel={t('Form')}
       errorCode="wrong_conjugation"
       classifyError={classifyVerbError}
       check={checkVerbAnswer}
@@ -104,7 +108,7 @@ function VerbCard(session: DrillCardProps<VerbDrillCard>) {
         <>
           <h1 lang="nl" className="text-2xl font-bold wrap-anywhere sm:text-3xl">{headword}</h1>
           <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-[var(--ink-muted)]">
-            <span>{conjugations.is_separable ? 'Separable verb' : 'Verb'}</span>
+            <span>{conjugations.is_separable ? t('Separable verb') : t('Verb')}</span>
             <strong lang="nl" className="font-semibold text-[var(--ink)]">{conjugations.auxiliary}</strong>
             {item.is_reflexive && <span className="rounded-sm bg-black/5 px-2 font-medium text-[var(--ink)]">zich</span>}
           </p>
@@ -117,12 +121,12 @@ function VerbCard(session: DrillCardProps<VerbDrillCard>) {
           <span className="rounded-sm bg-black/5 px-2 py-0.5 text-sm font-medium text-[var(--ink-muted)]">zich</span>
         )}
       </div>
-      <p lang="en" className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{item.en}</p>
+      <p className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{gloss(item)}</p>
       <div className="mt-3 flex flex-col items-center gap-1">
         <DrillAudioButton url={item.audio_word_url} text={item.lemma} lemma={item.lemma} replay={replay} />
       </div>
       <div className="mt-4 border-t border-black/10 pt-4">
-        <p className="text-sm font-semibold text-[var(--accent-terracotta)]">{card.label}</p>
+        <p className="text-sm font-semibold text-[var(--accent-terracotta)]">{localizeLabel(card.label)}</p>
         <p lang="nl" className="mt-1 text-xl font-semibold text-[var(--ink)]">
           {card.cue} <span className="text-[var(--ink-soft)]">___</span>
         </p>
@@ -141,7 +145,7 @@ function VerbParadigm({ card, correct }: { card: VerbDrillCard; correct: boolean
     <dl className="grid grid-cols-2 gap-2.5 border-t border-black/10 pt-3">
       {forms.map(([tense, label]) => (
         <div key={tense} className={'rounded-sm px-2.5 py-1.5' + (tense === card.tense ? highlight : '')}>
-          <dt className="text-sm text-[var(--ink-muted)]">{label}</dt>
+          <dt className="text-sm text-[var(--ink-muted)]">{localizeLabel(label)}</dt>
           <dd lang="nl" className="font-semibold wrap-anywhere">{card.item.conjugations[tense]}</dd>
         </div>
       ))}

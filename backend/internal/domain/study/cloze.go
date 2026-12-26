@@ -27,7 +27,7 @@ type ClozeItem struct {
 	WordID                       *int64
 	TargetKind, TargetKey, Lemma string
 	Article                      *string
-	EN, NL                       string
+	EN, ZH, NL                   string
 	Blanks                       []ClozeBlank
 	AudioURL                     *string
 	PromptHash                   string

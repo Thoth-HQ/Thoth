@@ -559,7 +559,7 @@ func TestV01HardeningMigration(t *testing.T) {
 func TestMigrationStatus(t *testing.T) {
 	pool, _ := isolatedSchema(t)
 	before, err := MigrationStatus(t.Context(), pool)
-	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 13 {
+	if err != nil || before.Applied == nil || len(before.Applied) != 0 || len(before.Pending) != 14 {
 		t.Fatal(before, err)
 	}
 	t.Run("empty schema_migrations table", func(t *testing.T) {
@@ -701,6 +701,39 @@ func TestStandaloneDemoMigration(t *testing.T) {
 		"users_demo_role_check":            `UPDATE users SET role='admin'`,
 		"users_demo_session_version_check": `UPDATE users SET demo_session_version=0`,
 		"idx_users_single_demo":            `INSERT INTO users(email,password_hash,display_name,role,is_demo) VALUES ('second@example.invalid','!','Demo','user',true)`,
+	} {
+		var pgErr *pgconn.PgError
+		if _, err = pool.Exec(ctx, stmt); !errors.As(err, &pgErr) || pgErr.ConstraintName != name {
+			t.Fatal(name, err)
+		}
+	}
+}
+
+func TestBilingualMigration(t *testing.T) {
+	pool, _ := isolatedSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrations.FS.ReadFile("014_bilingual_zh_en.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(ddl)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO users(email,password_hash,display_name) VALUES ('lang@example.invalid','!', 'User');
+ INSERT INTO user_preferences(user_id) SELECT id FROM users;
+ INSERT INTO user_favorite_examples(user_id,nl,source_type) SELECT id,'Hallo','word_example' FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	var language, zh string
+	if err = pool.QueryRow(ctx, `SELECT language, zh FROM user_preferences JOIN user_favorite_examples USING(user_id)`).Scan(&language, &zh); err != nil || language != "en" || zh != "" {
+		t.Fatal(language, zh, err)
+	}
+	for name, stmt := range map[string]string{
+		"user_preferences_language_check": `UPDATE user_preferences SET language='fr'`,
+		"user_favorite_examples_zh_check": `UPDATE user_favorite_examples SET zh=repeat('字',501)`,
 	} {
 		var pgErr *pgconn.PgError
 		if _, err = pool.Exec(ctx, stmt); !errors.As(err, &pgErr) || pgErr.ConstraintName != name {

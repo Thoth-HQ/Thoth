@@ -1,11 +1,13 @@
+import { useT, writeError } from '../i18n/messages'
 import { useState } from 'react'
-import { createDeck, deleteDeck, getDecks, removeDeckFromShelf, updateDeckSettings, writeError } from '../api/client'
+import { createDeck, deleteDeck, getDecks, removeDeckFromShelf, updateDeckSettings } from '../api/client'
 import { invalidateStudyCache } from '../session/cache'
 import { evictPrivateDeckPack } from '../session/packStore'
 import { DeckLibrary } from './DeckLibrary'
 import { LoadState, useLoad } from './LoadState'
 
 export function DecksSection({ userId, onActiveDeckChange }: { userId: number; onActiveDeckChange: () => void }) {
+  const t = useT()
   const { data, setData, failed, retry } = useLoad(getDecks)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -24,7 +26,7 @@ export function DecksSection({ userId, onActiveDeckChange }: { userId: number; o
       else invalidateStudyCache()
       return true
     } catch (reason) {
-      setError(writeError(reason, 'Could not update deck. Try again.'))
+      setError(writeError(reason, t('Could not update deck. Try again.')))
       return false
     } finally {
       setSaving(false)

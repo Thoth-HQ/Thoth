@@ -62,6 +62,7 @@ type Choice struct {
 	WordID int64
 	POS    string
 	EN     string
+	ZH     string
 }
 
 type Candidate struct {
@@ -73,6 +74,7 @@ type Candidate struct {
 type LearnQuestion struct {
 	Word
 	EN       string
+	ZH       string
 	Excluded []string
 }
 

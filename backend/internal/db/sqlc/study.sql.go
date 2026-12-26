@@ -332,7 +332,7 @@ func (q *Queries) EnsureUserProgress(ctx context.Context, arg EnsureUserProgress
 }
 
 const exportNotes = `-- name: ExportNotes :many
-SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, n.note, n.updated_at
+SELECT n.word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en','')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = $1
 ORDER BY n.updated_at DESC, n.word_id LIMIT 10001
@@ -343,6 +343,7 @@ type ExportNotesRow struct {
 	Lemma     string
 	Article   *string
 	EN        string
+	ZH        string
 	Note      string
 	UpdatedAt time.Time
 }
@@ -361,6 +362,7 @@ func (q *Queries) ExportNotes(ctx context.Context, userID int64) ([]ExportNotesR
 			&i.Lemma,
 			&i.Article,
 			&i.EN,
+			&i.ZH,
 			&i.Note,
 			&i.UpdatedAt,
 		); err != nil {
@@ -375,7 +377,7 @@ func (q *Queries) ExportNotes(ctx context.Context, userID int64) ([]ExportNotesR
 }
 
 const exportSentences = `-- name: ExportSentences :many
-SELECT id, word_id, nl, en, source_type, created_at
+SELECT id, word_id, nl, en, zh, source_type, created_at
 FROM user_favorite_examples WHERE user_id = $1
 ORDER BY created_at DESC, id DESC LIMIT 10001
 `
@@ -385,6 +387,7 @@ type ExportSentencesRow struct {
 	WordID     *int64
 	Nl         string
 	EN         string
+	ZH         string
 	SourceType string
 	CreatedAt  time.Time
 }
@@ -403,6 +406,7 @@ func (q *Queries) ExportSentences(ctx context.Context, userID int64) ([]ExportSe
 			&i.WordID,
 			&i.Nl,
 			&i.EN,
+			&i.ZH,
 			&i.SourceType,
 			&i.CreatedAt,
 		); err != nil {
@@ -418,10 +422,11 @@ func (q *Queries) ExportSentences(ctx context.Context, userID int64) ([]ExportSe
 
 const exportWords = `-- name: ExportWords :many
 SELECT up.word_id, w.lemma, w.article, w.pos, w.plural,
-       COALESCE(w.senses->0->>'en','')::text AS en,
+       COALESCE(w.senses->0->>'en','')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        COALESCE(w.senses->0->>'nl','')::text AS nl,
        COALESCE(w.examples->0->>'nl','')::text AS example_nl,
        COALESCE(w.examples->0->>'en','')::text AS example_en,
+       COALESCE(w.examples->0->>'zh','')::text AS example_zh,
        up.status, up.is_favorite, up.reps, up.lapses,
        COALESCE(n.note,'')::text AS note, up.updated_at
 FROM user_progress up
@@ -448,9 +453,11 @@ type ExportWordsRow struct {
 	POS        *string
 	Plural     *string
 	EN         string
+	ZH         string
 	Nl         string
 	ExampleNl  string
 	ExampleEN  string
+	ExampleZH  string
 	Status     string
 	IsFavorite bool
 	Reps       int32
@@ -475,9 +482,11 @@ func (q *Queries) ExportWords(ctx context.Context, arg ExportWordsParams) ([]Exp
 			&i.POS,
 			&i.Plural,
 			&i.EN,
+			&i.ZH,
 			&i.Nl,
 			&i.ExampleNl,
 			&i.ExampleEN,
+			&i.ExampleZH,
 			&i.Status,
 			&i.IsFavorite,
 			&i.Reps,
@@ -690,7 +699,7 @@ func (q *Queries) GetTodayCheckin(ctx context.Context, arg GetTodayCheckinParams
 }
 
 const getUserPreferences = `-- name: GetUserPreferences :one
-SELECT auto_play, article_colors, syllable_breaks, review_batch_size
+SELECT auto_play, article_colors, syllable_breaks, review_batch_size, language
 FROM user_preferences WHERE user_id = $1
 `
 
@@ -699,6 +708,7 @@ type GetUserPreferencesRow struct {
 	ArticleColors   bool
 	SyllableBreaks  bool
 	ReviewBatchSize int32
+	Language        string
 }
 
 func (q *Queries) GetUserPreferences(ctx context.Context, userID int64) (GetUserPreferencesRow, error) {
@@ -709,6 +719,7 @@ func (q *Queries) GetUserPreferences(ctx context.Context, userID int64) (GetUser
 		&i.ArticleColors,
 		&i.SyllableBreaks,
 		&i.ReviewBatchSize,
+		&i.Language,
 	)
 	return i, err
 }
@@ -896,7 +907,7 @@ func (q *Queries) ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindow
 }
 
 const listClozeSentenceCandidates = `-- name: ListClozeSentenceCandidates :many
-SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.audio_url, f.target_forms,
+SELECT f.id AS source_id, f.word_id, f.nl, f.en, f.zh, f.audio_url, f.target_forms,
        COALESCE(w.lemma, '')::text AS lemma, w.article, w.syllables,
        COALESCE(w.conjugations->>'is_separable' = 'true', FALSE)::boolean AS is_separable
 FROM user_favorite_examples f LEFT JOIN words w ON w.id = f.word_id
@@ -919,6 +930,7 @@ type ListClozeSentenceCandidatesRow struct {
 	WordID      *int64
 	Nl          string
 	EN          string
+	ZH          string
 	AudioURL    *string
 	TargetForms json.RawMessage
 	Lemma       string
@@ -946,6 +958,7 @@ func (q *Queries) ListClozeSentenceCandidates(ctx context.Context, arg ListCloze
 			&i.WordID,
 			&i.Nl,
 			&i.EN,
+			&i.ZH,
 			&i.AudioURL,
 			&i.TargetForms,
 			&i.Lemma,
@@ -964,7 +977,7 @@ func (q *Queries) ListClozeSentenceCandidates(ctx context.Context, arg ListCloze
 }
 
 const listFavoriteExamples = `-- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
@@ -982,6 +995,7 @@ type ListFavoriteExamplesRow struct {
 	WordID      *int64
 	Nl          string
 	EN          string
+	ZH          string
 	AudioURL    *string
 	SourceType  string
 	CreatedAt   time.Time
@@ -1002,6 +1016,7 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 			&i.WordID,
 			&i.Nl,
 			&i.EN,
+			&i.ZH,
 			&i.AudioURL,
 			&i.SourceType,
 			&i.CreatedAt,
@@ -1018,7 +1033,7 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 }
 
 const listFavoriteExamplesAfter = `-- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = $1 AND id > $2::bigint
@@ -1037,6 +1052,7 @@ type ListFavoriteExamplesAfterRow struct {
 	WordID      *int64
 	Nl          string
 	EN          string
+	ZH          string
 	AudioURL    *string
 	SourceType  string
 	CreatedAt   time.Time
@@ -1057,6 +1073,7 @@ func (q *Queries) ListFavoriteExamplesAfter(ctx context.Context, arg ListFavorit
 			&i.WordID,
 			&i.Nl,
 			&i.EN,
+			&i.ZH,
 			&i.AudioURL,
 			&i.SourceType,
 			&i.CreatedAt,
@@ -1452,7 +1469,7 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 }
 
 const listWordNotes = `-- name: ListWordNotes :many
-SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.audio_word_url, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = $1
@@ -1471,6 +1488,7 @@ type ListWordNotesRow struct {
 	Lemma        string
 	Article      *string
 	EN           string
+	ZH           string
 	AudioWordURL *string
 	Note         string
 	UpdatedAt    time.Time
@@ -1490,6 +1508,7 @@ func (q *Queries) ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([
 			&i.Lemma,
 			&i.Article,
 			&i.EN,
+			&i.ZH,
 			&i.AudioWordURL,
 			&i.Note,
 			&i.UpdatedAt,
@@ -1505,7 +1524,7 @@ func (q *Queries) ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([
 }
 
 const listWordNotesAfter = `-- name: ListWordNotesAfter :many
-SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, w.lemma, w.article, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.audio_word_url, n.note, n.updated_at
 FROM user_word_notes n JOIN words w ON w.id = n.word_id
 WHERE n.user_id = $1 AND n.word_id > $2::bigint
@@ -1524,6 +1543,7 @@ type ListWordNotesAfterRow struct {
 	Lemma        string
 	Article      *string
 	EN           string
+	ZH           string
 	AudioWordURL *string
 	Note         string
 	UpdatedAt    time.Time
@@ -1543,6 +1563,7 @@ func (q *Queries) ListWordNotesAfter(ctx context.Context, arg ListWordNotesAfter
 			&i.Lemma,
 			&i.Article,
 			&i.EN,
+			&i.ZH,
 			&i.AudioWordURL,
 			&i.Note,
 			&i.UpdatedAt,
@@ -1891,15 +1912,15 @@ func (q *Queries) UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) 
 }
 
 const upsertFavoriteExample = `-- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, audio_url, source_type, target_forms)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, target_forms)
 SELECT $1::bigint, $2::bigint, $3::text,
-       $4::text, $5::text, $6::text, $7::jsonb
+       $4::text, $5::text, $6::text, $7::text, $8::jsonb
 WHERE $2::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = $2)
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type,
     target_forms = excluded.target_forms
 WHERE f.user_id = $1
-RETURNING id, word_id, nl, en, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created
+RETURNING id, word_id, nl, en, zh, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created
 `
 
 type UpsertFavoriteExampleParams struct {
@@ -1907,6 +1928,7 @@ type UpsertFavoriteExampleParams struct {
 	WordID      *int64
 	Nl          string
 	EN          string
+	ZH          string
 	AudioURL    *string
 	SourceType  string
 	TargetForms json.RawMessage
@@ -1917,6 +1939,7 @@ type UpsertFavoriteExampleRow struct {
 	WordID      *int64
 	Nl          string
 	EN          string
+	ZH          string
 	AudioURL    *string
 	SourceType  string
 	CreatedAt   time.Time
@@ -1930,6 +1953,7 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		arg.WordID,
 		arg.Nl,
 		arg.EN,
+		arg.ZH,
 		arg.AudioURL,
 		arg.SourceType,
 		arg.TargetForms,
@@ -1940,6 +1964,7 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		&i.WordID,
 		&i.Nl,
 		&i.EN,
+		&i.ZH,
 		&i.AudioURL,
 		&i.SourceType,
 		&i.CreatedAt,
@@ -1986,18 +2011,19 @@ func (q *Queries) UpsertUserDeckSettings(ctx context.Context, arg UpsertUserDeck
 }
 
 const upsertUserPreferences = `-- name: UpsertUserPreferences :one
-INSERT INTO user_preferences AS p (user_id, auto_play, article_colors, syllable_breaks, review_batch_size)
+INSERT INTO user_preferences AS p (user_id, auto_play, article_colors, syllable_breaks, review_batch_size, language)
 VALUES ($1, COALESCE($2::text, 'all'),
         COALESCE($3::boolean, TRUE), COALESCE($4::boolean, TRUE),
-        COALESCE($5::int, 0))
+        COALESCE($5::int, 0), COALESCE($6::text, 'en'))
 ON CONFLICT (user_id) DO UPDATE SET
     auto_play = COALESCE($2, p.auto_play),
     article_colors = COALESCE($3, p.article_colors),
     syllable_breaks = COALESCE($4, p.syllable_breaks),
+    language = COALESCE($6, p.language),
     review_batch_size = COALESCE($5, p.review_batch_size),
     updated_at = now()
 WHERE p.user_id = $1
-RETURNING auto_play, article_colors, syllable_breaks, review_batch_size
+RETURNING auto_play, article_colors, syllable_breaks, review_batch_size, language
 `
 
 type UpsertUserPreferencesParams struct {
@@ -2006,6 +2032,7 @@ type UpsertUserPreferencesParams struct {
 	ArticleColors   *bool
 	SyllableBreaks  *bool
 	ReviewBatchSize *int32
+	Language        *string
 }
 
 type UpsertUserPreferencesRow struct {
@@ -2013,6 +2040,7 @@ type UpsertUserPreferencesRow struct {
 	ArticleColors   bool
 	SyllableBreaks  bool
 	ReviewBatchSize int32
+	Language        string
 }
 
 func (q *Queries) UpsertUserPreferences(ctx context.Context, arg UpsertUserPreferencesParams) (UpsertUserPreferencesRow, error) {
@@ -2022,6 +2050,7 @@ func (q *Queries) UpsertUserPreferences(ctx context.Context, arg UpsertUserPrefe
 		arg.ArticleColors,
 		arg.SyllableBreaks,
 		arg.ReviewBatchSize,
+		arg.Language,
 	)
 	var i UpsertUserPreferencesRow
 	err := row.Scan(
@@ -2029,6 +2058,7 @@ func (q *Queries) UpsertUserPreferences(ctx context.Context, arg UpsertUserPrefe
 		&i.ArticleColors,
 		&i.SyllableBreaks,
 		&i.ReviewBatchSize,
+		&i.Language,
 	)
 	return i, err
 }

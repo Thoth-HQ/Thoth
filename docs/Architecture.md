@@ -26,7 +26,7 @@ Thoth runs as a single-host 3-container Docker Compose stack targeted at a 2 vCP
 │ thoth-backend (Go 1.26 / Alpine 3.24, 256m, UID 10001, read-only)  │
 │  ├─ HTTP API (:8080, chi)                                          │
 │  ├─ Prometheus metrics (:9090, internal)                           │
-│  ├─ Embedded SQL migrations (001–013) + starter deck auto-seed     │
+│  ├─ Embedded SQL migrations (001–014) + starter deck auto-seed     │
 │  └─ Optional external HTTP: Azure Speech TTS, OpenAI-compatible Vision │
 └────────────────────────────────────────────────────────────────────┘
           │ pgxpool (max 15 conns)                ▲
@@ -49,7 +49,7 @@ The Go backend (`backend/`, `CGO_ENABLED=0`) is a 4-layer modular monolith (`dom
 
 | Layer / Package | Responsibility | Boundary & Allowed Exceptions |
 |---|---|---|
-| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`013`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
+| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`014`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
 | `internal/domain/{account,srs,dictionary,study,corpus,capture}` | Entities, value objects, FSRS scheduling wrapper, tokenization/normalization, distractor selection, `LocalDay`, graduation/review state transitions, idempotency validation, domain errors, repository ports. | Strictly NO `pgx`, `sqlc`, `net/http`, filesystem, or HTTP JSON tags. **Allowed exception**: side-effect-free pure computation libraries (`go-fsrs/v4`, `golang.org/x/text`). |
 | `internal/application/{account,dictionary,study,corpus,capture,admin}` | Use-case services, input/output structs, minimal external ports (`PasswordHasher`, `TokenSigner`, `TTSProvider`, `AudioStore`, `VisionClient`). Write methods accept explicit `OccurredAt` and `OperationKey`. | Depends only on `domain/*` and narrow port interfaces. No `pgx.Tx` or SQL. |
 | `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture}` | Config validation, `pgxpool` & migration runner, HS256 JWT (7d TTL) + bcrypt, Azure/Noop TTS, `persistence/*` repositories, static/private pack verification, structured logging, Prometheus metrics, in-memory image sanitization & Vision client. | All short DB transactions and lock orders live in `persistence/*`. **Allowed exception**: prefer `sqlc` for standard queries; bootstrap, starter seeding (`persistence/admin/starter.go`), and Demo reset (`persistence/account/demo.go`) may use parameterized `pgx` SQL. |
@@ -60,7 +60,7 @@ The Go backend (`backend/`, `CGO_ENABLED=0`) is a 4-layer modular monolith (`dom
 
 ## 3. Data Ownership & Schema Summary
 
-Embedded migrations `001`–`013` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **17 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
+Embedded migrations `001`–`014` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **17 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
 
 | Ownership Class | Tables | Access & Isolation Rules |
 |---|---|---|
@@ -71,7 +71,7 @@ Embedded migrations `001`–`013` in [backend/internal/db/migrations/](../backen
 
 ### Migration Progression & Key Indexes
 
-- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes), `012_local_capture_history.sql` (drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures`, retaining `capture_daily_usage`), `013_standalone_demo_mode.sql` (Demo identity, positive session version, user role constraint and partial unique index on Demo rows). The full schema has 20 validated foreign keys.
+- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes), `012_local_capture_history.sql` (drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures`, retaining `capture_daily_usage`), `013_standalone_demo_mode.sql` (Demo identity, positive session version, user role constraint and partial unique index on Demo rows), `014_bilingual_zh_en.sql` (language and saved sentence translations). The full schema has 20 validated foreign keys.
 - **Key partial indexes**: `idx_user_deck_single_active` (`UNIQUE (user_id) WHERE is_active = TRUE`), `idx_progress_user_due` (`(user_id, due_at) WHERE status = 'learned'`), `idx_progress_user_fav` (`(user_id, updated_at DESC) WHERE is_favorite = TRUE`), `idx_progress_user_mastered` (`(user_id, updated_at DESC) WHERE status = 'mastered'`).
 
 ---
@@ -111,7 +111,8 @@ Demo sessions allow public deck switching, preferences, favorites, study, local 
 
 The frontend (`frontend/`, React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-plugin-pwa`) separates domain state machines and browser side effects from React views:
 
-- **Navigation & Registry**: Primary navigation exposes 4 always-visible English sections (`Home`, `Practice`, `Library`, `Me`) with legacy route redirects. [frontend/src/features/registry.ts](../frontend/src/features/registry.ts) defines a compile-time `FeatureModule` registry that drives authenticated routes, surface styling (`glass-sharp`, `glass-soft`, `paper`), session chrome hiding, and Practice groupings.
+- **Language**: The JWT-scoped `user_preferences.language` selects English (`en`, default) or Simplified Chinese (`zh`) for UI and vocabulary. Home and Stats hydrate the client preference cache. Login uses `thoth.lang.v1`. Demo reset restores English. Word JSON and schema v1 packs support optional `zh`, `meaning_zh`, `summary_zh` and `nuance_zh`. Saved examples retain `zh` up to 500 characters. Each missing or blank translation falls back to English, including dictionary and corpus results.
+- **Navigation & Registry**: Primary navigation exposes 4 localized sections (`Home`, `Practice`, `Library`, `Me`) with legacy route redirects. [frontend/src/features/registry.ts](../frontend/src/features/registry.ts) defines a compile-time `FeatureModule` registry that drives authenticated routes, surface styling (`glass-sharp`, `glass-soft`, `paper`), session chrome hiding, and Practice groupings.
 - **Code Splitting & Resilience**: Authenticated pages load via `React.lazy` + `Suspense`, wrapped in a route-level `ErrorBoundary`.
 - **Study & Drill Engines**:
   - Learn checkpoints are scoped to the user, Amsterdam date, deck ID and session version. An active deck change or Learn conflict clears the checkpoint. A local pool with fewer than four options triggers a server lookup. The server expands sparse candidate pools to the full catalog before returning three or two choices or falling back to reveal and self-assessment. Revealing alone earns no credit.

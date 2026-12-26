@@ -30,7 +30,7 @@ GROUP BY d.id, u.user_id, u.deck_id
 ORDER BY d.id;
 
 -- name: ListDeckDistractors :many
-SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.lemma, TRUE AS same_deck
 FROM deck_words dw JOIN words w ON w.id = dw.word_id
 JOIN decks d ON d.id = dw.deck_id
@@ -39,7 +39,7 @@ ORDER BY dw.sort_order, w.id
 LIMIT sqlc.narg(candidate_limit)::int;
 
 -- name: ListGlobalDistractors :many
-SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.lemma, FALSE AS same_deck
 FROM words w
 ORDER BY w.id
@@ -57,7 +57,7 @@ SELECT w.id, w.lemma, w.syllables,
        w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
        COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
        p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses,
-       (w.senses->0->>'en')::text AS en,
+       (w.senses->0->>'en')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        ARRAY(SELECT elem->>'word' FROM jsonb_array_elements(COALESCE(w.synonyms, '[]'::jsonb)) elem)::text[] AS excluded
 FROM words w
 JOIN deck_words dw ON dw.word_id = w.id
@@ -97,7 +97,7 @@ SELECT * FROM words WHERE id = ANY(sqlc.arg(word_ids)::bigint[]);
 
 -- name: ListArticlePracticeWords :many
 SELECT w.id AS word_id, w.lemma, w.syllables, w.article,
-       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+       COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, w.audio_word_url
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
 WHERE w.article IN ('de', 'het') AND EXISTS (
@@ -114,7 +114,7 @@ LIMIT sqlc.arg(sample_limit);
 SELECT w.id AS word_id, w.lemma,
        COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
        w.syllables, w.article, COALESCE(w.pos, '') AS pos,
-       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+       COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, w.audio_word_url
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)
 WHERE EXISTS (
@@ -136,6 +136,13 @@ SELECT w.id AS word_id, w.lemma, w.syllables, w.is_reflexive,
            w.senses->0->>'en',
            ''
        )::text AS en,
+       COALESCE(
+           (SELECT COALESCE(s->>'zh','') FROM jsonb_array_elements(w.senses) WITH ORDINALITY AS t(s, ord)
+            WHERE s->>'pos' = 'verb' AND COALESCE(s->>'en', '') <> ''
+            ORDER BY ord LIMIT 1),
+           w.senses->0->>'zh',
+           ''
+       )::text AS zh,
        w.audio_word_url, w.conjugations
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = sqlc.arg(user_id)

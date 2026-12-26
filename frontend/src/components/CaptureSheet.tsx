@@ -1,3 +1,5 @@
+import { getPreferences } from '../session/preferences'
+import { useT, translate, localizeLabel, gloss } from '../i18n/messages'
 import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -22,21 +24,21 @@ const allCategories: readonly CaptureCategory[] = ['packaging', 'street_sign', '
 function formatShortDate(iso: string) {
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return ''
-  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return new Date(ts).toLocaleDateString(getPreferences().language === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' })
 }
 
 function captureErrorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) {
-    if (error.status === 403) return 'Unavailable in demo mode'
-    if (error.status === 413) return 'Photo is too large'
-    if (error.status === 429) return 'Daily limit reached'
-    if (error.status === 503) return 'Enhance unavailable right now'
+    if (error.status === 403) return translate('Unavailable in demo mode')
+    if (error.status === 413) return translate('Photo is too large')
+    if (error.status === 429) return translate('Daily limit reached')
+    if (error.status === 503) return translate('Enhance unavailable right now')
   }
   if (error instanceof DOMException && error.name === 'QuotaExceededError') {
-    return 'Storage full. Delete old captures to save more.'
+    return translate('Storage full. Delete old captures to save more.')
   }
   if (error instanceof Error && error.message === 'Storage unavailable') {
-    return 'Storage unavailable on this device'
+    return translate('Storage unavailable on this device')
   }
   return fallback
 }
@@ -55,6 +57,7 @@ export function NewCaptureSheet({ userId, file, capabilities, onCreated, onClose
 }
 
 function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps) {
+  const t = useT()
   const isDemo = useIsDemo()
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
@@ -125,7 +128,7 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
         }
       } catch (error) {
         if (!active) return
-        setPrepError(error instanceof Error ? error.message : 'Could not load image')
+        setPrepError(error instanceof Error ? localizeLabel(error.message) : t('Could not load image'))
         setReadingText(false)
       }
     })()
@@ -149,7 +152,7 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
       const detail = await saveCapture(userId, { ...analysis, imageBlob: compressed, enhanced: enhance })
       onCreated(detail)
     } catch (error) {
-      setSaveError(captureErrorMessage(error, 'Could not save capture. Try again.'))
+      setSaveError(captureErrorMessage(error, t('Could not save capture. Try again.')))
     } finally {
       setSaving(false)
     }
@@ -168,8 +171,8 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
       <section className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[92dvh] max-w-2xl flex-col rounded-t-lg border-t border-[var(--border-subtle)] bg-[var(--bg-paper)]">
         <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
         <header className="flex items-center justify-between gap-3 px-4 py-2">
-          <h2 id={title} className="text-base font-semibold">New capture</h2>
-          <button type="button" aria-label="Close" onClick={close} className="grid place-items-center text-[var(--ink-muted)]">
+          <h2 id={title} className="text-base font-semibold">{t('New capture')}</h2>
+          <button type="button" aria-label={t('Close')} onClick={close} className="grid place-items-center text-[var(--ink-muted)]">
             <Icon name="close" />
           </button>
         </header>
@@ -177,10 +180,10 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
           {prepError && <p role="alert" className="paper-card rounded-md p-3 text-sm text-[var(--accent-danger)]">{prepError}</p>}
           {previewUrl && (
             <div className="overflow-hidden rounded-md border border-[var(--border-subtle)] bg-white">
-              <img src={previewUrl} alt="Capture preview" className="max-h-52 w-full object-cover" />
+              <img src={previewUrl} alt={t('Capture preview')} className="max-h-52 w-full object-cover" />
             </div>
           )}
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Category">
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label={t('Category')}>
             {allCategories.map(item => (
               <button key={item} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}
                 className={'shrink-0 whitespace-nowrap rounded-pill px-3 text-sm font-medium transition-colors ' +
@@ -193,19 +196,19 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
           </div>
           <section className="paper-card flex flex-col gap-2 rounded-md p-3">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor={title + '-text'} className="text-xs font-semibold text-[var(--ink-muted)]">Extracted text</label>
+              <label htmlFor={title + '-text'} className="text-xs font-semibold text-[var(--ink-muted)]">{t('Extracted text')}</label>
               {readingText ? (
                 <span role="status" className="text-xs font-medium text-[var(--ink-soft)] tabular-nums">
-                  Reading text {progress > 0 ? `${progress}%` : ''}
+                  {t('Reading text')} {progress > 0 ? `${progress}%` : ''}
                 </span>
               ) : ocrFailed && !text.trim() ? (
                 <span role="status" className="text-xs font-medium text-[var(--ink-soft)]">
-                  Could not read text
+                  {t('Could not read text')}
                 </span>
               ) : null}
             </div>
-            <textarea id={title + '-text'} aria-label="Extracted text" rows={4} maxLength={4000}
-              placeholder="Paste or edit Dutch text" value={text} disabled={saving}
+            <textarea id={title + '-text'} aria-label={t('Extracted text')} rows={4} maxLength={4000}
+              placeholder={t('Paste or edit Dutch text')} value={text} disabled={saving}
               onChange={event => {
                 dirtyText.current = true
                 setText(event.target.value)
@@ -218,12 +221,12 @@ function NewDialog({ userId, file, capabilities, onCreated, onClose }: NewProps)
           {canEnhance && (
             <button type="button" disabled={saving || !compressed} onClick={() => void save(true)}
               className="inline-flex min-h-12 items-center justify-center rounded-md bg-[var(--surface-terracotta-soft)] px-4 text-sm font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
-              <span>Enhance</span>
+              <span>{t('Enhance')}</span>
             </button>
           )}
           <button type="button" disabled={saving || !compressed} onClick={() => void save(false)}
             className="min-h-12 flex-1 rounded-md bg-[var(--action-primary)] px-4 font-semibold text-white disabled:opacity-50">
-            {saving ? 'Saving' : readingText && !text.trim() ? 'Save without text' : 'Save'}
+            {saving ? t('Saving') : readingText && !text.trim() ? t('Save without text') : t('Save')}
           </button>
         </footer>
       </section>
@@ -246,6 +249,7 @@ export function CaptureDetailSheet({ capture, capabilities, userId, onUpdated, o
 }
 
 function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onClose }: DetailProps) {
+  const t = useT()
   const isDemo = useIsDemo()
   const ref = useRef<HTMLDialogElement>(null)
   const title = useId()
@@ -330,7 +334,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       const updated = await update({ category: nextCategory })
       onUpdated(updated)
     } catch {
-      setError('Could not update capture. Try again.')
+      setError(t('Could not update capture. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -345,7 +349,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       setEditingText(false)
       onUpdated(updated)
     } catch {
-      setError('Could not update text. Try again.')
+      setError(t('Could not update text. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -363,7 +367,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       setShowPhoto(false)
       onUpdated(updated)
     } catch (reason) {
-      setError(captureErrorMessage(reason, 'Could not enhance capture. Try again.'))
+      setError(captureErrorMessage(reason, t('Could not enhance capture. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -380,7 +384,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
         ? privateDecks.find(d => d.id === Number(targetDeckId))
         : privateDecks.find(d => d.slug === `user-${userId}-captured`) ??
           privateDecks.find(d => d.name === 'Captured') ?? await createDeck({ name: 'Captured' })
-      if (!deck) throw new Error('Deck unavailable')
+      if (!deck) throw new Error(t('Deck unavailable'))
       const addedIds = new Set<number>()
       let firstError: unknown = null
       try {
@@ -404,9 +408,9 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
           ? { ...word, added_deck_id: deck.id } : word) }))
       }
       if (firstError) throw firstError
-      setStatus(`Added to ${deck.name}`)
+      setStatus(t('Added to {0}', deck.name))
     } catch (reason) {
-      setError(captureErrorMessage(reason, 'Could not add words. Try again.'))
+      setError(captureErrorMessage(reason, t('Could not add words. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -420,7 +424,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
       await deleteCapture(userId, capture.id)
       onDeleted(capture.id)
     } catch {
-      setError('Could not delete capture. Try again.')
+      setError(t('Could not delete capture. Try again.'))
       setBusy(false)
     }
   }
@@ -439,23 +443,23 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
         <section className="absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[92dvh] max-w-2xl flex-col rounded-t-lg border-t border-[var(--border-subtle)] bg-[var(--bg-paper)]">
           <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
           <header className="flex items-center justify-between gap-2 px-4 py-2">
-            <button type="button" aria-label="Close" onClick={close} className="grid place-items-center text-[var(--ink)]">
+            <button type="button" aria-label={t('Close')} onClick={close} className="grid place-items-center text-[var(--ink)]">
               <Icon name="back" size={20} />
             </button>
-            <h2 id={title} className="text-base font-semibold">Capture</h2>
+            <h2 id={title} className="text-base font-semibold">{t('Capture')}</h2>
             <div className="flex items-center gap-1.5">
               {capture.enhanced ? (
                 <span className="inline-flex min-h-[32px] items-center rounded-pill bg-[var(--surface-teal-soft)] px-3 text-xs font-semibold text-[var(--accent-teal-ink)]">
-                  Enhanced
+                  {t('Enhanced')}
                 </span>
               ) : canEnhance ? (
                 <button type="button" disabled={busy} onClick={() => void enhance()}
                   className="inline-flex min-h-[36px] items-center justify-center rounded-pill bg-[var(--surface-terracotta-soft)] px-3 text-xs font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
-                  <span>Enhance</span>
+                  <span>{t('Enhance')}</span>
                 </button>
               ) : null}
               {!confirmDelete && (
-                <button type="button" aria-label="Delete capture" disabled={busy} onClick={() => setConfirmDelete(true)}
+                <button type="button" aria-label={t('Delete capture')} disabled={busy} onClick={() => setConfirmDelete(true)}
                   className="grid place-items-center text-[var(--ink-muted)] disabled:opacity-50">
                   <Icon name="trash" size={18} />
                 </button>
@@ -465,12 +469,12 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
 
           {confirmDelete && (
             <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-white px-3 py-2 text-sm">
-              <span className="font-medium text-[var(--ink)]">Delete capture?</span>
+              <span className="font-medium text-[var(--ink)]">{t('Delete capture?')}</span>
               <div className="flex items-center gap-2">
                 <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}
-                  className="px-2 text-sm font-medium text-[var(--ink-muted)]">Cancel</button>
+                  className="px-2 text-sm font-medium text-[var(--ink-muted)]">{t('Cancel')}</button>
                 <button type="button" disabled={busy} onClick={() => void removeCapture()}
-                  className="rounded-pill bg-[var(--accent-danger)] px-3 text-sm font-semibold text-white">Delete</button>
+                  className="rounded-pill bg-[var(--accent-danger)] px-3 text-sm font-semibold text-white">{t('Delete')}</button>
               </div>
             </div>
           )}
@@ -478,7 +482,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 pb-3">
             {capture.enhanced && !showPhoto ? (
               <section className="paper-card flex items-center gap-3 rounded-md p-2.5">
-                <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || 'Capture'}
+                <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || t('Capture')}
                   className="h-12 w-16 shrink-0 rounded-sm object-cover" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -489,18 +493,18 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                   </div>
                   <button type="button" onClick={() => setShowPhoto(true)}
                     className="mt-1 px-0 text-left text-sm font-semibold text-[var(--ink)]">
-                    View photo
+                    {t('View photo')}
                   </button>
                 </div>
               </section>
             ) : (
               <>
                 <div className="overflow-hidden rounded-md border border-[var(--border-subtle)] bg-white">
-                  <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || 'Capture'}
+                  <CaptureImage blob={capture.imageBlob} alt={capture.extracted_text || t('Capture')}
                     className="max-h-52 w-full object-cover" />
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <select aria-label="Category" value={capture.category} disabled={busy}
+                  <select aria-label={t('Category')} value={capture.category} disabled={busy}
                     onChange={event => void changeCategory(event.target.value as CaptureCategory)}
                     className="min-h-[36px] rounded-pill border border-black/10 bg-white px-3 text-xs font-semibold text-[var(--ink-muted)]">
                     {allCategories.map(item => (
@@ -510,7 +514,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                   <div className="flex items-center gap-2">
                     {capture.enhanced && (
                       <button type="button" onClick={() => setShowPhoto(false)}
-                        className="px-2 text-xs font-semibold text-[var(--accent-terracotta)]">Hide photo</button>
+                        className="px-2 text-xs font-semibold text-[var(--accent-terracotta)]">{t('Hide photo')}</button>
                     )}
                     {dateLabel && <span className="text-xs text-[var(--ink-soft)]">{dateLabel}</span>}
                   </div>
@@ -520,53 +524,53 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
 
             {capture.context && (
               <section className="paper-card rounded-md p-3.5">
-                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">Context</h3>
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">{t('Context')}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink)]">{capture.context}</p>
               </section>
             )}
 
             <section className="paper-card rounded-md p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">Extracted text</h3>
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">{t('Extracted text')}</h3>
                 {!editingText && (
                   <button type="button" disabled={busy} onClick={() => { setDraftText(capture.extracted_text); setEditingText(true) }}
                     className="px-2 text-xs font-semibold text-[var(--accent-terracotta)]">
-                    Edit
+                    {t('Edit')}
                   </button>
                 )}
               </div>
               {editingText ? (
                 <div className="mt-2 flex flex-col gap-2">
-                  <textarea aria-label="Extracted text" rows={4} maxLength={4000} value={draftText} disabled={busy}
+                  <textarea aria-label={t('Extracted text')} rows={4} maxLength={4000} value={draftText} disabled={busy}
                     onChange={event => setDraftText(event.target.value)}
                     className="w-full rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-2.5 text-sm text-[var(--ink)] disabled:opacity-60" />
                   <div className="flex items-center gap-2">
                     <button type="button" disabled={busy} onClick={() => void saveText()}
                       className="rounded-md bg-[var(--action-primary)] px-4 text-sm font-semibold text-white disabled:opacity-50">
-                      Save
+                      {t('Save')}
                     </button>
                     <button type="button" disabled={busy} onClick={() => setEditingText(false)}
                       className="px-3 text-sm font-medium text-[var(--ink-muted)]">
-                      Cancel
+                      {t('Cancel')}
                     </button>
                   </div>
                 </div>
               ) : (
                 <p lang="nl" className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)] wrap-anywhere">
-                  {capture.extracted_text || 'No text extracted'}
+                  {capture.extracted_text || t('No text extracted')}
                 </p>
               )}
             </section>
 
             <section className="paper-card rounded-md px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-2 pb-1">
-                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">Words</h3>
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">{t('Words')}</h3>
                 <span className="text-xs text-[var(--ink-soft)] tabular-nums">
-                  {newCount > 0 && !capture.enhanced ? `${newCount} new` : `${capture.words.length} found`}
+                  {newCount > 0 && !capture.enhanced ? t('{0} new', newCount) : t('{0} found', capture.words.length)}
                 </span>
               </div>
               {!capture.words.length ? (
-                <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No matching words yet</p>
+                <p className="py-4 text-center text-sm text-[var(--ink-muted)]">{t('No matching words yet')}</p>
               ) : (
                 <ul className="divide-y divide-[var(--border-subtle)]">
                   {capture.words.map(word => {
@@ -579,7 +583,7 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                       <li key={word.lemma} className={'flex items-center gap-2 py-1 ' + (dimmed ? 'opacity-60' : '')}>
                         {isDemo ? null : curatedId !== null ? (
                           <button type="button" role="checkbox" aria-checked={checked}
-                            aria-label={'Select ' + word.lemma}
+                            aria-label={t('Select') + ' ' + word.lemma}
                             disabled={busy || alreadyAdded}
                             onClick={() => toggleWord(curatedId)}
                             className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center disabled:opacity-75">
@@ -600,27 +604,27 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
                           <span className="flex flex-wrap items-center gap-1.5">
                             <span lang="nl" className="font-semibold text-[var(--ink)]">{word.lemma}</span>
                             {word.article && <ArticlePill article={word.article} />}
-                            {word.pos && <span className="text-xs text-[var(--ink-soft)]">{word.pos}</span>}
+                            {word.pos && <span className="text-xs text-[var(--ink-soft)]">{localizeLabel(word.pos)}</span>}
                             {showInflection && (
                               <span className="rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
-                                from {word.surface_form}
+                                {t('from')} {word.surface_form}
                               </span>
                             )}
                             {alreadyAdded ? (
                               <span className="rounded-pill bg-[var(--surface-teal-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-teal-ink)]">
-                                Added
+                                {t('Added')}
                               </span>
                             ) : curatedId === null ? (
                               <span className="rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                                Dictionary
+                                {t('Dictionary')}
                               </span>
                             ) : word.status !== 'new' ? (
                               <span className="rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                                {word.status === 'mastered' ? 'Mastered' : 'Learned'}
+                                {word.status === 'mastered' ? t('Mastered') : t('Learned')}
                               </span>
                             ) : null}
                           </span>
-                          {word.en && <span lang="en" className="mt-0.5 block text-xs text-[var(--ink-muted)]">{word.en}</span>}
+                          {gloss(word) && <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">{gloss(word)}</span>}
                         </button>
                       </li>
                     )
@@ -634,10 +638,10 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
           </div>
 
           {!isDemo && <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-            <select aria-label="Target deck" value={targetDeckId} disabled={busy}
+            <select aria-label={t('Target deck')} value={targetDeckId} disabled={busy}
               onChange={event => setTargetDeckId(event.target.value)}
               className="min-h-12 max-w-[44%] rounded-md border border-black/10 bg-white px-3 text-sm font-semibold text-[var(--ink)]">
-              <option value="">Captured</option>
+              <option value="">{t('Captured')}</option>
               {customDecks.map(deck => (
                 <option key={deck.id} value={String(deck.id)}>{deck.name}</option>
               ))}
@@ -645,8 +649,8 @@ function DetailDialog({ capture, capabilities, userId, onUpdated, onDeleted, onC
             <button type="button" disabled={busy || selectedIds.length === 0} onClick={() => void commitSelected()}
               className="min-h-12 flex-1 rounded-md bg-[var(--action-primary)] px-4 font-semibold text-white disabled:opacity-50">
               {selectedIds.length > 0
-                ? `Add ${selectedIds.length} ${selectedIds.length === 1 ? 'word' : 'words'}`
-                : 'Select words'}
+                ? t(selectedIds.length === 1 ? 'Add {0} word' : 'Add {0} words', selectedIds.length)
+                : t('Select words')}
             </button>
           </footer>}
         </section>

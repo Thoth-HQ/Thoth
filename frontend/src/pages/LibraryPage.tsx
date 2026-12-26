@@ -1,9 +1,10 @@
+import { useT, localizeLabel, gloss, writeError } from '../i18n/messages'
 import { useIsDemo } from '../session/demoMode'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   deleteSentence, listSentences, listWordNotes, listWords, saveWordNote,
-  searchCorpus, searchDictionary, updateWordFlags, writeError,
+  searchCorpus, searchDictionary, updateWordFlags,
 } from '../api/client'
 import { audioPlayer } from '../audio/player'
 import { AddToDeckSheet } from '../components/AddToDeckSheet'
@@ -42,25 +43,26 @@ const emptyMessages: Record<WordListFilter, string> = {
 }
 
 function LibraryHub({ onPickPhoto }: { onPickPhoto: () => void }) {
+  const t = useT()
   const actionClass = 'paper-card flex min-h-[92px] flex-col items-start gap-3 rounded-md p-4 font-semibold'
   return (
     <div className="grid gap-4 md:grid-cols-2 md:items-start">
       <div className="grid grid-cols-2 gap-2.5">
         <button type="button" className={actionClass} onClick={onPickPhoto}>
           <span className="text-[var(--accent-terracotta)]"><Icon name="camera" size={22} /></span>
-          Capture
+          {t('Capture')}
         </button>
         <Link to="?view=decks" className={actionClass}>
           <span className="text-[var(--accent-noun)]"><Icon name="decks" size={22} /></span>
-          Decks
+          {t('Decks')}
         </Link>
       </div>
       <section>
-        <h2 className="mb-2 px-1 text-[15px] font-semibold text-[var(--ink-muted)]">Saved</h2>
+        <h2 className="mb-2 px-1 text-[15px] font-semibold text-[var(--ink-muted)]">{t('Saved')}</h2>
         <div className="paper-card divide-y divide-[var(--border-subtle)] rounded-md">
           {saved.map(([view, label, icon]) => (
             <Link key={view} className="block" to={view === 'words' ? '?view=words&tab=favorites' : '?view=' + view}>
-              <PaperRow icon={icon} iconTone={view === 'words' ? 'text-[var(--accent-amber)]' : undefined} label={label} />
+              <PaperRow icon={icon} iconTone={view === 'words' ? 'text-[var(--accent-amber)]' : undefined} label={localizeLabel(label)} />
             </Link>
           ))}
         </div>
@@ -70,6 +72,7 @@ function LibraryHub({ onPickPhoto }: { onPickPhoto: () => void }) {
 }
 
 export function LibraryPage({ userId }: { userId: number }) {
+  const t = useT()
   const [params, setParams] = useSearchParams()
   const [exportOpen, setExportOpen] = useState(false)
   const [lookupToken, setLookupToken] = useState('')
@@ -80,7 +83,7 @@ export function LibraryPage({ userId }: { userId: number }) {
   const wordTab = tabs.find(([key]) => key === params.get('tab'))?.[0]
   const savedView = saved.find(([key]) => key === rawView)
   const section = rawView === 'decks' ? 'decks' : savedView?.[0] ?? (wordTab ? 'words' : null)
-  const title = section === 'decks' ? 'Decks' : savedView?.[1] ?? (wordTab ? 'Words' : 'Library')
+  const title = section === 'decks' ? t('Decks') : savedView?.[1] ?? (wordTab ? t('Words') : t('Library'))
   const tab = wordTab ?? 'favorites'
   const rawPage = Number(params.get('page')) || 1
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
@@ -124,19 +127,19 @@ export function LibraryPage({ userId }: { userId: number }) {
     <>
       <header>
         {section && (
-          <Link to="/library" aria-label="Back to Library" className="inline-flex min-h-[44px] items-center gap-1 font-medium">
-            <Icon name="back" size={18} /> Library
+          <Link to="/library" aria-label={t('Back to Library')} className="inline-flex min-h-[44px] items-center gap-1 font-medium">
+            <Icon name="back" size={18} /> {t('Library')}
           </Link>
         )}
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{localizeLabel(title)}</h1>
           {section === 'captures' ? (
-            <button type="button" aria-label="New capture" onClick={pickPhoto}
+            <button type="button" aria-label={t('New capture')} onClick={pickPhoto}
               className="grid min-h-[44px] min-w-[44px] place-items-center rounded-pill bg-[var(--action-primary)] text-white">
               <Icon name="camera" size={18} />
             </button>
           ) : section && section !== 'decks' && (
-            <button type="button" aria-label="Export data" onClick={() => setExportOpen(true)}
+            <button type="button" aria-label={t('Export data')} onClick={() => setExportOpen(true)}
               className="grid min-h-[44px] min-w-[44px] place-items-center rounded-pill bg-[var(--surface-muted)]">
               <Icon name="download" size={18} />
             </button>
@@ -144,7 +147,7 @@ export function LibraryPage({ userId }: { userId: number }) {
         </div>
       </header>
       {(!section || section === 'captures') && (
-        <input ref={captureInputRef} type="file" accept="image/*" aria-label="Choose capture photo"
+        <input ref={captureInputRef} type="file" accept="image/*" aria-label={t('Choose capture photo')}
           hidden onChange={handleFileChange} />
       )}
       {(!section || section === 'words') && <DictionarySearchBar onLookup={setLookupToken} />}
@@ -153,12 +156,12 @@ export function LibraryPage({ userId }: { userId: number }) {
       {section === 'words' && (
         <>
           <div className="flex justify-center">
-            <div role="tablist" aria-label="Word filters" className="grid w-full max-w-sm grid-cols-4 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+            <div role="tablist" aria-label={t('Word filters')} className="grid w-full max-w-sm grid-cols-4 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
               {tabs.map(([key, label], index) => (
                 <button key={key} id={key} role="tab" aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
                   aria-controls="content-panel" onKeyDown={event => move(event, index)} onClick={() => setParams({ tab: key })}
                   className="rounded-pill px-1 text-xs text-[var(--ink-muted)] transition-colors sm:text-sm aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
-                  {label}
+                  {localizeLabel(label)}
                 </button>
               ))}
             </div>
@@ -194,6 +197,7 @@ export function LibraryPage({ userId }: { userId: number }) {
 }
 
 function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }) {
+  const t = useT()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<DictionarySearchItem[] | null>(null)
   const [searchError, setSearchError] = useState(false)
@@ -241,27 +245,27 @@ function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }
   return (
     <div className="flex flex-col gap-2">
       <form onSubmit={submit} className="paper-card flex min-h-12 items-center rounded-md pr-2">
-        <button type="submit" aria-label="Look up"
+        <button type="submit" aria-label={t('Look up')}
           className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-soft)]">
           <Icon name="search" size={18} />
         </button>
-        <input type="search" aria-label="Look up Dutch word" placeholder="Search words"
+        <input type="search" aria-label={t('Look up Dutch word')} placeholder={t('Search words')}
           value={query} onChange={event => handleInputChange(event.target.value)}
           className="min-w-0 flex-1 rounded-sm bg-transparent py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
         {query && (
           <button type="button" onClick={clear} className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
-            Clear
+            {t('Clear')}
           </button>
         )}
       </form>
       {(searchError || results !== null) && (
         <section className="paper-card rounded-md px-4">
           {searchError ? (
-            <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">Search failed. Try again.</p>
+            <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{t('Search failed. Try again.')}</p>
           ) : results && results.length === 0 ? (
-            <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No dictionary matches</p>
+            <p className="py-4 text-center text-sm text-[var(--ink-muted)]">{t('No dictionary matches')}</p>
           ) : results ? (
-            <ul aria-label="Dictionary matches" className="divide-y divide-[var(--border-subtle)]">
+            <ul aria-label={t('Dictionary matches')} className="divide-y divide-[var(--border-subtle)]">
               {results.map(item => (
                 <li key={item.lemma}>
                   <button type="button" onClick={() => onLookup(item.lemma)}
@@ -269,14 +273,14 @@ function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }
                     <span className="flex flex-wrap items-center gap-2">
                       <span lang="nl" className="font-semibold text-[var(--ink)]">{item.lemma}</span>
                       {item.article && <ArticlePill article={item.article} />}
-                      {item.pos && <span className="text-xs text-[var(--ink-soft)]">{item.pos}</span>}
+                      {item.pos && <span className="text-xs text-[var(--ink-soft)]">{localizeLabel(item.pos)}</span>}
                       {item.matched_form && (
                         <span className="rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
-                          from {item.matched_form}
+                          {t('from')} {item.matched_form}
                         </span>
                       )}
                     </span>
-                    {item.en && <span lang="en" className="mt-0.5 line-clamp-1 text-sm text-[var(--ink-muted)]">{item.en}</span>}
+                    {gloss(item) && <span className="mt-0.5 line-clamp-1 text-sm text-[var(--ink-muted)]">{gloss(item)}</span>}
                   </button>
                 </li>
               ))}
@@ -289,14 +293,15 @@ function DictionarySearchBar({ onLookup }: { onLookup: (token: string) => void }
 }
 
 function Pager({ page, total, busy, onChange }: { page: number; total: number; busy: boolean; onChange: (value: number) => void }) {
+  const t = useT()
   if (total <= limit && page <= 1) return null
   return (
     <div className="flex items-center justify-between border-t border-[var(--border-subtle)] py-2 text-sm">
       <button type="button" disabled={busy || page <= 1} className="px-2 font-medium disabled:opacity-40"
-        onClick={() => onChange(page - 1)}>Previous</button>
+        onClick={() => onChange(page - 1)}>{t('Previous')}</button>
       <span className="text-[var(--ink-muted)] tabular-nums">{page} / {Math.max(1, Math.ceil(total / limit))}</span>
       <button type="button" disabled={busy || page * limit >= total} className="px-2 font-medium disabled:opacity-40"
-        onClick={() => onChange(page + 1)}>Next</button>
+        onClick={() => onChange(page + 1)}>{t('Next')}</button>
     </div>
   )
 }
@@ -310,6 +315,7 @@ type WordsProps = {
 }
 
 function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
+  const t = useT()
   const isDemo = useIsDemo()
   const load = useCallback(() => listWords(filter, { page, limit }), [filter, page])
   const { data, failed, retry, setData } = useLoad(load)
@@ -334,7 +340,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.id !== id), total: total - 1, page, limit })
     } catch (reason) {
-      setError(writeError(reason, 'Could not update word. Try again.'))
+      setError(writeError(reason, t('Could not update word. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -356,7 +362,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
         items: items.map(item => item.id === word.id ? { ...item, is_favorite: result.is_favorite } : item),
       })
     } catch (reason) {
-      setError(writeError(reason, 'Could not update word. Try again.'))
+      setError(writeError(reason, t('Could not update word. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -368,7 +374,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
       {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
       {!items.length && (
         <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
-          {page > 1 ? 'No words on this page' : emptyMessages[filter]}
+          {page > 1 ? t('No words on this page') : localizeLabel(emptyMessages[filter])}
         </p>
       )}
       <ul className="divide-y divide-[var(--border-subtle)]">
@@ -384,19 +390,19 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
                     {word.article && <ArticlePill article={word.article} />}
                   </button>
                 </div>
-                {word.senses[0]?.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{word.senses[0].en}</p>}
+                {gloss(word.senses[0]) && <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(word.senses[0])}</p>}
                 <AudioStatus url={url} text={word.lemma} />
               </div>
               <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                aria-label={'Play ' + word.lemma} onClick={() => void audioPlayer.play(url, { text: word.lemma })}>
+                aria-label={t('Play') + ' ' + word.lemma} onClick={() => void audioPlayer.play(url, { text: word.lemma })}>
                 <Icon name="sound" size={20} />
               </button>
               {!isDemo && <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                aria-label={'Add ' + word.lemma + ' to deck'} onClick={() => setDeckSheetWord(word)}>
+                aria-label={t('Add {0} to deck', word.lemma)} onClick={() => setDeckSheetWord(word)}>
                 <Icon name="plus" size={20} />
               </button>}
               {filter === 'learned' ? (
-                <button type="button" aria-label={word.is_favorite ? 'Remove favorite' : 'Add favorite'}
+                <button type="button" aria-label={word.is_favorite ? t('Remove favorite') : t('Add favorite')}
                   aria-pressed={word.is_favorite} disabled={busy} onClick={() => void toggleFavorite(word)}
                   className={'grid place-items-center disabled:opacity-50 ' +
                     (word.is_favorite ? 'text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]' : 'text-[var(--ink-soft)]')}>
@@ -405,7 +411,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
               ) : (
                 <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
                   disabled={busy} onClick={() => void remove(word.id)}>
-                  {filter === 'favorites' ? 'Remove' : 'Restore'}
+                  {filter === 'favorites' ? t('Remove') : t('Restore')}
                 </button>
               )}
             </li>
@@ -420,6 +426,7 @@ function Words({ filter, page, userId, onLookup, changePage }: WordsProps) {
 }
 
 function SavedSentences({ page, userId, changePage }: { page: number; userId?: number; changePage: (value: number) => void }) {
+  const t = useT()
   const isDemo = useIsDemo()
   const load = useCallback(() => listSentences(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
@@ -467,7 +474,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
       else if (data.total > page * limit) setData(await load())
       else setData({ items: data.items.filter(item => item.id !== id), total: data.total - 1, page, limit })
     } catch (reason) {
-      setError(writeError(reason, 'Could not update sentence. Try again.'))
+      setError(writeError(reason, t('Could not update sentence. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -476,16 +483,16 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
   return (
     <>
       <form onSubmit={submitSearch} className="paper-card flex items-center gap-2 rounded-md p-2">
-        <input type="search" aria-label="Search Dutch examples" placeholder="Search Dutch phrases"
+        <input type="search" aria-label={t('Search Dutch examples')} placeholder={t('Search Dutch phrases')}
           value={queryInput} onChange={event => setQueryInput(event.target.value)}
           className="min-w-0 flex-1 rounded-sm bg-transparent px-2 py-2 text-base text-[var(--ink)] placeholder:text-[var(--ink-soft)]" />
         {(queryInput || activeQuery) && (
           <button type="button" onClick={clearSearch}
             className="min-h-[44px] px-2 text-sm font-medium text-[var(--ink-muted)]">
-            Clear
+            {t('Clear')}
           </button>
         )}
-        <button type="submit" aria-label="Search"
+        <button type="submit" aria-label={t('Search')}
           className="grid min-h-[44px] min-w-[44px] place-items-center rounded-sm bg-[var(--action-primary)] text-white">
           <Icon name="search" size={18} />
         </button>
@@ -502,7 +509,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
           {data.items.some(item => item.word_id !== null || (item.target_forms?.length ?? 0) > 0) && (
             <Link to="/practice/cloze?source=sentences&from=library-sentences" onClick={audioPlayer.unlock}
               className="paper-card flex min-h-12 items-center justify-between gap-2 rounded-md px-4 py-3 text-sm font-semibold text-[var(--accent-noun)]">
-              <span>Practice cloze</span>
+              <span>{t('Practice cloze')}</span>
               <Icon name="chevronRight" size={18} />
             </Link>
           )}
@@ -510,7 +517,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
             {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
             {!data.items.length && (
               <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
-                {page > 1 ? 'No sentences on this page' : 'No saved sentences yet'}
+                {page > 1 ? t('No sentences on this page') : t('No saved sentences yet')}
               </p>
             )}
             <ul className="divide-y divide-[var(--border-subtle)]">
@@ -520,23 +527,23 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
                   <li key={item.id} className="flex items-center gap-3 py-3.5">
                     <div className="min-w-0 flex-1 wrap-anywhere">
                       <p lang="nl" className="text-base font-semibold">{item.nl}</p>
-                      {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
+                      {gloss(item) && <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>}
                       <AudioStatus url={item.audio_url} text={item.nl} />
                     </div>
                     {canCloze && (
                       <Link to={`/practice/cloze?source=sentences&sentence_id=${item.id}&from=library-sentences`}
                         onClick={audioPlayer.unlock}
                         className="inline-flex min-h-[44px] shrink-0 items-center px-2 text-sm font-semibold text-[var(--accent-noun)]">
-                        Cloze
+                        {t('Cloze')}
                       </Link>
                     )}
                     <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-                      aria-label="Play sentence" onClick={() => void audioPlayer.play(item.audio_url, { text: item.nl })}>
+                      aria-label={t('Play sentence')} onClick={() => void audioPlayer.play(item.audio_url, { text: item.nl })}>
                       <Icon name="sound" size={20} />
                     </button>
                     {!isDemo && <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
                       disabled={busy} onClick={() => void remove(item.id, item.nl)}>
-                      Remove
+                      {t('Remove')}
                     </button>}
                   </li>
                 )
@@ -552,6 +559,7 @@ function SavedSentences({ page, userId, changePage }: { page: number; userId?: n
 }
 
 function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (token: string) => void; changePage: (value: number) => void }) {
+  const t = useT()
   const isDemo = useIsDemo()
   const load = useCallback(() => listWordNotes(page, limit), [page])
   const { data, failed, retry, setData } = useLoad(load)
@@ -570,7 +578,7 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
       else if (total > page * limit) setData(await load())
       else setData({ items: items.filter(item => item.word_id !== wordId), total: total - 1, page, limit })
     } catch (reason) {
-      setError(writeError(reason, 'Could not update note. Try again.'))
+      setError(writeError(reason, t('Could not update note. Try again.')))
     } finally {
       setBusy(false)
     }
@@ -581,7 +589,7 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
       {error && <p role="alert" className="py-3 text-sm text-[var(--accent-danger)]">{error}</p>}
       {!items.length && (
         <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
-          {page > 1 ? 'No notes on this page' : 'No word notes yet'}
+          {page > 1 ? t('No notes on this page') : t('No word notes yet')}
         </p>
       )}
       <ul className="divide-y divide-[var(--border-subtle)]">
@@ -595,17 +603,17 @@ function WordNotes({ page, onLookup, changePage }: { page: number; onLookup: (to
                   {item.article && <ArticlePill article={item.article} />}
                 </button>
               </div>
-              {item.en && <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>}
+              {gloss(item) && <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>}
               <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--ink)]">{item.note}</p>
               <AudioStatus url={item.audio_word_url} text={item.lemma} />
             </div>
             <button type="button" className="grid place-items-center text-[var(--ink-muted)]"
-              aria-label={'Play ' + item.lemma} onClick={() => void audioPlayer.play(item.audio_word_url, { text: item.lemma })}>
+              aria-label={t('Play') + ' ' + item.lemma} onClick={() => void audioPlayer.play(item.audio_word_url, { text: item.lemma })}>
               <Icon name="sound" size={20} />
             </button>
             {!isDemo && <button type="button" className="shrink-0 px-2 text-sm font-medium text-[var(--ink-muted)] underline disabled:opacity-50"
               disabled={busy} onClick={() => void clear(item.word_id)}>
-              Clear
+              {t('Clear')}
             </button>}
           </li>
         ))}

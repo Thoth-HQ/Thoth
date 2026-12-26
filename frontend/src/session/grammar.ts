@@ -10,6 +10,7 @@ export interface GrammarTokenOrderItem {
   target_key: string
   rule_label: string
   en: string
+  zh?: string
   starts_with?: string
   tokens: string[]
   accepted: string[][]

@@ -655,3 +655,53 @@ test('missing audio falls back to device nl-NL SpeechSynthesis without calling s
   expect(ttsLookups).toEqual([])
   errors.assertClean()
 })
+
+test('Dutch Essentials follows the synced language across reloads', async ({ page }) => {
+  const base = process.env.E2E_DEMO_BASE_URL!
+  const errors = watchErrors(page)
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.goto(base + '/login')
+  const loginLang = page.getByRole('combobox', { name: 'Language' })
+  await expect(loginLang).toBeVisible()
+  await loginLang.selectOption('zh')
+  await expect(page.getByRole('button', { name: '体验演示' })).toBeVisible()
+  await page.getByRole('combobox', { name: '语言' }).selectOption('en')
+  await expect(page.getByRole('button', { name: 'Try Demo' })).toBeVisible()
+  await page.getByRole('button', { name: 'Try Demo' }).click()
+  await expect(page.getByRole('heading', { name: 'Check in' })).toBeVisible()
+  await expect(page.locator('main').getByRole('combobox', { name: 'Language' })).toBeVisible()
+
+  async function switchLanguage(label: string, value: string) {
+    const saved = page.waitForResponse(response => response.url().endsWith('/api/preferences') &&
+      response.request().method() === 'PATCH')
+    await page.getByRole('button', { name: label, exact: true }).click()
+    expect(await (await saved).json()).toMatchObject({ language: value })
+  }
+
+  await page.getByRole('link', { name: 'Me', exact: true }).click()
+  await page.getByRole('button', { name: 'Preferences' }).click()
+  await expect(page.getByRole('group', { name: 'Language' })).toBeVisible()
+  await switchLanguage('中文', 'zh')
+  await expect(page.getByRole('heading', { name: '偏好设置' })).toBeVisible()
+  await page.evaluate(() => {
+    const user = JSON.parse(localStorage.getItem('thoth.user')!)
+    localStorage.removeItem('thoth.prefs.v1.' + user.id)
+  })
+  await page.reload()
+  await expect(page.getByRole('group', { name: '语言' })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['首页', '练习', '词库', '我的'])
+  await page.getByRole('link', { name: '词库', exact: true }).click()
+  await page.getByLabel('查询荷兰语单词').fill('eten')
+  await page.getByRole('list', { name: '匹配词条' }).getByRole('button', { name: /eten.*吃/ }).first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('吃', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('食物', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('link', { name: '我的', exact: true }).click()
+  await page.getByRole('button', { name: '偏好设置' }).click()
+  await switchLanguage('English', 'en')
+  await expect(page.getByRole('heading', { name: 'Preferences' })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  errors.assertClean()
+})

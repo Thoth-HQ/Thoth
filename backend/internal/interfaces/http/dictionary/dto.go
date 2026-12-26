@@ -8,6 +8,7 @@ type WordSense struct {
 	Pos         string  `json:"pos"`
 	NL          string  `json:"nl"`
 	EN          string  `json:"en"`
+	ZH          string  `json:"zh,omitempty"`
 	Article     *string `json:"article,omitempty"`
 	IsReflexive *bool   `json:"is_reflexive,omitempty"`
 }
@@ -71,5 +72,6 @@ type SearchMatch struct {
 	Article     *string `json:"article,omitempty"`
 	Pos         *string `json:"pos,omitempty"`
 	EN          string  `json:"en"`
+	ZH          string  `json:"zh,omitempty"`
 	MatchedForm *string `json:"matched_form,omitempty"`
 }

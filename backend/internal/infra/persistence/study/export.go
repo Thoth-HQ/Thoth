@@ -63,9 +63,11 @@ func exportWords(ctx context.Context, q *sqlcdb.Queries, userID int64, scope str
 			Pos:        row.POS,
 			Plural:     row.Plural,
 			EN:         row.EN,
+			ZH:         row.ZH,
 			NL:         row.Nl,
 			ExampleNL:  row.ExampleNl,
 			ExampleEN:  row.ExampleEN,
+			ExampleZH:  row.ExampleZH,
 			Status:     row.Status,
 			IsFavorite: row.IsFavorite,
 			Reps:       row.Reps,
@@ -89,6 +91,7 @@ func exportNotes(ctx context.Context, q *sqlcdb.Queries, userID int64) ([]domain
 			Lemma:     row.Lemma,
 			Article:   row.Article,
 			EN:        row.EN,
+			ZH:        row.ZH,
 			Note:      row.Note,
 			UpdatedAt: row.UpdatedAt.UTC(),
 		}
@@ -108,6 +111,7 @@ func exportSentences(ctx context.Context, q *sqlcdb.Queries, userID int64) ([]do
 			WordID:     row.WordID,
 			NL:         row.Nl,
 			EN:         row.EN,
+			ZH:         row.ZH,
 			SourceType: row.SourceType,
 			CreatedAt:  row.CreatedAt.UTC(),
 		}

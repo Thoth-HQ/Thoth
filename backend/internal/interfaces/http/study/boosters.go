@@ -26,7 +26,7 @@ func (h Handler) UpdatePreferences(w http.ResponseWriter, r *http.Request, uid i
 	}
 	p, err := h.service.UpdatePreferences(r.Context(), uid, domainstudy.PreferencesPatch{
 		AutoPlay: in.AutoPlay.value, ArticleColors: in.ArticleColors.value,
-		SyllableBreaks: in.SyllableBreaks.value, ReviewBatchSize: in.ReviewBatchSize.value,
+		SyllableBreaks: in.SyllableBreaks.value, Language: in.Language.value, ReviewBatchSize: in.ReviewBatchSize.value,
 	})
 	return PreferencesResult(p), err
 }
@@ -123,7 +123,7 @@ func (h Handler) SaveFavoriteExample(w http.ResponseWriter, r *http.Request) {
 		forms = mapSlice(*in.TargetForms.value, func(form requestText) string { return string(form) })
 	}
 	item, created, err := h.service.SaveFavoriteExample(r.Context(), uid, domainstudy.FavoriteExampleInput{
-		WordID: in.WordID, TargetForms: forms, NL: string(in.NL), EN: string(in.EN), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType),
+		WordID: in.WordID, TargetForms: forms, NL: string(in.NL), EN: string(in.EN), ZH: string(in.ZH), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType),
 	})
 	code := http.StatusOK
 	if created {
@@ -192,7 +192,7 @@ func (h Handler) VerbPractice(_ http.ResponseWriter, r *http.Request, uid int64)
 	return VerbPracticeResult{Items: mapSlice(items, func(w domainstudy.VerbPracticeWord) VerbPracticeWord {
 		return VerbPracticeWord{
 			WordID: w.WordID, Lemma: w.Lemma, Syllables: w.Syllables, IsReflexive: w.IsReflexive,
-			EN: w.EN, AudioWordURL: w.AudioWordURL, Conjugations: VerbConjugation(w.Conjugations),
+			EN: w.EN, ZH: w.ZH, AudioWordURL: w.AudioWordURL, Conjugations: VerbConjugation(w.Conjugations),
 		}
 	})}, err
 }

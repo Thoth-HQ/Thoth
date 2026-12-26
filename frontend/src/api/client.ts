@@ -47,11 +47,6 @@ export class ApiError extends Error {
   }
 }
 
-export function writeError(error: unknown, fallback: string) {
-  return error instanceof ApiError && error.status === 403 && error.message === 'Unavailable in demo mode'
-    ? error.message : fallback
-}
-
 export type UnauthorizedReason = 'unauthorized' | 'demo_session_reset'
 const listeners = new Set<(reason: UnauthorizedReason) => void>()
 
@@ -189,9 +184,9 @@ function definedFields(fields: object) {
 }
 
 export const getPreferences = () => request<ServerPreferences>('/preferences')
-export const updatePreferencesApi = ({ auto_play, article_colors, syllable_breaks, review_batch_size }: PreferencesPatch) =>
+export const updatePreferencesApi = ({ auto_play, article_colors, syllable_breaks, review_batch_size, language }: PreferencesPatch) =>
   request<ServerPreferences>('/preferences', 'PATCH', definedFields({
-    auto_play, article_colors, syllable_breaks, review_batch_size,
+    auto_play, article_colors, syllable_breaks, review_batch_size, language,
   }))
 export const getWordNote = (wordId: number) => request<WordNote>(`/words/${wordId}/note`)
 export const saveWordNote = (wordId: number, note: string) =>
@@ -218,9 +213,9 @@ export function getWordExamples(wordId: number, options?: CorpusQueryOptions) {
 
 export const listSentences = (page = 1, limit = 20, afterId?: number) =>
   request<SavedSentenceListResult>(afterId === undefined ? `/sentences?page=${page}&limit=${limit}` : `/sentences?after_id=${afterId}&limit=${limit}`)
-export const saveSentence = ({ nl, word_id, en, audio_url, source_type, target_forms }: CreateSentenceInput) =>
+export const saveSentence = ({ nl, word_id, en, zh, audio_url, source_type, target_forms }: CreateSentenceInput) =>
   request<SavedSentence>('/sentences', 'POST', definedFields({
-    nl, word_id, en, audio_url, source_type,
+    nl, word_id, en, zh, audio_url, source_type,
     target_forms: target_forms?.length ? target_forms : undefined,
   }))
 export const deleteSentence = (id: number) => request<{ deleted: boolean }>(`/sentences/${id}`, 'DELETE')

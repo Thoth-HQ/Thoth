@@ -1,4 +1,4 @@
-import { writeError } from '../api/client'
+import { useT, localizeLabel, gloss, writeError } from '../i18n/messages'
 import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { audioPlayer } from '../audio/player'
@@ -117,6 +117,7 @@ function CorpusRow({ item, wordId, onLookup }: {
   wordId?: number
   onLookup: Lookup
 }) {
+  const t = useT()
   const isDemo = useIsDemo()
   const savedId = useSavedSentenceId(item.nl)
   const [saving, setSaving] = useState(false)
@@ -130,12 +131,12 @@ function CorpusRow({ item, wordId, onLookup }: {
       await toggleSavedSentence({
         word_id: wordId,
         nl: item.nl,
-        en: item.en,
+        en: item.en, zh: item.zh,
         source_type: 'corpus',
         target_forms: item.highlights?.length ? item.highlights : undefined,
       })
     } catch (reason) {
-      setError(writeError(reason, 'Could not save. Try again.'))
+      setError(writeError(reason, t('Could not save. Try again.')))
     } finally {
       setSaving(false)
     }
@@ -145,21 +146,21 @@ function CorpusRow({ item, wordId, onLookup }: {
     <li className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2 py-3 [&_[role=status]]:col-span-full">
       <div className="min-w-0 break-words">
         <TokenizedSentence nl={item.nl} targetForms={item.highlights} onLookup={onLookup} className="text-base leading-7" />
-        <p lang="en" className="mt-0.5 text-sm text-[var(--ink-muted)]">{item.en}</p>
+        <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{gloss(item)}</p>
         {(item.register === 'spoken' || item.register === 'formal') && (
           <span className="mt-1 inline-block rounded-pill bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-            {item.register === 'spoken' ? 'Spoken' : 'Formal'}
+            {item.register === 'spoken' ? t('Spoken') : t('Formal')}
           </span>
         )}
         {error && <p role="alert" className="mt-1 text-sm text-[var(--accent-danger)]">{error}</p>}
       </div>
-      <button type="button" aria-label="Play example"
+      <button type="button" aria-label={t('Play example')}
         onClick={() => void audioPlayer.play(null, { text: item.nl })}
         className="grid min-h-[44px] min-w-[44px] place-items-center text-[var(--ink-muted)]">
         <Icon name="sound" size={18} />
       </button>
       {!isDemo && <button type="button"
-        aria-label={savedId ? 'Remove saved sentence' : 'Save sentence'}
+        aria-label={savedId ? t('Remove saved sentence') : t('Save sentence')}
         aria-pressed={!!savedId}
         disabled={saving}
         onClick={() => void bookmark()}
@@ -187,36 +188,37 @@ export function CorpusExamples({
   onLookup: Lookup
   wordId?: number
 }) {
+  const t = useT()
   return (
     <div className="flex flex-col gap-2">
-      <div role="group" aria-label="Register" className="grid grid-cols-3 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+      <div role="group" aria-label={t('Register')} className="grid grid-cols-3 gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
         {registers.map(([value, label]) => (
           <button key={value} type="button" aria-pressed={register === value}
             onClick={() => onRegisterChange(value)}
             className="min-h-[36px] min-w-0 rounded-pill px-2 text-xs font-medium text-[var(--ink-muted)] transition-colors aria-pressed:bg-[var(--surface-card)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-xs">
-            {label}
+            {localizeLabel(label)}
           </button>
         ))}
       </div>
-      {loading && <p role="status" className="py-4 text-center text-sm text-[var(--ink-muted)]">Loading examples</p>}
+      {loading && <p role="status" className="py-4 text-center text-sm text-[var(--ink-muted)]">{t('Loading examples')}</p>}
       {!loading && items.length > 0 && (
         <ul className="divide-y divide-black/10">
           {items.map(item => <CorpusRow key={item.id} item={item} wordId={wordId} onLookup={onLookup} />)}
         </ul>
       )}
       {!loading && !failed && items.length === 0 && (
-        <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No matching examples</p>
+        <p className="py-4 text-center text-sm text-[var(--ink-muted)]">{t('No matching examples')}</p>
       )}
       {failed && (
         <p role="alert" className="py-2 text-center text-sm text-[var(--accent-danger)]">
-          Could not load examples{' '}
-          <button type="button" onClick={onRetry} className="font-semibold underline">Retry</button>
+          {t('Could not load examples')}{' '}
+          <button type="button" onClick={onRetry} className="font-semibold underline">{t('Retry')}</button>
         </p>
       )}
       {!loading && hasMore && (
         <button type="button" disabled={loadingMore} onClick={onLoadMore}
           className="min-h-[44px] w-full rounded-sm text-sm font-semibold text-[var(--accent-terracotta)] disabled:opacity-50">
-          {loadingMore ? 'Loading' : 'Load more'}
+          {loadingMore ? t('Loading') : t('Load more')}
         </button>
       )}
     </div>

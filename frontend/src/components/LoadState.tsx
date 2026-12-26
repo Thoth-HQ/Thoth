@@ -1,3 +1,4 @@
+import { useT } from '../i18n/messages'
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 
 export function useLoad<T>(load: () => Promise<T>) {
@@ -48,11 +49,12 @@ export function useLoad<T>(load: () => Promise<T>) {
 }
 
 export function LoadState({ failed, retry }: { failed: boolean; retry: () => void }) {
-  if (!failed) return <p role="status" className="p-4 text-center text-[var(--ink-muted)]">Loading</p>
+  const t = useT()
+  if (!failed) return <p role="status" className="p-4 text-center text-[var(--ink-muted)]">{t('Loading')}</p>
   return (
     <div role="alert" className="frost frost-strong flex items-center justify-between gap-3 rounded-md px-4 py-2 text-[var(--accent-danger)]">
-      Failed to load
-      <button onClick={retry} className="font-semibold underline">Retry</button>
+      {t('Failed to load')}
+      <button onClick={retry} className="font-semibold underline">{t('Retry')}</button>
     </div>
   )
 }

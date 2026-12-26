@@ -55,7 +55,7 @@ func (r *Repository) MatchWords(ctx context.Context, userID int64, tokens []d.To
 	}
 	words := make([]d.Word, len(rows))
 	for i, w := range rows {
-		words[i] = d.Word{Token: d.Token{Lemma: w.Lemma, Surface: w.Surface, Sentence: w.Sentence}, Article: w.Article, POS: w.POS, EN: w.EN, Status: w.Status}
+		words[i] = d.Word{Token: d.Token{Lemma: w.Lemma, Surface: w.Surface, Sentence: w.Sentence}, Article: w.Article, POS: w.POS, EN: w.EN, ZH: w.ZH, Status: w.Status}
 		if w.WordID != 0 {
 			words[i].WordID = &w.WordID
 		}

@@ -30,7 +30,7 @@ export async function matchText(userId: number, text: string): Promise<CaptureWo
     if (!hit) continue
     matches.push({
       ...tokens.get(normalize(hit))!, word_id: word.id, lemma: word.lemma, in_words: true,
-      article: word.article, pos: word.pos, en: word.senses[0]?.en ?? '', added_deck_id: null,
+      article: word.article, pos: word.pos, en: word.senses[0]?.en ?? '', zh: word.senses[0]?.zh, added_deck_id: null,
       status: getCachedProgress(userId, word.id)?.status ?? 'new',
     })
   }

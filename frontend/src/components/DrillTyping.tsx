@@ -1,3 +1,4 @@
+import { useT } from '../i18n/messages'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { formatErrorDiagnostic } from '../session/practice'
 import { buildSpellingHint, maxSpellingHints, type SpellingCheckResult, type SpellingDiff } from '../session/spelling'
@@ -25,6 +26,7 @@ interface TypingProps<T> extends AnswerProps<T> {
 }
 
 export function DrillTypingForm<T>(props: TypingProps<T>) {
+  const t = useT()
   const { session, target, inputLabel, placeholder, expectedLabel, errorCode, classifyError, check, children, paradigm } = props
   const formId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -62,7 +64,7 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
 
   return (
     <DrillPanel actions={
-      <button type="submit" form={formId} disabled={!input.trim()} className={primary + ' w-full'}>Check</button>
+      <button type="submit" form={formId} disabled={!input.trim()} className={primary + ' w-full'}>{t('Check')}</button>
     }>
       <div className="frost frost-strong rounded-lg p-6 text-center">
         {children}
@@ -80,12 +82,12 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
         <div className="flex items-center justify-between gap-2 px-1">
           <button type="button" disabled={hintLevel >= maxSpellingHints(target)} onClick={() => setHintLevel(level => level + 1)}
             className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-40">
-            <Icon name="bulb" size={16} /> Hint
+            <Icon name="bulb" size={16} /> {t('Hint')}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => submit(true)}
               className="inline-flex min-h-[44px] items-center px-2 text-sm font-medium text-[var(--ink-muted)]">
-              Show answer
+              {t('Show answer')}
             </button>
           </div>
         </div>
@@ -96,6 +98,7 @@ export function DrillTypingForm<T>(props: TypingProps<T>) {
 
 function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children }:
   AnswerProps<T> & { result: SpellingCheckResult & { revealed?: boolean; errorCode?: string } }) {
+  const t = useT()
   const diagnostic = !result.correct && !result.revealed ? formatErrorDiagnostic(result.errorCode) : null
   return (
     <div className="frost frost-strong flex flex-col gap-4 rounded-lg p-5">
@@ -103,7 +106,7 @@ function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children 
         <div className="flex flex-wrap items-center gap-2">
           <span className={'text-sm font-semibold ' +
             (result.correct ? 'text-[var(--accent-teal-ink)]' : 'text-[var(--accent-danger)]')}>
-            {result.correct ? 'Correct' : 'Missed'}
+            {result.correct ? t('Correct') : t('Missed')}
           </span>
         </div>
         {session.starButton}
@@ -115,10 +118,10 @@ function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children 
         {heading}
         {result.outcome === 'accent' && (
           <p className="mt-2 text-sm text-[var(--ink-muted)]">
-            Exact spelling <strong lang="nl" className="font-semibold text-[var(--ink)]">{result.matchedTarget}</strong>
+            {t('Exact spelling')} <strong lang="nl" className="font-semibold text-[var(--ink)]">{result.matchedTarget}</strong>
           </p>
         )}
-        {gloss && <p lang="en" className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{gloss}</p>}
+        {gloss && <p className="mt-2 text-base text-[var(--ink-muted)] wrap-anywhere">{gloss}</p>}
       </div>
       {children}
       <div className="flex flex-wrap items-center gap-3">
@@ -130,11 +133,12 @@ function DrillAnswerHeader<T>({ session, word, result, heading, gloss, children 
 }
 
 function DrillSpellingDiff({ diff, expectedLabel }: { diff: SpellingDiff; expectedLabel: string }) {
+  const t = useT()
   return (
     <div className="flex flex-col gap-2 border-t border-black/10 pt-3 text-sm">
       {(['typed', 'expected'] as const).map(row => (
         <div key={row} className="flex items-baseline justify-between gap-3">
-          <span className="shrink-0 text-[var(--ink-muted)]">{row === 'typed' ? 'Your answer' : expectedLabel}</span>
+          <span className="shrink-0 text-[var(--ink-muted)]">{row === 'typed' ? t('Your answer') : expectedLabel}</span>
           <span lang="nl" className="text-right font-medium wrap-anywhere">
             {diff[row].map((cell, i) => (
               <span key={i} className={cell.status === 'match' ? undefined : cell.status === 'wrong'

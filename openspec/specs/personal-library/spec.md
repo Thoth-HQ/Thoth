@@ -31,12 +31,12 @@ Users SHALL be able to read a single word's note (`GET /api/words/{id}/note`), c
 
 ### Requirement: Favorite example sentences with validated target_forms
 
-Users SHALL support listing (`GET /api/sentences`), saving (`POST /api/sentences`), and deleting (`DELETE /api/sentences/{id}`) their favorite sentences. `target_forms` MUST be trimmed, deduplicated, capped at 8 items (<= 80 chars, no control chars), defaulting to `[]`. Deleting another user's sentence MUST fail. Demo sessions MAY read seeded items but MUST receive `403` on writes.
+Users SHALL support listing (`GET /api/sentences`), saving (`POST /api/sentences`), and deleting (`DELETE /api/sentences/{id}`) favorite sentences with `nl`, optional `en` and `zh` (each <= 500 chars), and `target_forms` (trimmed, deduplicated, <= 8 items, <= 80 chars, no control chars, default `[]`). Deleting another user's sentence MUST fail. Demo sessions MAY read seeded items but MUST receive `403` on writes.
 
 #### Scenario: Saving a favorite sentence normalizes target_forms
 
 - **WHEN** a user submits `POST /api/sentences` with duplicate or whitespace-padded `target_forms`
-- **THEN** the system trims, deduplicates in order, persists the sentence for that user, and returns HTTP `201 Created`
+- **THEN** the system trims, deduplicates in order, persists the sentence (including optional `zh`) for that user, and returns HTTP `201 Created`
 
 #### Scenario: Deleting another user's favorite sentence is rejected
 

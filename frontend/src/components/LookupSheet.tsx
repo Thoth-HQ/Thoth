@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useIsDemo } from '../session/demoMode'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
@@ -20,6 +21,7 @@ export function LookupSheet({ token, userId, onClose, onWordChanged }: Props) {
 }
 
 function Dialog({ token, userId, onClose, onWordChanged }: Props) {
+  const t = useT()
   const [query, setQuery] = useState(token)
   const [deckWord, setDeckWord] = useState<{ id: number; lemma: string } | null>(null)
   const ref = useRef<HTMLDialogElement>(null)
@@ -65,8 +67,8 @@ function Dialog({ token, userId, onClose, onWordChanged }: Props) {
         <section className="frost frost-strong absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-[72dvh] max-w-2xl flex-col rounded-t-lg p-5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <div aria-hidden="true" className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-pill bg-black/15" />
           <header className="flex items-center justify-between gap-3">
-            <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">Lookup {query}</h2>
-            <button type="button" aria-label="Close" onClick={close} className="grid place-items-center"><Icon name="close" /></button>
+            <h2 id={title} className="wrap-anywhere text-[var(--ink-muted)]">{t('Lookup')} {query}</h2>
+            <button type="button" aria-label={t('Close')} onClick={close} className="grid place-items-center"><Icon name="close" /></button>
           </header>
           <Result key={query} query={query} userId={userId} select={setQuery} onWordChanged={onWordChanged} onAddToDeck={setDeckWord} onClose={close} />
         </section>
@@ -81,6 +83,7 @@ function LookupCorpusPanel({ lemma, wordId, onSelect }: {
   wordId?: number
   onSelect: (query: string) => void
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const feed = useCorpusFeed(open, (register, offset) => searchCorpus(lemma, { register, limit: 4, offset }), lemma)
 
@@ -88,7 +91,7 @@ function LookupCorpusPanel({ lemma, wordId, onSelect }: {
     <div className="border-t border-black/10 pt-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="flex min-h-[44px] w-full items-center justify-between text-sm font-semibold text-[var(--accent-terracotta)]">
-        <span>{open ? 'Hide examples' : 'Examples'}</span>
+        <span>{open ? t('Hide examples') : t('Examples')}</span>
       </button>
       {open && (
         <div className="pt-1">
@@ -108,6 +111,7 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: 
   onAddToDeck: (word: { id: number; lemma: string }) => void
   onClose: () => void
 }) {
+  const t = useT()
   const isDemo = useIsDemo()
   const inRouter = useInRouterContext()
   const load = useCallback(async () => {
@@ -122,9 +126,9 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: 
   const [favOverride, setFavOverride] = useState<boolean | null>(null)
   const [favBusy, setFavBusy] = useState(false)
   const [favError, setFavError] = useState(false)
-  if (failed) return <p role="alert" className="text-[var(--accent-danger)]">Lookup failed <button type="button" className="underline" onClick={retry}>Retry</button></p>
-  if (data === undefined) return <p role="status">Looking up</p>
-  if (!data) return <p role="status">Word not found</p>
+  if (failed) return <p role="alert" className="text-[var(--accent-danger)]">{t('Lookup failed')} <button type="button" className="underline" onClick={retry}>{t('Retry')}</button></p>
+  if (data === undefined) return <p role="status">{t('Looking up')}</p>
+  if (!data) return <p role="status">{t('Word not found')}</p>
 
   const curatedWordId = data.in_words && data.word_id != null ? data.word_id : null
   const isFavorite = favOverride ?? data.is_favorite ?? (userId !== undefined && curatedWordId !== null
@@ -168,23 +172,23 @@ function Result({ query, userId, select, onWordChanged, onAddToDeck, onClose }: 
                 ? 'border-[var(--accent-amber)]/30 bg-[var(--accent-amber)]/10 text-[var(--accent-amber)] [&_svg]:fill-[var(--accent-amber-bar)]'
                 : 'border-black/10 bg-white/75 text-[var(--ink)]')}>
             <Icon name="star" size={16} />
-            <span>{isFavorite ? 'Favorited' : 'Favorite'}</span>
+            <span>{isFavorite ? t('Favorited') : t('Favorite')}</span>
           </button>
           {!isDemo && <button type="button" onClick={() => onAddToDeck({ id: curatedWordId, lemma: data.lemma })}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-pill border border-black/10 bg-white/75 px-3.5 text-sm font-medium text-[var(--ink)]">
             <Icon name="plus" size={16} />
-            <span>Add to deck</span>
+            <span>{t('Add to deck')}</span>
           </button>}
         </div>
       )}
-      {favError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not update word.</p>}
+      {favError && <p role="alert" className="text-sm text-[var(--accent-danger)]">{t('Could not update word.')}</p>}
       {data.in_words && data.senses && <Senses senses={data.senses} />}
-      {data.entries?.map((entry, i) => <div key={i} lang="en">
-        <p className="text-sm font-semibold text-[var(--ink-muted)]">{entry.pos} {entry.article} {entry.ipa}</p>
+      {data.entries?.map((entry, i) => <div key={i}>
+        <p className="text-sm font-semibold text-[var(--ink-muted)]">{localizeLabel(entry.pos)} {entry.article} {entry.ipa}</p>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed">{entry.senses.map((sense, j) => <li key={j}>{sense}</li>)}</ul>
       </div>)}
       {!!data.alternatives?.length && <div className="border-t border-black/10 pt-3">
-        <p className="text-sm text-[var(--ink-muted)]">Related</p>
+        <p className="text-sm text-[var(--ink-muted)]">{t('Related')}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {data.alternatives.map(lemma => <button type="button" key={lemma} lang="nl"
             className="min-h-[36px] min-w-0 rounded-pill border border-black/10 bg-white/75 px-3 py-1 text-sm font-medium"
@@ -208,6 +212,7 @@ function LookupPracticeActions({ wordId, isVerb, onClose }: {
   isVerb: boolean
   onClose: () => void
 }) {
+  const t = useT()
   const navigate = useNavigate()
   function go(to: string) {
     audioPlayer.unlock()
@@ -220,24 +225,25 @@ function LookupPracticeActions({ wordId, isVerb, onClose }: {
         <button type="button" onClick={() => go(`/practice/verbs?word_id=${wordId}&from=library`)}
           className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-black/10 bg-white/75 px-3 text-sm font-semibold text-[var(--ink)]">
           <Icon name="verb" size={16} />
-          <span>Drill forms</span>
+          <span>{t('Drill forms')}</span>
         </button>
       )}
       <button type="button" onClick={() => go(`/practice/cloze?word_id=${wordId}&from=library`)}
         className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-black/10 bg-white/75 px-3 text-sm font-semibold text-[var(--ink)]">
         <Icon name="quote" size={16} />
-        <span>Cloze</span>
+        <span>{t('Cloze')}</span>
       </button>
     </div>
   )
 }
 
 function Pronunciation({ result }: { result: LookupResult }) {
+  const t = useT()
   const url = result.audio_url ?? null
   useEffect(() => audioPlayer.stop, [])
   return (
     <>
-      <button type="button" aria-label={'Play ' + result.lemma} className="grid place-items-center"
+      <button type="button" aria-label={t('Play') + ' ' + result.lemma} className="grid place-items-center"
         onClick={() => {
           audioPlayer.unlock()
           void audioPlayer.play(url, { text: result.lemma })

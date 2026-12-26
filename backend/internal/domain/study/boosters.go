@@ -12,16 +12,21 @@ type Preferences struct {
 	AutoPlay                      string
 	ArticleColors, SyllableBreaks bool
 	ReviewBatchSize               int
+	Language                      string
 }
 
 type PreferencesPatch struct {
 	AutoPlay                      *string
 	ArticleColors, SyllableBreaks *bool
 	ReviewBatchSize               *int
+	Language                      *string
 }
 
 func ValidatePreferencesPatch(p PreferencesPatch) error {
 	if p == (PreferencesPatch{}) || (p.AutoPlay != nil && *p.AutoPlay != "all" && *p.AutoPlay != "off") {
+		return ErrInvalidInput
+	}
+	if p.Language != nil && *p.Language != "en" && *p.Language != "zh" {
 		return ErrInvalidInput
 	}
 	if p.ReviewBatchSize != nil {
@@ -45,6 +50,7 @@ type WordNoteItem struct {
 	Lemma        string
 	Article      *string
 	EN           string
+	ZH           string
 	AudioWordURL *string
 	Note         string
 	UpdatedAt    time.Time
@@ -60,7 +66,7 @@ func NormalizeWordNote(raw string) (string, error) {
 
 type FavoriteExampleInput struct {
 	WordID      *int64
-	NL, EN      string
+	NL, EN, ZH  string
 	AudioURL    *string
 	SourceType  string
 	TargetForms []string
@@ -73,8 +79,9 @@ type FavoriteExample struct {
 }
 
 func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, error) {
+	in.ZH = strings.TrimSpace(in.ZH)
 	in.NL, in.EN = strings.TrimSpace(in.NL), strings.TrimSpace(in.EN)
-	if in.NL == "" || !validText(in.NL, 500) || !validText(in.EN, 500) || (in.WordID != nil && *in.WordID <= 0) {
+	if in.NL == "" || !validText(in.NL, 500) || !validText(in.EN, 500) || !validText(in.ZH, 500) || (in.WordID != nil && *in.WordID <= 0) {
 		return FavoriteExampleInput{}, ErrInvalidInput
 	}
 	forms := make([]string, 0, min(len(in.TargetForms), 8))
@@ -115,7 +122,7 @@ type SpellingPracticeWord struct {
 	Lemma              string
 	Variants           []string
 	Syllables, Article *string
-	POS, EN            string
+	POS, EN, ZH        string
 	AudioWordURL       *string
 }
 
@@ -124,6 +131,7 @@ type ArticlePracticeWord struct {
 	Lemma              string
 	Syllables, Article *string
 	EN                 string
+	ZH                 string
 	AudioWordURL       *string
 }
 
@@ -170,6 +178,7 @@ type VerbPracticeWord struct {
 	Syllables    *string
 	IsReflexive  bool
 	EN           string
+	ZH           string
 	AudioWordURL *string
 	Conjugations VerbConjugation
 }

@@ -1,3 +1,4 @@
+import { useT, localizeLabel, gloss } from '../i18n/messages'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { updateWordFlags } from '../api/client'
@@ -27,6 +28,7 @@ const emptyMessages: Record<AudioWalkSource, string> = {
 const speeds: readonly AudioWalkSpeed[] = [0.8, 1, 1.2]
 
 export function AudioWalkPage({ userId }: { userId: number }) {
+  const t = useT()
   const controllerRef = useRef<ReturnType<typeof createAudioWalkController> | null>(null)
   if (!controllerRef.current) controllerRef.current = createAudioWalkController()
   const disposedRef = useRef(false)
@@ -174,22 +176,22 @@ export function AudioWalkPage({ userId }: { userId: number }) {
   })
 
   const stageLabel = walk.status === 'paused'
-    ? 'Paused'
+    ? t('Paused')
     : walk.status === 'playing'
-      ? (walk.stage === 'example' ? 'Example' : 'Word')
+      ? (walk.stage === 'example' ? t('Example') : t('Word'))
       : null
 
   return (
     <>
       <header className="flex shrink-0 items-center justify-between gap-2 py-2">
-        <Link to="/practice" aria-label="Back to Practice" className="grid min-h-[44px] min-w-[44px] place-items-center">
+        <Link to="/practice" aria-label={t('Back to Practice')} className="grid min-h-[44px] min-w-[44px] place-items-center">
           <Icon name="back" size={22} />
         </Link>
         <span className="text-sm font-semibold tabular-nums">
-          {tracks.length > 0 ? `${walk.index + 1} / ${tracks.length}` : 'Audio Walk'}
+          {tracks.length > 0 ? `${walk.index + 1} / ${tracks.length}` : t('Audio Walk')}
         </span>
         <button type="button"
-          aria-label={(track?.is_favorite ? 'Unstar ' : 'Star ') + (track?.lemma ?? 'word')}
+          aria-label={(track?.is_favorite ? t('Unstar') + ' ' : t('Star') + ' ') + (track?.lemma ?? 'word')}
           aria-pressed={!!track?.is_favorite}
           disabled={!track || savingStar}
           onClick={() => void toggleStar()}
@@ -199,13 +201,13 @@ export function AudioWalkPage({ userId }: { userId: number }) {
         </button>
       </header>
 
-      <div role="tablist" aria-label="Playlist source"
+      <div role="tablist" aria-label={t('Playlist source')}
         className="mx-auto grid w-full max-w-md shrink-0 grid-cols-4 rounded-pill bg-black/8 p-1">
         {sources.map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={source === key}
             onClick={() => selectSource(key)}
             className="rounded-pill px-2 text-sm text-[var(--ink-muted)] transition-colors aria-selected:bg-[var(--surface-card)] aria-selected:font-semibold aria-selected:text-[var(--ink)] aria-selected:shadow-xs">
-            {label}
+            {localizeLabel(label)}
           </button>
         ))}
       </div>
@@ -216,11 +218,11 @@ export function AudioWalkPage({ userId }: { userId: number }) {
             <LoadState failed={failed} retry={reload} />
           ) : !track ? (
             <section className="frost frost-strong rounded-lg p-6 text-center">
-              <h1 className="text-lg font-semibold">{emptyMessages[source]}</h1>
+              <h1 className="text-lg font-semibold">{localizeLabel(emptyMessages[source])}</h1>
               {source !== 'deck' && (
                 <button type="button" onClick={() => selectSource('deck')}
                   className="mt-4 inline-flex min-h-[44px] items-center rounded-pill bg-[var(--action-primary)] px-5 text-sm font-semibold text-white">
-                  Listen to active deck
+                  {t('Listen to active deck')}
                 </button>
               )}
             </section>
@@ -238,14 +240,14 @@ export function AudioWalkPage({ userId }: { userId: number }) {
                 <h1 lang="nl" className="text-3xl font-bold wrap-anywhere sm:text-4xl">{track.lemma}</h1>
                 {track.article && <ArticlePill article={track.article} />}
               </div>
-              <p lang="en" className="mt-2 text-lg text-[var(--ink-muted)] wrap-anywhere">{track.en}</p>
+              <p className="mt-2 text-lg text-[var(--ink-muted)] wrap-anywhere">{gloss(track)}</p>
               {walk.includeExamples && track.example && (
                 <div className="mt-5 border-t border-black/10 pt-4 text-left">
                   <p lang="nl" className={'text-base leading-relaxed wrap-anywhere ' +
                     (walk.stage === 'example' ? 'font-semibold text-[var(--ink)]' : 'text-[var(--ink)]')}>
                     {track.example.nl}
                   </p>
-                  <p lang="en" className="mt-1 text-sm text-[var(--ink-muted)] wrap-anywhere">{track.example.en}</p>
+                  <p className="mt-1 text-sm text-[var(--ink-muted)] wrap-anywhere">{gloss(track.example)}</p>
                 </div>
               )}
               <div className="mt-3 flex justify-center">
@@ -255,7 +257,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
                 />
               </div>
               {track && starErrorWordId === track.word_id && (
-                <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">Could not update favorite. Try again.</p>
+                <p role="alert" className="mt-2 text-sm text-[var(--accent-danger)]">{t('Could not update favorite. Try again.')}</p>
               )}
             </section>
           )}
@@ -264,7 +266,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
 
       <footer className="flex shrink-0 flex-col gap-3 py-2">
         <div className="grid grid-cols-3 gap-2">
-          <button type="button" aria-label="Playback speed" onClick={cycleSpeed}
+          <button type="button" aria-label={t('Playback speed')} onClick={cycleSpeed}
             className="frost frost-strong flex min-h-[44px] items-center justify-center rounded-md px-3 text-sm font-semibold text-[var(--ink)] tabular-nums">
             {walk.speed.toFixed(1)}x
           </button>
@@ -274,7 +276,7 @@ export function AudioWalkPage({ userId }: { userId: number }) {
               (walk.includeExamples
                 ? 'border-[var(--accent-teal)] bg-[var(--surface-teal-soft)] text-[var(--accent-teal-ink)]'
                 : 'frost frost-strong border-transparent text-[var(--ink-muted)]')}>
-            Examples
+            {t('Examples')}
           </button>
           <button type="button" aria-pressed={walk.loop}
             onClick={() => controllerRef.current?.setLoop(!walk.loop)}
@@ -282,24 +284,24 @@ export function AudioWalkPage({ userId }: { userId: number }) {
               (walk.loop
                 ? 'border-[var(--accent-teal)] bg-[var(--surface-teal-soft)] text-[var(--accent-teal-ink)]'
                 : 'frost frost-strong border-transparent text-[var(--ink-muted)]')}>
-            <Icon name="repeat" size={16} /> Loop
+            <Icon name="repeat" size={16} /> {t('Loop')}
           </button>
         </div>
         <div className="flex items-center justify-center gap-4">
-          <button type="button" aria-label="Previous word"
+          <button type="button" aria-label={t('Previous word')}
             disabled={!tracks.length || (!walk.loop && walk.index <= 0)}
             onClick={() => controllerRef.current?.prev()}
             className="frost frost-strong grid min-h-[52px] min-w-[52px] place-items-center rounded-pill text-[var(--ink)] disabled:opacity-40">
             <Icon name="prev" size={20} />
           </button>
-          <button type="button" aria-label={walk.status === 'playing' ? 'Pause' : 'Play'}
+          <button type="button" aria-label={walk.status === 'playing' ? t('Pause') : t('Play')}
             disabled={!tracks.length}
             onClick={() => void controllerRef.current?.togglePlay()}
             className="inline-flex min-h-[56px] min-w-[136px] items-center justify-center gap-2 rounded-pill bg-[var(--action-primary)] px-6 font-semibold text-white disabled:opacity-40">
             <Icon name={walk.status === 'playing' ? 'pause' : 'play'} size={20} />
-            <span>{walk.status === 'playing' ? 'Pause' : 'Play'}</span>
+            <span>{walk.status === 'playing' ? t('Pause') : t('Play')}</span>
           </button>
-          <button type="button" aria-label="Next word"
+          <button type="button" aria-label={t('Next word')}
             disabled={!tracks.length || (!walk.loop && walk.index >= tracks.length - 1)}
             onClick={() => controllerRef.current?.next()}
             className="frost frost-strong grid min-h-[52px] min-w-[52px] place-items-center rounded-pill text-[var(--ink)] disabled:opacity-40">

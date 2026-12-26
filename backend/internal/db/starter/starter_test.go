@@ -92,3 +92,41 @@ func TestStarterInflections(t *testing.T) {
 		}
 	}
 }
+
+func TestChineseTranslations(t *testing.T) {
+	ds, err := Load()
+	if err != nil || len(ds.Words) != 100 {
+		t.Fatal(len(ds.Words), err)
+	}
+	for _, w := range ds.Words {
+		check := func(text string) {
+			t.Helper()
+			if strings.TrimSpace(text) == "" {
+				t.Errorf("%s missing Chinese translation", w.Lemma)
+			}
+		}
+		for _, s := range w.Senses {
+			check(s.ZH)
+		}
+		for _, s := range w.Examples {
+			check(s.ZH)
+		}
+		for _, s := range w.Collocations {
+			check(s.ZH)
+		}
+		for _, s := range w.Derivatives {
+			check(s.ZH)
+		}
+		for _, s := range w.Synonyms {
+			check(s.ZH)
+			check(s.NuanceZH)
+		}
+		if w.Morphology == nil {
+			t.Fatal(w.Lemma)
+		}
+		check(w.Morphology.SummaryZH)
+		for _, s := range w.Morphology.Parts {
+			check(s.MeaningZH)
+		}
+	}
+}

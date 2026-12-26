@@ -132,6 +132,7 @@ type UserFavoriteExample struct {
 	SourceType  string
 	CreatedAt   time.Time
 	TargetForms json.RawMessage
+	ZH          string
 }
 
 type UserPreference struct {
@@ -141,6 +142,7 @@ type UserPreference struct {
 	SyllableBreaks  bool
 	ReviewBatchSize int32
 	UpdatedAt       time.Time
+	Language        string
 }
 
 type UserProgress struct {

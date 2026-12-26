@@ -1,3 +1,4 @@
+import { useT, localizeLabel } from '../i18n/messages'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getStats, updateDeckSettings } from '../api/client'
@@ -32,7 +33,7 @@ function SwitchRow({ label, checked, disabled, onToggle }: {
     <button type="button" role="switch" aria-checked={checked} disabled={disabled}
       className="flex w-full items-center justify-between gap-3 py-3.5 text-left disabled:opacity-50"
       onClick={onToggle}>
-      <span className="font-medium">{label}</span>
+      <span className="font-medium">{localizeLabel(label)}</span>
       <span className={'w-12 shrink-0 rounded-pill p-1 transition-colors ' +
         (checked ? 'bg-[var(--accent-teal)]' : 'bg-black/15')}>
         <span className={'block size-5 rounded-pill bg-white transition-transform ' +
@@ -48,6 +49,7 @@ function Overview({ stats, user, onEdit, onLogout }: {
   onEdit: () => void
   onLogout: () => void
 }) {
+  const t = useT()
   const [exportOpen, setExportOpen] = useState(false)
   const date = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
   const history = new Map(stats.checkins.map(entry => [entry.date, entry]))
@@ -59,10 +61,10 @@ function Overview({ stats, user, onEdit, onLogout }: {
   const remaining = active ? Math.max(0, active.total_words - done) : 0
   const daysLeft = active ? Math.ceil(remaining / Math.max(1, active.daily_new_limit)) : 0
   const metrics = [
-    ['Today', todayCount],
-    ['Learned', stats.totals.learned],
-    ['Mastered', stats.totals.mastered],
-    ['Favorites', stats.totals.favorites ?? 0],
+    [t('Today'), todayCount],
+    [t('Learned'), stats.totals.learned],
+    [t('Mastered'), stats.totals.mastered],
+    [t('Favorites'), stats.totals.favorites ?? 0],
   ] as const
   const week = currentWeek(date)
 
@@ -71,7 +73,7 @@ function Overview({ stats, user, onEdit, onLogout }: {
       <div className="grid min-w-0 gap-4">
         {active && (
           <section className="paper-card rounded-md px-4 pt-4">
-            <h2 className="sr-only">Plan</h2>
+            <h2 className="sr-only">{t('Plan')}</h2>
             <div className="flex items-center gap-3.5">
               <div aria-hidden="true"
                 className="flex h-16 w-[54px] shrink-0 items-end overflow-hidden rounded-sm bg-[var(--accent-noun)] p-1.5 text-[10px] font-bold leading-tight text-white">
@@ -83,29 +85,29 @@ function Overview({ stats, user, onEdit, onLogout }: {
                   <span className="block h-full origin-left bg-[var(--accent-teal)]" style={{ transform: `scaleX(${ratio})` }} />
                 </span>
                 <div className="mt-1.5 flex flex-wrap justify-between gap-x-2 text-[13px] text-[var(--ink-soft)] tabular-nums">
-                  <span>Learned {done}/{active.total_words}</span>
-                  <span>{remaining === 0 ? 'Completed' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}</span>
+                  <span>{t('Learned')} {done}/{active.total_words}</span>
+                  <span>{remaining === 0 ? t('Completed') : t(daysLeft === 1 ? '{0} day left' : '{0} days left', daysLeft)}</span>
                 </div>
               </div>
             </div>
             <Link to="/library?view=decks" className="inline-flex items-center text-sm font-semibold text-[var(--accent-terracotta)]">
-              Change deck
+              {t('Change deck')}
             </Link>
             <div className="flex items-center justify-between border-t border-[var(--border-subtle)] py-1 text-[15px]">
-              <span>Daily new <strong className="ml-1 font-semibold tabular-nums">{active.daily_new_limit}</strong></span>
-              <button type="button" onClick={onEdit} className="text-right font-semibold text-[var(--accent-terracotta)]">Edit</button>
+              <span>{t('Daily new')} <strong className="ml-1 font-semibold tabular-nums">{active.daily_new_limit}</strong></span>
+              <button type="button" onClick={onEdit} className="text-right font-semibold text-[var(--accent-terracotta)]">{t('Edit')}</button>
             </div>
           </section>
         )}
         <section className="flex flex-col gap-2">
-          <h2 className="sr-only">Statistics</h2>
+          <h2 className="sr-only">{t('Statistics')}</h2>
           <dl className="paper-card grid grid-cols-2 gap-x-6 gap-y-5 rounded-md p-5">
             {metrics.map(([label, count]) => (
               <div key={label}>
-                <dt className="text-sm text-[var(--ink-muted)]">{label}</dt>
+                <dt className="text-sm text-[var(--ink-muted)]">{localizeLabel(label)}</dt>
                 <dd className="mt-1 flex items-baseline gap-1.5">
                   <span className="text-2xl font-bold tabular-nums">{count}</span>
-                  <span className="text-sm text-[var(--ink-soft)]">words</span>
+                  <span className="text-sm text-[var(--ink-soft)]">{t('words')}</span>
                 </dd>
               </div>
             ))}
@@ -115,12 +117,12 @@ function Overview({ stats, user, onEdit, onLogout }: {
       <div className="grid min-w-0 gap-4">
         <section className="paper-card rounded-md p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Check-in</h2>
+            <h2 className="text-lg font-semibold">{t('Check-in')}</h2>
             <div className="flex items-center gap-3 text-sm font-medium text-[var(--ink-muted)] tabular-nums">
               {(stats.totals.today_study_seconds ?? 0) >= 60 && (
-                <span>Today {Math.floor((stats.totals.today_study_seconds ?? 0) / 60)} min</span>
+                <span>{t('Today')} {Math.floor((stats.totals.today_study_seconds ?? 0) / 60)} {t('min')}</span>
               )}
-              <span>{stats.streak_days} day streak</span>
+              <span>{t('{0} day streak', stats.streak_days)}</span>
             </div>
           </div>
           <div className="mt-4 grid grid-cols-7 gap-1 text-center">
@@ -132,7 +134,7 @@ function Overview({ stats, user, onEdit, onLogout }: {
                 <div key={iso} className="flex flex-col items-center gap-1.5">
                   <span className={'text-xs font-medium ' +
                     (isToday ? 'text-[var(--accent-terracotta)]' : 'text-[var(--ink-soft)]')}>
-                    {label}
+                    {localizeLabel(label)}
                   </span>
                   <span className={'grid aspect-square w-full max-w-9 place-items-center rounded-pill text-sm font-semibold tabular-nums ' +
                     (isToday ? 'bg-[var(--action-primary)] text-white'
@@ -151,7 +153,7 @@ function Overview({ stats, user, onEdit, onLogout }: {
               const learned = record?.learned_count ?? 0
               const reviewed = record?.reviewed_count ?? 0
               const count = learned + reviewed
-              const title = `${day}: ${learned} learned, ${reviewed} reviewed`
+              const title = t('{0}: {1} learned, {2} reviewed', day, learned, reviewed)
               const shade = count === 0 ? 'bg-black/8' : 'bg-[var(--accent-teal-ink)] ' +
                 (count < 10 ? 'opacity-45' : count < 30 ? 'opacity-75' : 'opacity-100')
               return <li key={day} aria-label={title} title={title} className={'aspect-square rounded-sm ' + shade} />
@@ -160,17 +162,17 @@ function Overview({ stats, user, onEdit, onLogout }: {
         </section>
         <section className="paper-card divide-y divide-[var(--border-subtle)] rounded-md">
           <button type="button" onClick={onEdit} className="block w-full">
-            <PaperRow icon="sliders" label="Preferences" />
+            <PaperRow icon="sliders" label={t('Preferences')} />
           </button>
           <button type="button" onClick={() => setExportOpen(true)} className="block w-full">
-            <PaperRow icon="download" label="Export" />
+            <PaperRow icon="download" label={t('Export')} />
           </button>
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0 wrap-anywhere">
               {user.display_name && <h2 className="font-semibold">{user.display_name}</h2>}
               <p className="text-sm text-[var(--ink-muted)]">{user.email}</p>
             </div>
-            <button type="button" className="shrink-0 text-sm font-medium underline" onClick={onLogout}>Sign out</button>
+            <button type="button" className="shrink-0 text-sm font-medium underline" onClick={onLogout}>{t('Sign out')}</button>
           </div>
         </section>
       </div>
@@ -187,48 +189,64 @@ function Preferences({ decks, failed, retry, saving, deckError, onSaveDeck }: {
   deckError: boolean
   onSaveDeck: (id: number, patch: DeckSettingsPatch) => Promise<boolean>
 }) {
+  const t = useT()
   const prefs = usePreferences()
   const active = decks?.find(deck => deck.is_active) ?? decks?.[0]
 
   return (
     <>
-      {deckError && <p role="alert" className="text-sm text-[var(--accent-danger)]">Could not save settings. Try again.</p>}
+      {deckError && <p role="alert" className="text-sm text-[var(--accent-danger)]">{t('Could not save settings. Try again.')}</p>}
       {active ? (
         <section className="paper-card divide-y divide-[var(--border-subtle)] rounded-md px-4">
           {limits.map(([key, label, step, max]) => (
             <div className="flex items-center justify-between gap-2 py-2.5" key={key}>
-              <span className="font-medium">{label}</span>
+              <span className="font-medium">{localizeLabel(label)}</span>
               <div className="flex items-center tabular-nums">
-                <button type="button" aria-label={'Decrease ' + label} className="text-xl disabled:opacity-40"
+                <button type="button" aria-label={t('Decrease') + ' ' + localizeLabel(label)} className="text-xl disabled:opacity-40"
                   disabled={saving || active[key] <= step}
                   onClick={() => void onSaveDeck(active.id, { [key]: Math.max(step, active[key] - step) })}>−</button>
-                <output aria-label={label} className="w-12 text-center font-semibold">{active[key]}</output>
-                <button type="button" aria-label={'Increase ' + label} className="text-xl disabled:opacity-40"
+                <output aria-label={localizeLabel(label)} className="w-12 text-center font-semibold">{active[key]}</output>
+                <button type="button" aria-label={t('Increase') + ' ' + localizeLabel(label)} className="text-xl disabled:opacity-40"
                   disabled={saving || active[key] >= max}
                   onClick={() => void onSaveDeck(active.id, { [key]: Math.min(max, active[key] + step) })}>+</button>
               </div>
             </div>
           ))}
-          <SwitchRow label="Hide de/het" checked={active.hide_article_before_answer} disabled={saving}
+          <SwitchRow label={t('Hide de/het')} checked={active.hide_article_before_answer} disabled={saving}
             onToggle={() => void onSaveDeck(active.id, { hide_article_before_answer: !active.hide_article_before_answer })} />
         </section>
       ) : (
         <LoadState failed={failed} retry={retry} />
       )}
       <section className="paper-card divide-y divide-[var(--border-subtle)] rounded-md px-4">
-        <button type="button" aria-label="Auto-play"
+        <button type="button" aria-label={t('Auto-play')}
           className="flex w-full items-center justify-between gap-3 py-3.5 text-left"
           onClick={() => void savePreferences({ autoPlay: prefs.autoPlay === 'all' ? 'off' : 'all' })}>
-          <span className="font-medium">Auto-play</span>
-          <span className="text-sm font-medium text-[var(--ink-muted)]">{prefs.autoPlay === 'all' ? 'All' : 'Off'}</span>
+          <span className="font-medium">{t('Auto-play')}</span>
+          <span className="text-sm font-medium text-[var(--ink-muted)]">{prefs.autoPlay === 'all' ? t('All') : t('Off')}</span>
         </button>
-        <SwitchRow label="Article colors" checked={prefs.articleColors}
+        <SwitchRow label={t('Article colors')} checked={prefs.articleColors}
           onToggle={() => void savePreferences({ articleColors: !prefs.articleColors })} />
-        <SwitchRow label="Syllable breaks" checked={prefs.syllableBreaks}
+        <SwitchRow label={t('Syllable breaks')} checked={prefs.syllableBreaks}
           onToggle={() => void savePreferences({ syllableBreaks: !prefs.syllableBreaks })} />
         <div className="flex items-center justify-between gap-3 py-2.5">
-          <span className="font-medium">Review batch</span>
-          <div role="group" aria-label="Review batch" className="flex items-center gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+          <span className="font-medium">{t('Language')}</span>
+          <div role="group" aria-label={t('Language')} className="flex items-center gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
+            {([['en', 'English'], ['zh', '中文']] as const).map(([value, name]) => (
+              <button key={value} type="button" aria-pressed={prefs.language === value}
+                onClick={() => void savePreferences({ language: value })}
+                className={'min-h-[36px] min-w-[36px] rounded-pill px-2.5 text-xs font-medium transition-colors tabular-nums ' +
+                  (prefs.language === value
+                    ? 'bg-[var(--surface-card)] font-semibold text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--ink-muted)]')}>
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3 py-2.5">
+          <span className="font-medium">{t('Review batch')}</span>
+          <div role="group" aria-label={t('Review batch')} className="flex items-center gap-1 rounded-pill bg-[var(--surface-muted)] p-1">
             {batches.map(([value, label]) => (
               <button key={value} type="button" aria-pressed={prefs.reviewBatchSize === value}
                 onClick={() => void savePreferences({ reviewBatchSize: value })}
@@ -236,7 +254,7 @@ function Preferences({ decks, failed, retry, saving, deckError, onSaveDeck }: {
                   (prefs.reviewBatchSize === value
                     ? 'bg-[var(--surface-card)] font-semibold text-[var(--ink)] shadow-xs'
                     : 'text-[var(--ink-muted)]')}>
-                {label}
+                {localizeLabel(label)}
               </button>
             ))}
           </div>
@@ -247,6 +265,7 @@ function Preferences({ decks, failed, retry, saving, deckError, onSaveDeck }: {
 }
 
 export function MePage({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const t = useT()
   const [params, setParams] = useSearchParams()
   const { data, setData, failed, retry } = useLoad(getStats)
   const [saving, setSaving] = useState(false)
@@ -285,10 +304,10 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
     return (
       <>
         <header>
-          <Link to="/me" aria-label="Back to Me" className="inline-flex min-h-[44px] items-center gap-1 font-medium">
-            <Icon name="back" size={18} /> Me
+          <Link to="/me" aria-label={t('Back to Me')} className="inline-flex min-h-[44px] items-center gap-1 font-medium">
+            <Icon name="back" size={18} /> {t('Me')}
           </Link>
-          <h1 className="text-3xl font-bold tracking-tight">Preferences</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t('Preferences')}</h1>
         </header>
         <Preferences decks={data?.decks} failed={failed} retry={retry} saving={saving}
           deckError={deckError} onSaveDeck={saveDeck} />
@@ -298,7 +317,7 @@ export function MePage({ user, onLogout }: { user: User; onLogout: () => void })
 
   return (
     <>
-      <h1 className="text-3xl font-bold tracking-tight">Me</h1>
+      <h1 className="text-3xl font-bold tracking-tight">{t('Me')}</h1>
       {data
         ? <Overview stats={data} user={user}
             onEdit={() => setParams({ tab: 'preferences' })} onLogout={onLogout} />

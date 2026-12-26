@@ -115,7 +115,7 @@ func (q *Queries) FindPack(ctx context.Context, arg FindPackParams) (FindPackRow
 
 const listArticlePracticeWords = `-- name: ListArticlePracticeWords :many
 SELECT w.id AS word_id, w.lemma, w.syllables, w.article,
-       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+       COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, w.audio_word_url
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
 WHERE w.article IN ('de', 'het') AND EXISTS (
@@ -140,6 +140,7 @@ type ListArticlePracticeWordsRow struct {
 	Syllables    *string
 	Article      *string
 	EN           string
+	ZH           string
 	AudioWordURL *string
 }
 
@@ -158,6 +159,7 @@ func (q *Queries) ListArticlePracticeWords(ctx context.Context, arg ListArticleP
 			&i.Syllables,
 			&i.Article,
 			&i.EN,
+			&i.ZH,
 			&i.AudioWordURL,
 		); err != nil {
 			return nil, err
@@ -171,7 +173,7 @@ func (q *Queries) ListArticlePracticeWords(ctx context.Context, arg ListArticleP
 }
 
 const listDeckDistractors = `-- name: ListDeckDistractors :many
-SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.lemma, TRUE AS same_deck
 FROM deck_words dw JOIN words w ON w.id = dw.word_id
 JOIN decks d ON d.id = dw.deck_id
@@ -190,6 +192,7 @@ type ListDeckDistractorsRow struct {
 	WordID   int64
 	POS      string
 	EN       string
+	ZH       string
 	Lemma    string
 	SameDeck bool
 }
@@ -207,6 +210,7 @@ func (q *Queries) ListDeckDistractors(ctx context.Context, arg ListDeckDistracto
 			&i.WordID,
 			&i.POS,
 			&i.EN,
+			&i.ZH,
 			&i.Lemma,
 			&i.SameDeck,
 		); err != nil {
@@ -301,7 +305,7 @@ func (q *Queries) ListDecks(ctx context.Context, arg ListDecksParams) ([]ListDec
 }
 
 const listGlobalDistractors = `-- name: ListGlobalDistractors :many
-SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en,
+SELECT w.id AS word_id, COALESCE(w.pos, '') AS pos, COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        w.lemma, FALSE AS same_deck
 FROM words w
 ORDER BY w.id
@@ -312,6 +316,7 @@ type ListGlobalDistractorsRow struct {
 	WordID   int64
 	POS      string
 	EN       string
+	ZH       string
 	Lemma    string
 	SameDeck bool
 }
@@ -329,6 +334,7 @@ func (q *Queries) ListGlobalDistractors(ctx context.Context, candidateLimit *int
 			&i.WordID,
 			&i.POS,
 			&i.EN,
+			&i.ZH,
 			&i.Lemma,
 			&i.SameDeck,
 		); err != nil {
@@ -351,7 +357,7 @@ SELECT w.id, w.lemma, w.syllables,
        w.derivatives, w.morphology, w.synonyms, w.audio_word_url,
        COALESCE(p.status, 'new') AS status, COALESCE(p.is_favorite, FALSE) AS is_favorite,
        p.due_at, COALESCE(p.reps, 0) AS reps, COALESCE(p.lapses, 0) AS lapses,
-       (w.senses->0->>'en')::text AS en,
+       (w.senses->0->>'en')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh,
        ARRAY(SELECT elem->>'word' FROM jsonb_array_elements(COALESCE(w.synonyms, '[]'::jsonb)) elem)::text[] AS excluded
 FROM words w
 JOIN deck_words dw ON dw.word_id = w.id
@@ -393,6 +399,7 @@ type ListNewDeckWordsRow struct {
 	Reps         int32
 	Lapses       int32
 	EN           string
+	ZH           string
 	Excluded     []string
 }
 
@@ -430,6 +437,7 @@ func (q *Queries) ListNewDeckWords(ctx context.Context, arg ListNewDeckWordsPara
 			&i.Reps,
 			&i.Lapses,
 			&i.EN,
+			&i.ZH,
 			&i.Excluded,
 		); err != nil {
 			return nil, err
@@ -595,7 +603,7 @@ const listSpellingPracticeWords = `-- name: ListSpellingPracticeWords :many
 SELECT w.id AS word_id, w.lemma,
        COALESCE(NULLIF(w.variants, 'null'::jsonb), '[]'::jsonb)::jsonb AS variants,
        w.syllables, w.article, COALESCE(w.pos, '') AS pos,
-       COALESCE(w.senses->0->>'en', '')::text AS en, w.audio_word_url
+       COALESCE(w.senses->0->>'en', '')::text AS en, COALESCE(w.senses->0->>'zh', '')::text AS zh, w.audio_word_url
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
 WHERE EXISTS (
@@ -622,6 +630,7 @@ type ListSpellingPracticeWordsRow struct {
 	Article      *string
 	POS          string
 	EN           string
+	ZH           string
 	AudioWordURL *string
 }
 
@@ -642,6 +651,7 @@ func (q *Queries) ListSpellingPracticeWords(ctx context.Context, arg ListSpellin
 			&i.Article,
 			&i.POS,
 			&i.EN,
+			&i.ZH,
 			&i.AudioWordURL,
 		); err != nil {
 			return nil, err
@@ -663,6 +673,13 @@ SELECT w.id AS word_id, w.lemma, w.syllables, w.is_reflexive,
            w.senses->0->>'en',
            ''
        )::text AS en,
+       COALESCE(
+           (SELECT COALESCE(s->>'zh','') FROM jsonb_array_elements(w.senses) WITH ORDINALITY AS t(s, ord)
+            WHERE s->>'pos' = 'verb' AND COALESCE(s->>'en', '') <> ''
+            ORDER BY ord LIMIT 1),
+           w.senses->0->>'zh',
+           ''
+       )::text AS zh,
        w.audio_word_url, w.conjugations
 FROM words w
 LEFT JOIN user_progress p ON p.word_id = w.id AND p.user_id = $1
@@ -693,6 +710,7 @@ type ListVerbPracticeWordsRow struct {
 	Syllables    *string
 	IsReflexive  bool
 	EN           string
+	ZH           string
 	AudioWordURL *string
 	Conjugations json.RawMessage
 }
@@ -712,6 +730,7 @@ func (q *Queries) ListVerbPracticeWords(ctx context.Context, arg ListVerbPractic
 			&i.Syllables,
 			&i.IsReflexive,
 			&i.EN,
+			&i.ZH,
 			&i.AudioWordURL,
 			&i.Conjugations,
 		); err != nil {
