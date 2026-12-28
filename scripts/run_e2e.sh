@@ -54,12 +54,14 @@ CGO_ENABLED=0 go build -C "$ROOT_DIR/backend" -o "$BIN" ./cmd/server
 if [[ "${E2E_SKIP_BUILD:-0}" != "1" ]]; then
   echo "Building frontend..."
   npm --prefix "$ROOT_DIR/frontend" run build
+  echo "Building studio..."
+  npm --prefix "$ROOT_DIR/studio" run build
 fi
 
 database_command "CREATE DATABASE $DEMO_DB"
 DEMO_CREATED=true
 export SEED_ADMIN_EMAIL="" SEED_ADMIN_PASSWORD="" DEMO_MODE=false DEMO_USER_EMAIL=""
-export AZURE_SPEECH_KEY="" VISION_API_KEY="" METRICS_ADDR=""
+export AZURE_SPEECH_KEY="" VISION_API_KEY="" METRICS_ADDR="" STUDIO_SYNC_ENABLED="false"
 
 wait_ready() {
   local pid=$1 url=$2 log=$3
@@ -131,6 +133,11 @@ if command -v psql >/dev/null 2>&1; then
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v uid="$SEED_USER_ID" -v wid="$WORD_ID" <<'SQL' >/dev/null
 UPDATE user_progress SET due_at = NOW() - INTERVAL '1 hour' WHERE user_id = :uid AND word_id = :wid;
 UPDATE daily_checkins SET reviewed_count = 150 WHERE user_id = :uid;
+INSERT INTO studio_media_items (source, external_id, channel, title, url, published_at, duration_sec, youtube_id, summary)
+VALUES
+  ('nos_news', '990001', 'binnenland', 'E2E nieuwsbericht over de trein', 'https://nos.nl/artikel/990001-e2e-trein', '2026-12-27T10:00:00+01:00', NULL, NULL, 'De kinderen wachten op de trein.'),
+  ('nos_mt', 'E2EytVid123', 'nos_mt', 'E2E Journaal in Makkelijke Taal', 'https://www.youtube.com/watch?v=E2EytVid123', '2026-12-27T17:00:00+01:00', 540, 'E2EytVid123', 'Korte uitzending voor E2E.')
+ON CONFLICT (source, external_id) DO NOTHING;
 SQL
 elif [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
   "$ROOT_DIR/.venv/bin/python" - "$DATABASE_URL" "$SEED_USER_ID" "$WORD_ID" <<'PY'
@@ -139,6 +146,11 @@ url, uid, wid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 with psycopg.connect(url) as conn:
     conn.execute("UPDATE user_progress SET due_at = NOW() - INTERVAL '1 hour' WHERE user_id = %s AND word_id = %s", (uid, wid))
     conn.execute("UPDATE daily_checkins SET reviewed_count = 150 WHERE user_id = %s", (uid,))
+    conn.execute("""INSERT INTO studio_media_items (source, external_id, channel, title, url, published_at, duration_sec, youtube_id, summary)
+        VALUES
+          ('nos_news', '990001', 'binnenland', 'E2E nieuwsbericht over de trein', 'https://nos.nl/artikel/990001-e2e-trein', '2026-12-27T10:00:00+01:00', NULL, NULL, 'De kinderen wachten op de trein.'),
+          ('nos_mt', 'E2EytVid123', 'nos_mt', 'E2E Journaal in Makkelijke Taal', 'https://www.youtube.com/watch?v=E2EytVid123', '2026-12-27T17:00:00+01:00', 540, 'E2EytVid123', 'Korte uitzending voor E2E.')
+        ON CONFLICT (source, external_id) DO NOTHING""")
 PY
 else
   python3 - "$DATABASE_URL" "$SEED_USER_ID" "$WORD_ID" <<'PY'
@@ -147,6 +159,11 @@ url, uid, wid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 with psycopg.connect(url) as conn:
     conn.execute("UPDATE user_progress SET due_at = NOW() - INTERVAL '1 hour' WHERE user_id = %s AND word_id = %s", (uid, wid))
     conn.execute("UPDATE daily_checkins SET reviewed_count = 150 WHERE user_id = %s", (uid,))
+    conn.execute("""INSERT INTO studio_media_items (source, external_id, channel, title, url, published_at, duration_sec, youtube_id, summary)
+        VALUES
+          ('nos_news', '990001', 'binnenland', 'E2E nieuwsbericht over de trein', 'https://nos.nl/artikel/990001-e2e-trein', '2026-12-27T10:00:00+01:00', NULL, NULL, 'De kinderen wachten op de trein.'),
+          ('nos_mt', 'E2EytVid123', 'nos_mt', 'E2E Journaal in Makkelijke Taal', 'https://www.youtube.com/watch?v=E2EytVid123', '2026-12-27T17:00:00+01:00', 540, 'E2EytVid123', 'Korte uitzending voor E2E.')
+        ON CONFLICT (source, external_id) DO NOTHING""")
 PY
 fi
 

@@ -12,6 +12,13 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
+FROM node:24-alpine AS studio-build
+WORKDIR /src/studio
+COPY studio/package.json studio/package-lock.json ./
+RUN npm ci
+COPY studio/ ./
+RUN npm run build
+
 FROM alpine:3.24 AS backend
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates \
@@ -28,4 +35,5 @@ FROM caddy:2-alpine AS web
 RUN apk upgrade --no-cache
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=frontend-build /src/frontend/dist /srv
+COPY --from=studio-build /src/studio/dist /srv/studio
 EXPOSE 80 443 443/udp

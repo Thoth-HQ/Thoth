@@ -92,6 +92,15 @@ jobs:
           test -f dist/manifest.webmanifest
           test -f dist/sw.js
           test -f dist/registerSW.js
+      - name: Check and build Studio
+        working-directory: studio
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          test -f dist/index.html
+          test ! -f dist/sw.js
       - name: Validate OpenSpec baseline (2.4.2)
         working-directory: .
         run: npx --yes @fission-ai/openspec@2.4.2 validate --all --strict --no-interactive
@@ -309,6 +318,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm --prefix ../studio ci
           npx playwright install --with-deps chromium
       - name: Run full-stack Playwright smoke tests
         env:

@@ -6,11 +6,14 @@ import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
 import { serveAudio } from './dev/audio.ts'
 import { servePacks } from './dev/packs.ts'
+import { serveStudio } from './dev/studio.ts'
 
 function configureStaticData(server: ViteDevServer | PreviewServer) {
   const root = process.env.THOTH_STATIC_DIR || path.resolve(import.meta.dirname, '../data')
+  const studioDir = process.env.THOTH_STUDIO_DIST || path.resolve(import.meta.dirname, '../studio/dist')
   server.middlewares.use('/packs', servePacks(path.join(root, 'packs')))
   server.middlewares.use('/audio', serveAudio(path.join(root, 'audio')))
+  server.middlewares.use('/studio', serveStudio(studioDir))
 }
 
 export const pwaOptions = {
@@ -38,7 +41,7 @@ export const pwaOptions = {
     skipWaiting: true,
     globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
     navigateFallback: '/index.html',
-    navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/audio(?:\/|$)/, /^\/packs(?:\/|$)/],
+    navigateFallbackDenylist: [/^\/studio(?:\/|$)/, /^\/api(?:\/|$)/, /^\/audio(?:\/|$)/, /^\/packs(?:\/|$)/],
     runtimeCaching: [
       {
         urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api/'),

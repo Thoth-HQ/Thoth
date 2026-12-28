@@ -102,6 +102,7 @@ required_tables=(
     schema_migrations users decks words deck_words user_deck_settings
     user_progress review_logs daily_checkins dict_entries dict_forms
     corpus_sentences study_operations user_preferences user_word_notes
+    studio_media_items user_studio_progress
     user_favorite_examples sprint_sessions capture_daily_usage
 )
 for tbl in "${required_tables[@]}"; do

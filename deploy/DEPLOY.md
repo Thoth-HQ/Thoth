@@ -21,6 +21,7 @@ chmod 600 .env
 - Keep `ALLOW_REGISTRATION=false` for closed registration. Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` for the initial admin account (startup never overwrites an existing password).
 - Set `DOMAIN` to the bare hostname without scheme or path. Optionally configure `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (online lookup TTS is disabled when omitted).
 - Optional cloud Vision enhancement uses `VISION_API_KEY` (disabled when empty), with optional `VISION_BASE_URL` and `VISION_MODEL`. `CAPTURE_DAILY_LIMIT` defaults to 20 (deducted before the upstream call; failed calls are not refunded). Capture photos and history are stored locally in the browser for 7 days and are never persisted on the server.
+- Thoth Studio is built separately from `studio/` and served by Caddy at `/studio/` (redirecting `/studio` to `/studio/` with `308`, excluded from the main PWA Service Worker). Background feed syncing for *NOS News* and *NOS Journaal in Makkelijke Taal* is controlled by `STUDIO_SYNC_ENABLED` (defaults to `true` when `DEMO_MODE=false`, `false` when `DEMO_MODE=true`) and `STUDIO_SYNC_INTERVAL` (default `6h`).
 - Inside Compose, the backend sets `TRUST_CADDY=true` to read only the `X-Real-IP` header set by Caddy. Never expose the backend port directly to the public internet. Keep `TRUST_CADDY` disabled when running standalone directly facing clients.
 
 ### Standalone Demo
@@ -198,11 +199,15 @@ deploy/restore_drill.sh --json --metrics-dir data/metrics
 
 Back up the database before upgrading to migration `010`. It permanently removes practice attempts, mistakes, learning targets, consecutive lapse counts and daily review limits. To roll back, restore a pre-upgrade dump with the matching backend version.
 
-The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (17 business tables + `schema_migrations` across migrations `001`–`014`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 20 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
+The drill runs `pg_restore --list`, `pg_restore --single-transaction --no-owner --no-privileges`, core schema table checks (19 business tables + `schema_migrations` across migrations `001`–`015`), zero `NOT convalidated` constraint verification, validated foreign-key count checks (≥ 15 baseline; 22 validated FKs on full schema), and row-count checks. With `--metrics-dir`, it atomically writes `thoth_restore_drill.prom`.
 
 ## 6. Upgrades
 
 Run `deploy/backup.sh` and note the current version before upgrading. Keep host `deploy/docker-compose.yml`, `deploy/backup.sh`, `deploy/restore_drill.sh`, `deploy/remote_deploy.sh`, and `scripts/sync_public.sh` in sync with the target release, and ensure `data/audio/lookup` is owned by `10001:10001`.
+
+### Migration 015 and Thoth Studio
+
+Migration `015_thoth_studio.sql` is additive: it adds `words.source` (default `'curated'`), widens `user_favorite_examples.source_type` to allow `'studio'` with optional `source_title` and `source_url`, and creates `studio_media_items` and `user_studio_progress`. `scripts/sync_public.sh` upgrades matching `promoted` words to `'curated'` in place without modifying `words.id`. Rebuild the `web` image together with the backend so `/srv/studio` is published at `/studio/`. Set `STUDIO_SYNC_ENABLED=false` if an environment must disable outbound feed polling.
 
 ### Migration 014 and bilingual content
 
