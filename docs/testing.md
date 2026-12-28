@@ -12,9 +12,9 @@ Run verification through the root [Makefile](../Makefile):
 
 | Command | Scope |
 |---|---|
-| `make lint` | Go formatting, `golangci-lint v2.15`, `CGO_ENABLED=0` build, TypeScript `tsc --noEmit`, Knip, shell syntax, Compose config, `git diff --check` |
-| `make test` | `test-backend` (`go test -race` + `goleak` goroutine leak checks, zero skips allowed), `test-frontend` (Vitest), `test-scripts` (Python unittest) |
-| `make e2e` | Full-stack Playwright smoke tests against PostgreSQL 16 (`frontend/e2e/smoke.spec.ts`) |
+| `make lint` | Go formatting, `golangci-lint v2.15`, `CGO_ENABLED=0` build, TypeScript `tsc --noEmit` (`frontend/` and `studio/`), Knip, shell syntax, Compose config, `git diff --check` |
+| `make test` | `test-backend` (`go test -race` + `goleak` goroutine leak checks, zero skips allowed), `test-frontend` (Vitest), `test-studio` (Studio Vitest), `test-scripts` (Python unittest) |
+| `make e2e` | Full-stack Playwright smoke tests against PostgreSQL 16 (`frontend/e2e/{smoke,studio}.spec.ts`) |
 | `make check-all` | `lint` + `test` + `e2e` |
 | `openspec validate --all --strict --no-interactive` | Strict OpenSpec 2.4.2 format validation across `openspec/specs/` and `openspec/changes/` |
 
@@ -43,6 +43,9 @@ Run verification through the root [Makefile](../Makefile):
 | [photo-capture](../openspec/specs/photo-capture/spec.md) | `domain/capture/capture_test.go`, `application/capture/service_test.go`, `infra/capture/{images,vision}_test.go`, `infra/persistence/capture/postgres_test.go`, `interfaces/http/router/router_test.go` (`TestCaptureEndpoints`, `TestCaptureDisabledVision`) | `frontend/src/session/{captureMedia,captureStore}.test.ts`, `frontend/src/components/capture.test.tsx`, `frontend/e2e/smoke.spec.ts`, `benchmarks/security_probe.py` | Strong |
 | [content-sync](../openspec/specs/content-sync/spec.md) | `infra/persistence/study/postgres_test.go`, `interfaces/http/router/router_test.go` | `frontend/src/session/{packStore,localStudy,cache}.test.ts`, `frontend/dev/pwa.test.ts`, `scripts/test_build_packs.py` | Moderate (no offline browser E2E) |
 | [study-experience](../openspec/specs/study-experience/spec.md) | `infra/persistence/study/boosters_test.go`, `interfaces/http/router/boosters_test.go` | `frontend/src/features/registry.test.ts`, `frontend/src/audio/player.test.ts`, `frontend/src/session/{preferences,preferencesSync}.test.ts`, `frontend/src/components/ErrorBoundary.test.tsx`, `frontend/dev/{pwa,audio}.test.ts`, `frontend/e2e/smoke.spec.ts` | Moderate (no Safari standalone CI) |
+| `studio-workspace` (`add-thoth-studio-media`) | `interfaces/http/router/studio_test.go`, `infra/config/config_test.go` | `studio/src/App.test.tsx`, `studio/src/api/api.test.ts`, `frontend/dev/pwa.test.ts`, `frontend/e2e/studio.spec.ts` | Strong |
+| `studio-media-reader` (`add-thoth-studio-media`) | `application/studio/service_test.go`, `infra/studio/client_test.go`, `infra/persistence/studio/{repository,sync}_test.go`, `interfaces/http/router/{studio,demo}_test.go`, `infra/persistence/account/demo_test.go` | `studio/src/utils/{segmenter,subtitles}.test.ts`, `studio/src/App.test.tsx`, `frontend/e2e/studio.spec.ts` | Strong |
+| `word-promotion` (`add-thoth-studio-media`) | `infra/persistence/studio/repository_test.go`, `interfaces/http/router/{studio,demo}_test.go` | `studio/src/App.test.tsx`, `frontend/e2e/studio.spec.ts` | Strong |
 
 > **Infrastructure & Ops Suites**: `cmd/server/main_test.go`, `application/admin/service_test.go`, `infra/{config,database,logging,metrics}/*_test.go`, `infra/persistence/admin/postgres_test.go`, `interfaces/cli/admin_test.go`, `interfaces/http/router/{logging,metrics}_test.go`, `interfaces/http/middleware/logging_test.go`, 34 package-level `leak_test.go` files (`goleak`), `deploy/monitoring/prometheus/alerts_test.yml`, `deploy/restore_drill.sh`, and `scripts/test_check_env.py`.
 

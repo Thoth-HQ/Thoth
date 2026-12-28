@@ -16,6 +16,7 @@ Thoth runs as a single-host 3-container Docker Compose stack targeted at a 2 vCP
 ┌────────────────────────────────────────────────────────────────────┐
 │ thoth-caddy (Caddy 2-alpine, 128m)                                 │
 │  ├─ /*         ──▶ SPA static bundle (/srv; no-cache on entry/SW)  │
+│  ├─ /studio/*  ──▶ Desktop Studio bundle (/srv/studio; no SW)      │
 │  ├─ /audio/*   ──▶ /data/audio:ro (immutable 1y; missing 404 no-store) │
 │  ├─ /packs/*   ──▶ /data/packs:ro (immutable 1y; manifest no-cache)│
 │  └─ /api/*     ──▶ thoth-backend:8080 (Cache-Control: no-store)    │
@@ -26,8 +27,9 @@ Thoth runs as a single-host 3-container Docker Compose stack targeted at a 2 vCP
 │ thoth-backend (Go 1.26 / Alpine 3.24, 256m, UID 10001, read-only)  │
 │  ├─ HTTP API (:8080, chi)                                          │
 │  ├─ Prometheus metrics (:9090, internal)                           │
-│  ├─ Embedded SQL migrations (001–014) + starter deck auto-seed     │
-│  └─ Optional external HTTP: Azure Speech TTS, OpenAI-compatible Vision │
+│  ├─ Embedded SQL migrations (001–015) + starter deck auto-seed     │
+│  ├─ 6h Studio feed sync worker (NOS News RSS + Makkelijke Taal)    │
+│  └─ Optional external HTTP: Azure TTS, Vision, SSRF-safe NOS/YT    │
 └────────────────────────────────────────────────────────────────────┘
           │ pgxpool (max 15 conns)                ▲
           ▼                                       │ Host offline ETL
@@ -45,33 +47,33 @@ Thoth runs as a single-host 3-container Docker Compose stack targeted at a 2 vCP
 
 ## 2. Backend Modular Monolith & Allowed Exceptions
 
-The Go backend (`backend/`, `CGO_ENABLED=0`) is a 4-layer modular monolith (`domain` → `application` → `infra` → `interfaces`) spanning 6 business domains (`account`, `srs`, `dictionary`, `study`, `corpus`, `capture`) plus `admin`.
+The Go backend (`backend/`, `CGO_ENABLED=0`) is a 4-layer modular monolith (`domain` → `application` → `infra` → `interfaces`) spanning 7 business domains (`account`, `srs`, `dictionary`, `study`, `corpus`, `capture`, `studio`) plus `admin`.
 
 | Layer / Package | Responsibility | Boundary & Allowed Exceptions |
 |---|---|---|
-| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`014`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
-| `internal/domain/{account,srs,dictionary,study,corpus,capture}` | Entities, value objects, FSRS scheduling wrapper, tokenization/normalization, distractor selection, `LocalDay`, graduation/review state transitions, idempotency validation, domain errors, repository ports. | Strictly NO `pgx`, `sqlc`, `net/http`, filesystem, or HTTP JSON tags. **Allowed exception**: side-effect-free pure computation libraries (`go-fsrs/v4`, `golang.org/x/text`). |
-| `internal/application/{account,dictionary,study,corpus,capture,admin}` | Use-case services, input/output structs, minimal external ports (`PasswordHasher`, `TokenSigner`, `TTSProvider`, `AudioStore`, `VisionClient`). Write methods accept explicit `OccurredAt` and `OperationKey`. | Depends only on `domain/*` and narrow port interfaces. No `pgx.Tx` or SQL. |
-| `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture}` | Config validation, `pgxpool` & migration runner, HS256 JWT (7d TTL) + bcrypt, Azure/Noop TTS, `persistence/*` repositories, static/private pack verification, structured logging, Prometheus metrics, in-memory image sanitization & Vision client. | All short DB transactions and lock orders live in `persistence/*`. **Allowed exception**: prefer `sqlc` for standard queries; bootstrap, starter seeding (`persistence/admin/starter.go`), and Demo reset (`persistence/account/demo.go`) may use parameterized `pgx` SQL. |
-| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,corpus,capture,router}` | `chi` router (45 distinct route+method endpoints: 4 public, 41 authenticated), Bearer JWT middleware (injecting positive `user_id`), multi-dimensional sliding-window rate limits with `Retry-After`, DTOs, domain error mapping. | Calls `application/*` services. **Allowed exception**: cross-cutting auth, logging, rate-limiting, and metrics dependencies are permitted in HTTP handlers/middleware. |
+| `internal/db/{migrations,queries,sqlc,starter}` | Embedded SQL migrations (`001`–`015`), authoritative `.sql` queries, `sqlc`-generated `pgx/v5` bindings (`sqlcdb`), and embedded 100-word `dutch_essentials.json` starter dataset. | Referenced only by `internal/infra/database` and `internal/infra/persistence/*`. |
+| `internal/domain/{account,srs,dictionary,study,corpus,capture,studio}` | Entities, value objects, FSRS scheduling wrapper, tokenization/normalization, distractor selection, `LocalDay`, graduation/review state transitions, idempotency validation, Studio filters/promotion types, domain errors, repository ports. | Strictly NO `pgx`, `sqlc`, `net/http`, filesystem, or HTTP JSON tags. **Allowed exception**: side-effect-free pure computation libraries (`go-fsrs/v4`, `golang.org/x/text`). |
+| `internal/application/{account,dictionary,study,corpus,capture,studio,admin}` | Use-case services, input/output structs, minimal external ports (`PasswordHasher`, `TokenSigner`, `TTSProvider`, `AudioStore`, `VisionClient`, `Fetcher`, `ContentCache`). Write methods accept explicit `OccurredAt` and `OperationKey`. | Depends only on `domain/*` and narrow port interfaces. No `pgx.Tx` or SQL. |
+| `internal/infra/{config,database,security,tts,persistence,packs,logging,metrics,capture,studio}` | Config validation, `pgxpool` & migration runner, HS256 JWT (7d TTL) + bcrypt, Azure/Noop TTS, `persistence/*` repositories, static/private pack verification, structured logging, Prometheus metrics, in-memory image sanitization & Vision client, SSRF-safe NOS/YouTube fetcher & bounded LRU cache. | All short DB transactions and lock orders live in `persistence/*`. **Allowed exception**: prefer `sqlc` for standard queries; bootstrap, starter seeding (`persistence/admin/starter.go`), and Demo reset (`persistence/account/demo.go`) may use parameterized `pgx` SQL. |
+| `internal/interfaces/http/{middleware,respond,health,account,dictionary,study,corpus,capture,studio,router}` | `chi` router (51 distinct route+method endpoints: 4 public, 47 authenticated), Bearer JWT middleware (injecting positive `user_id`), multi-dimensional sliding-window rate limits with `Retry-After`, DTOs, domain error mapping. | Calls `application/*` services. **Allowed exception**: cross-cutting auth, logging, rate-limiting, and metrics dependencies are permitted in HTTP handlers/middleware. |
 | `internal/interfaces/cli` | Admin CLI (`thoth-server admin`): `user create`, `user reset-password`, `user list`, `packs verify`, `demo reset`, `db status`, `db seed-starter`. | Calls `application/admin` directly without starting the HTTP server. |
 
 ---
 
 ## 3. Data Ownership & Schema Summary
 
-Embedded migrations `001`–`014` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **17 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
+Embedded migrations `001`–`015` in [backend/internal/db/migrations/](../backend/internal/db/migrations/) create **19 business tables** plus the migrator metadata table `schema_migrations`. Refer directly to the migration files for exact column DDL and constraints.
 
 | Ownership Class | Tables | Access & Isolation Rules |
 |---|---|---|
-| **Public shared** (4) | `words`, `dict_entries`, `dict_forms`, `corpus_sentences` | Single shared copy across all users. `words.id` is stable across public syncs. |
+| **Public shared** (5) | `words`, `dict_entries`, `dict_forms`, `corpus_sentences`, `studio_media_items` | Single shared copy across all users. `words.id` is stable across public syncs; `words.source` distinguishes `'curated'` from Studio `'promoted'` words (upgradable to `'curated'` in place). |
 | **Mixed public / private** (2) | `decks`, `deck_words` | Schema constraint (`003`) enforces either `is_public = TRUE AND owner_user_id IS NULL` or `is_public = FALSE AND owner_user_id IS NOT NULL`. Mutations check owner inside the transaction. |
 | **Authentication** (1) | `users` | Unauthenticated login/register, startup admin/demo bootstrap, Admin CLI and per-user Learn session versioning. |
-| **User-isolated** (10) | `user_deck_settings`, `user_progress`, `review_logs`, `daily_checkins`, `study_operations`, `user_preferences`, `user_word_notes`, `user_favorite_examples`, `sprint_sessions`, `capture_daily_usage` | Every user-initiated read/write filters by JWT-derived `user_id`. `user_progress` is keyed by `(user_id, word_id)` so progress is shared across all decks containing the same word. |
+| **User-isolated** (11) | `user_deck_settings`, `user_progress`, `review_logs`, `daily_checkins`, `study_operations`, `user_preferences`, `user_word_notes`, `user_favorite_examples`, `sprint_sessions`, `capture_daily_usage`, `user_studio_progress` | Every user-initiated read/write filters by JWT-derived `user_id`. `user_progress` is keyed by `(user_id, word_id)` so progress is shared across all decks containing the same word. |
 
 ### Migration Progression & Key Indexes
 
-- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes), `012_local_capture_history.sql` (drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures`, retaining `capture_daily_usage`), `013_standalone_demo_mode.sql` (Demo identity, positive session version, user role constraint and partial unique index on Demo rows), `014_bilingual_zh_en.sql` (language and saved sentence translations). The full schema has 20 validated foreign keys.
+- **Migrations**: `001_init.sql` (10 core tables), `002_study_operations.sql` (idempotency log), `003_multi_deck_packs.sql` (public/private decks, `user_progress_sync_seq`), `004_study_boosters.sql` (preferences, notes, favorite examples, sprints, study seconds), `005_corpus_sentences.sql` (Dutch full-text `nl_tsv` GIN & trigram indexes), `006_dictionary_search_index.sql` (dictionary search indexes), `007_captures.sql` (photo captures, extracted words, daily Vision quota), `008_v01_hardening.sql` (capture commit idempotency, pending file deletes, request hash column), `009_practice_targets_and_mistakes.sql` (practice tracking and saved sentence `target_forms`), `010_retire_mistakes_and_weak_words.sql` (removes practice tracking tables, consecutive lapse counts, the weak index and the daily review limit), `011_harden_study_writes.sql` (Learn and Review versions plus replay expiry indexes), `012_local_capture_history.sql` (drops `capture_commit_operations`, `capture_words`, `capture_pending_deletes`, and `user_captures`, retaining `capture_daily_usage`), `013_standalone_demo_mode.sql` (Demo identity, positive session version, user role constraint and partial unique index on Demo rows), `014_bilingual_zh_en.sql` (language and saved sentence translations), `015_thoth_studio.sql` (`words.source`, `user_favorite_examples` Studio attribution, `studio_media_items`, and `user_studio_progress`). The full schema has 22 validated foreign keys.
 - **Key partial indexes**: `idx_user_deck_single_active` (`UNIQUE (user_id) WHERE is_active = TRUE`), `idx_progress_user_due` (`(user_id, due_at) WHERE status = 'learned'`), `idx_progress_user_fav` (`(user_id, updated_at DESC) WHERE is_favorite = TRUE`), `idx_progress_user_mastered` (`(user_id, updated_at DESC) WHERE status = 'mastered'`).
 
 ---
@@ -126,7 +128,11 @@ The frontend (`frontend/`, React 19, TypeScript, Vite 8, Tailwind CSS 4, `vite-p
 - **iOS PWA & Audio Constraints**:
   - `src/audio/player.ts`: Single global `<audio>` element unlocked synchronously on the first user gesture and reused across word transitions, enforcing a strict Dutch-only fallback chain (playable audio file → device `nl-NL` → device `nl-*` → optional `GET /api/tts/lookup` capped at 300 runes with disk existence check → unavailable notice). Autoplay `NotAllowedError` reports `blocked` without routing to speech synthesis, and active utterances cancel on stop, switch, pause, or unmount.
   - Layouts use `100dvh` with safe-area insets (never `100vh`).
-  - Workbox (`frontend/vite.config.ts`) enforces `NetworkOnly` (`cache: 'no-store'`) for `/api/*`, `CacheFirst` (max 500 entries, 30-day expiry, range requests enabled) for `/audio/*`, and excludes `/api`, `/audio`, and `/packs` from SPA navigation fallback.
+  - Workbox (`frontend/vite.config.ts`) enforces `NetworkOnly` (`cache: 'no-store'`) for `/api/*`, `CacheFirst` (max 500 entries, 30-day expiry, range requests enabled) for `/audio/*`, and excludes `/studio`, `/api`, `/audio`, and `/packs` from SPA navigation fallback.
+
+### Desktop Thoth Studio (`studio/`)
+
+A standalone React 19 + Vite 8 + Tailwind CSS 4 package (`base: '/studio/'`, no Service Worker) served at `/studio/` via Caddy (and `frontend/dev/studio.ts` in local dev/preview). It targets viewports `>= 1024px`, shares `thoth.token` and `user_preferences.language` (`en`/`zh`), provides *NOS News* reading (with `Intl.Segmenter('nl')` + Dutch abbreviation guard, familiarity underlines, hover gloss, drag excerpt actions, and `J`/`K`/`A`/`S`/`Space` shortcuts), *NOS Journaal in Makkelijke Taal* viewing (`youtube-nocookie.com` embed + timed cues + manual `.vtt`/`.srt` paste fallback), and on-demand word promotion (`POST /api/words/promote`). Article bodies and captions are cached in a bounded in-process Go LRU cache (256 entries / 16 MiB / 24h TTL) with `singleflight`, fetched outside database transactions with strict HTTPS/host/public-IP SSRF checks and an optional 6-hour sync worker (`STUDIO_SYNC_ENABLED`, `STUDIO_SYNC_INTERVAL`).
 
 ---
 
