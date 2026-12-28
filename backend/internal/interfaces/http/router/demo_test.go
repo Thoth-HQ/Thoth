@@ -14,6 +14,7 @@ import (
 	"thoth/backend/internal/application/account"
 	"thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/studio"
 	"thoth/backend/internal/application/study"
 	d "thoth/backend/internal/domain/capture"
 	"thoth/backend/internal/domain/srs"
@@ -23,8 +24,10 @@ import (
 	"thoth/backend/internal/infra/persistence/admin"
 	captures "thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/dictionary"
+	"thoth/backend/internal/infra/persistence/studio"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
+	"thoth/backend/internal/infra/studio"
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/http/account"
 	"thoth/backend/internal/interfaces/http/router"
@@ -78,7 +81,8 @@ func TestRouterDemoSandbox(t *testing.T) {
 	ttsFake := &countingTTS{}
 	dictSvc := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), ttsFake)
 	capSvc := applicationcapture.New(captures.New(pool), images.SanitizeImage, enabledVision{}, 10, loc)
-	r := interfaceshttprouter.NewRouter(pool, tokens, accounts, studySvc, dictSvc, capSvc, m, slog.New(slog.DiscardHandler))
+	studio := applicationstudio.New(infrapersistencestudio.New(pool), nil, infrastudio.NewCache(), true)
+	r := interfaceshttprouter.NewRouter(pool, tokens, accounts, studySvc, dictSvc, capSvc, studio, m, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)
 
@@ -100,6 +104,18 @@ func TestRouterDemoSandbox(t *testing.T) {
 	}
 	demo := client{pool: pool, server: server, token: demoAuth.Token, id: demoAuth.User.ID, email: demoAuth.User.Email}
 
+	_, err = pool.Exec(ctx, `INSERT INTO studio_media_items (id,source,external_id,title,url,published_at) VALUES (42,'nos_news','42','Test','https://nos.nl/l/42',now())`)
+	check(t, err)
+	for method, path := range map[string]string{"GET": "studio/items/42/content", "PUT": "studio/items/42/progress", "POST": "studio/fetch-url"} {
+		var blocked map[string]string
+		demo.request(t, method, path, "{}", 403, &blocked)
+		if blocked["error"] != "Unavailable in demo mode" {
+			t.Fatal(blocked)
+		}
+	}
+	demo.request(t, "POST", "studio/fetch-url", `{"url":"https://youtu.be/Abcd1234-xy"}`, 403, &map[string]string{})
+	demo.request(t, "POST", "words/promote", "{}", 403, &map[string]string{})
+	demo.request(t, "GET", "studio/items?source=nos_news", "", 200, &map[string]any{})
 	var home struct {
 		LearnRemaining int  `json:"learn_remaining"`
 		ReviewDue      int  `json:"review_due"`

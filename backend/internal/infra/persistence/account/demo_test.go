@@ -75,11 +75,20 @@ func TestDemoStoreLifecycleAndIsolation(t *testing.T) {
 		VALUES ($1, 'Demo Custom', FALSE, $2, 'user', 'mixed')`, "demo-custom-"+strings.ToLower(rand.Text()), demoUser.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `WITH m AS (INSERT INTO studio_media_items(source,external_id,title,url,published_at)
+ VALUES ('nos_news','42','Test','https://nos.nl/l/42',now()) RETURNING id)
+ INSERT INTO user_studio_progress(user_id,media_item_id) SELECT u.id,m.id FROM m CROSS JOIN users u WHERE u.id IN ($1,$2)`, demoUser.ID, otherUser.ID); err != nil {
+		t.Fatal(err)
+	}
 	// Calling ResetDemo again must be idempotent and wipe the custom deck.
 	if _, err := store.ResetDemo(ctx, demoUser.ID, now); err != nil {
 		t.Fatal(err)
 	}
 
+	var remaining int64
+	if err := pool.QueryRow(ctx, `SELECT min(user_id) FROM user_studio_progress HAVING count(*)=1`).Scan(&remaining); err != nil || remaining != otherUser.ID {
+		t.Fatal(remaining, err)
+	}
 	var versionsOK bool
 	if err := pool.QueryRow(ctx, `SELECT learn_session_version=3 AND demo_session_version=3 AND
  (SELECT bool_and(schedule_version=1) FROM user_progress WHERE user_id=$1) FROM users WHERE id=$1`, demoUser.ID).Scan(&versionsOK); err != nil || !versionsOK {

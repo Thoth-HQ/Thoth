@@ -12,6 +12,7 @@ import (
 	"thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/studio"
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/infra/metrics"
 	"thoth/backend/internal/interfaces/http/account"
@@ -21,6 +22,7 @@ import (
 	"thoth/backend/internal/interfaces/http/health"
 	"thoth/backend/internal/interfaces/http/middleware"
 	"thoth/backend/internal/interfaces/http/respond"
+	"thoth/backend/internal/interfaces/http/studio"
 	"thoth/backend/internal/interfaces/http/study"
 )
 
@@ -71,6 +73,16 @@ func NewRouter(db interfaceshttphealth.Pinger, verifier interfaceshttpmiddleware
 		writable := r.With(interfaceshttpmiddleware.BlockDemo)
 		for _, service := range services {
 			switch svc := service.(type) {
+			case *applicationstudio.Service:
+				studio := interfaceshttpstudio.Handler{Service: svc}
+				fetch := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_studio_fetch", 20, metrics)
+				paste := interfaceshttpmiddleware.LimitByUser(apiLimits, "user_studio_url", 10, metrics)
+				r.With(limitSearch).Get("/api/studio/items", interfaceshttprespond.Protected(studio.List))
+				r.With(limitSearch).Get("/api/studio/vocab-highlights", interfaceshttprespond.Protected(studio.Highlights))
+				r.With(fetch).Get("/api/studio/items/{id}/content", studio.Content)
+				writable.With(paste).Post("/api/studio/fetch-url", studio.FetchURL)
+				writable.Put("/api/studio/items/{id}/progress", interfaceshttprespond.Protected(studio.Progress))
+				writable.Post("/api/words/promote", studio.Promote)
 			case *applicationcapture.Service:
 				interfaceshttpcapture.Register(r, slow, svc, metrics, limitSearch)
 			case *applicationcorpus.Service:

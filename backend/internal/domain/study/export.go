@@ -51,11 +51,11 @@ type ExportNote struct {
 }
 
 type ExportSentence struct {
-	ID         int64
-	WordID     *int64
-	NL         string
-	EN         string
-	ZH         string
-	SourceType string
-	CreatedAt  time.Time
+	ID                                 int64
+	WordID                             *int64
+	NL                                 string
+	EN                                 string
+	ZH                                 string
+	SourceType, SourceTitle, SourceURL string
+	CreatedAt                          time.Time
 }

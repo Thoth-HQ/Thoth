@@ -112,8 +112,8 @@ func exportSentences(ctx context.Context, q *sqlcdb.Queries, userID int64) ([]do
 			NL:         row.Nl,
 			EN:         row.EN,
 			ZH:         row.ZH,
-			SourceType: row.SourceType,
-			CreatedAt:  row.CreatedAt.UTC(),
+			SourceType: row.SourceType, SourceTitle: row.SourceTitle, SourceURL: row.SourceURL,
+			CreatedAt: row.CreatedAt.UTC(),
 		}
 	}
 	return items, nil

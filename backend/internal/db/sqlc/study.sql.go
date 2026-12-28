@@ -377,19 +377,21 @@ func (q *Queries) ExportNotes(ctx context.Context, userID int64) ([]ExportNotesR
 }
 
 const exportSentences = `-- name: ExportSentences :many
-SELECT id, word_id, nl, en, zh, source_type, created_at
+SELECT id, word_id, nl, en, zh, source_type, source_title, source_url, created_at
 FROM user_favorite_examples WHERE user_id = $1
 ORDER BY created_at DESC, id DESC LIMIT 10001
 `
 
 type ExportSentencesRow struct {
-	ID         int64
-	WordID     *int64
-	Nl         string
-	EN         string
-	ZH         string
-	SourceType string
-	CreatedAt  time.Time
+	ID          int64
+	WordID      *int64
+	Nl          string
+	EN          string
+	ZH          string
+	SourceType  string
+	SourceTitle string
+	SourceURL   string
+	CreatedAt   time.Time
 }
 
 func (q *Queries) ExportSentences(ctx context.Context, userID int64) ([]ExportSentencesRow, error) {
@@ -408,6 +410,8 @@ func (q *Queries) ExportSentences(ctx context.Context, userID int64) ([]ExportSe
 			&i.EN,
 			&i.ZH,
 			&i.SourceType,
+			&i.SourceTitle,
+			&i.SourceURL,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -977,7 +981,7 @@ func (q *Queries) ListClozeSentenceCandidates(ctx context.Context, arg ListCloze
 }
 
 const listFavoriteExamples = `-- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
@@ -998,6 +1002,8 @@ type ListFavoriteExamplesRow struct {
 	ZH          string
 	AudioURL    *string
 	SourceType  string
+	SourceTitle string
+	SourceURL   string
 	CreatedAt   time.Time
 	TargetForms json.RawMessage
 }
@@ -1019,6 +1025,8 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 			&i.ZH,
 			&i.AudioURL,
 			&i.SourceType,
+			&i.SourceTitle,
+			&i.SourceURL,
 			&i.CreatedAt,
 			&i.TargetForms,
 		); err != nil {
@@ -1033,7 +1041,7 @@ func (q *Queries) ListFavoriteExamples(ctx context.Context, arg ListFavoriteExam
 }
 
 const listFavoriteExamplesAfter = `-- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = $1 AND id > $2::bigint
@@ -1055,6 +1063,8 @@ type ListFavoriteExamplesAfterRow struct {
 	ZH          string
 	AudioURL    *string
 	SourceType  string
+	SourceTitle string
+	SourceURL   string
 	CreatedAt   time.Time
 	TargetForms json.RawMessage
 }
@@ -1076,6 +1086,8 @@ func (q *Queries) ListFavoriteExamplesAfter(ctx context.Context, arg ListFavorit
 			&i.ZH,
 			&i.AudioURL,
 			&i.SourceType,
+			&i.SourceTitle,
+			&i.SourceURL,
 			&i.CreatedAt,
 			&i.TargetForms,
 		); err != nil {
@@ -1912,15 +1924,15 @@ func (q *Queries) UpsertDeckWord(ctx context.Context, arg UpsertDeckWordParams) 
 }
 
 const upsertFavoriteExample = `-- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, target_forms)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, target_forms)
 SELECT $1::bigint, $2::bigint, $3::text,
-       $4::text, $5::text, $6::text, $7::text, $8::jsonb
+       $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::jsonb
 WHERE $2::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = $2)
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type, source_title = excluded.source_title, source_url = excluded.source_url,
     target_forms = excluded.target_forms
 WHERE f.user_id = $1
-RETURNING id, word_id, nl, en, zh, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created
+RETURNING id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at, target_forms, (xmax = 0)::boolean AS created
 `
 
 type UpsertFavoriteExampleParams struct {
@@ -1931,6 +1943,8 @@ type UpsertFavoriteExampleParams struct {
 	ZH          string
 	AudioURL    *string
 	SourceType  string
+	SourceTitle string
+	SourceURL   string
 	TargetForms json.RawMessage
 }
 
@@ -1942,6 +1956,8 @@ type UpsertFavoriteExampleRow struct {
 	ZH          string
 	AudioURL    *string
 	SourceType  string
+	SourceTitle string
+	SourceURL   string
 	CreatedAt   time.Time
 	TargetForms json.RawMessage
 	Created     bool
@@ -1956,6 +1972,8 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		arg.ZH,
 		arg.AudioURL,
 		arg.SourceType,
+		arg.SourceTitle,
+		arg.SourceURL,
 		arg.TargetForms,
 	)
 	var i UpsertFavoriteExampleRow
@@ -1967,6 +1985,8 @@ func (q *Queries) UpsertFavoriteExample(ctx context.Context, arg UpsertFavoriteE
 		&i.ZH,
 		&i.AudioURL,
 		&i.SourceType,
+		&i.SourceTitle,
+		&i.SourceURL,
 		&i.CreatedAt,
 		&i.TargetForms,
 		&i.Created,

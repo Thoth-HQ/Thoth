@@ -71,6 +71,7 @@ func (r *Repository) LookupToken(ctx context.Context, primary, fallback string) 
 			return domaindictionary.Entry{}, fmt.Errorf("decode dict_entries.entries: %w", err)
 		}
 	}
+	addGrammar(&entry, row)
 	return entry, nil
 }
 

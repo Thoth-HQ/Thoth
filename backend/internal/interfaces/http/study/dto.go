@@ -464,6 +464,8 @@ type favoriteExampleRequest struct {
 	ZH          requestText             `json:"zh,omitempty"`
 	AudioURL    *requestText            `json:"audio_url"`
 	SourceType  requestText             `json:"source_type"`
+	SourceTitle requestText             `json:"source_title,omitempty"`
+	SourceURL   requestText             `json:"source_url,omitempty"`
 }
 
 type FavoriteExample struct {
@@ -475,6 +477,8 @@ type FavoriteExample struct {
 	ZH          string    `json:"zh,omitempty"`
 	AudioURL    *string   `json:"audio_url"`
 	SourceType  string    `json:"source_type"`
+	SourceTitle string    `json:"source_title,omitempty"`
+	SourceURL   string    `json:"source_url,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -482,7 +486,7 @@ func favoriteExample(e domainstudy.FavoriteExample) FavoriteExample {
 	if e.TargetForms == nil {
 		e.TargetForms = []string{}
 	}
-	return FavoriteExample{TargetForms: e.TargetForms, ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, ZH: e.ZH, AudioURL: e.AudioURL, SourceType: e.SourceType, CreatedAt: e.CreatedAt}
+	return FavoriteExample{TargetForms: e.TargetForms, ID: e.ID, WordID: e.WordID, NL: e.NL, EN: e.EN, ZH: e.ZH, AudioURL: e.AudioURL, SourceType: e.SourceType, SourceTitle: e.SourceTitle, SourceURL: e.SourceURL, CreatedAt: e.CreatedAt}
 }
 
 type SpellingPracticeWord struct {
@@ -582,13 +586,15 @@ type ExportNote struct {
 }
 
 type ExportSentence struct {
-	ID         int64     `json:"id"`
-	WordID     *int64    `json:"word_id"`
-	NL         string    `json:"nl"`
-	EN         string    `json:"en"`
-	ZH         string    `json:"zh,omitempty"`
-	SourceType string    `json:"source_type"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID          int64     `json:"id"`
+	WordID      *int64    `json:"word_id"`
+	NL          string    `json:"nl"`
+	EN          string    `json:"en"`
+	ZH          string    `json:"zh,omitempty"`
+	SourceType  string    `json:"source_type"`
+	SourceTitle string    `json:"source_title,omitempty"`
+	SourceURL   string    `json:"source_url,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type ClozeBlank struct {

@@ -91,6 +91,21 @@ type SprintSession struct {
 	CreatedAt    time.Time
 }
 
+type StudioMediaItem struct {
+	ID          int64
+	Source      string
+	ExternalID  string
+	Channel     string
+	Title       string
+	URL         string
+	PublishedAt time.Time
+	DurationSec *int32
+	YoutubeID   *string
+	Summary     string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type StudyOperation struct {
 	UserID       int64
 	OperationKey string
@@ -133,6 +148,8 @@ type UserFavoriteExample struct {
 	CreatedAt   time.Time
 	TargetForms json.RawMessage
 	ZH          string
+	SourceTitle string
+	SourceURL   string
 }
 
 type UserPreference struct {
@@ -158,6 +175,15 @@ type UserProgress struct {
 	UpdatedAt       time.Time
 	SyncSeq         int64
 	ScheduleVersion int64
+}
+
+type UserStudioProgress struct {
+	UserID      int64
+	MediaItemID int64
+	Status      string
+	ProgressSec int32
+	ScrollRatio float32
+	UpdatedAt   time.Time
 }
 
 type UserWordNote struct {
@@ -186,4 +212,5 @@ type Word struct {
 	Morphology   json.RawMessage
 	Synonyms     json.RawMessage
 	AudioWordURL *string
+	Source       string
 }

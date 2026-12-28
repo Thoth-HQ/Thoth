@@ -134,7 +134,7 @@ SET LOCAL search_path = pg_catalog, public;
 \copy (SELECT id, slug, content_version FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY id) TO 'pack_decks.tsv' WITH (FORMAT csv, HEADER false)
 \copy (SELECT id, lemma FROM words ORDER BY id) TO 'pack_words.tsv' WITH (FORMAT csv, HEADER false)
 \copy (SELECT $decks FROM decks WHERE is_public = TRUE AND owner_user_id IS NULL ORDER BY slug) TO 'decks.csv' WITH (FORMAT csv, HEADER true)
-\copy (SELECT $words FROM words ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
+\copy (SELECT $words FROM words WHERE source = 'curated' ORDER BY lemma) TO 'words.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT d.slug AS deck_slug, w.lemma AS word_lemma, dw.sort_order, dw.section FROM deck_words dw JOIN decks d ON d.id = dw.deck_id JOIN words w ON w.id = dw.word_id WHERE d.is_public = TRUE AND d.owner_user_id IS NULL ORDER BY d.slug, w.lemma) TO 'deck_words_natural.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT $entries FROM dict_entries ORDER BY lemma) TO 'dict_entries.csv' WITH (FORMAT csv, HEADER true)
 \copy (SELECT form, lemma FROM dict_forms ORDER BY form, lemma) TO 'dict_forms.csv' WITH (FORMAT csv, HEADER true)
@@ -209,6 +209,8 @@ CREATE TEMP VIEW sync_counts (table_name, user_data, n) AS VALUES
     ('daily_checkins',     true,  (SELECT count(*) FROM daily_checkins)),
     ('user_preferences',   true,  (SELECT count(*) FROM user_preferences)),
     ('user_word_notes',    true,  (SELECT count(*) FROM user_word_notes)),
+    ('studio_media_items', false, (SELECT count(*) FROM studio_media_items)),
+    ('user_studio_progress', true, (SELECT count(*) FROM user_studio_progress)),
     ('user_favorite_examples', true, (SELECT count(*) FROM user_favorite_examples)),
     ('capture_daily_usage',true,  (SELECT count(*) FROM capture_daily_usage)),
     ('sprint_sessions',    true,  (SELECT count(*) FROM sprint_sessions));
@@ -225,12 +227,12 @@ CREATE TEMP TABLE updated_words ON COMMIT DROP AS
 WITH changed AS (
 INSERT INTO words ($words) SELECT * FROM stg_words
 ON CONFLICT (lemma) DO UPDATE SET
-    syllables = EXCLUDED.syllables, variants = EXCLUDED.variants, is_reflexive = EXCLUDED.is_reflexive,
+    source = 'curated', syllables = EXCLUDED.syllables, variants = EXCLUDED.variants, is_reflexive = EXCLUDED.is_reflexive,
     ipa = EXCLUDED.ipa, pos = EXCLUDED.pos, poses = EXCLUDED.poses, article = EXCLUDED.article,
     plural = EXCLUDED.plural, conjugations = EXCLUDED.conjugations, senses = EXCLUDED.senses,
     examples = EXCLUDED.examples, collocations = EXCLUDED.collocations, derivatives = EXCLUDED.derivatives,
     morphology = EXCLUDED.morphology, synonyms = EXCLUDED.synonyms, audio_word_url = EXCLUDED.audio_word_url
-WHERE (words.${words//,/,words.}) IS DISTINCT FROM (EXCLUDED.${words//,/,EXCLUDED.})
+WHERE words.source IS DISTINCT FROM 'curated' OR (words.${words//,/,words.}) IS DISTINCT FROM (EXCLUDED.${words//,/,EXCLUDED.})
 RETURNING id
 )
 SELECT id FROM changed JOIN pre_words USING (id);

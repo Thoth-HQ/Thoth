@@ -123,7 +123,7 @@ func (h Handler) SaveFavoriteExample(w http.ResponseWriter, r *http.Request) {
 		forms = mapSlice(*in.TargetForms.value, func(form requestText) string { return string(form) })
 	}
 	item, created, err := h.service.SaveFavoriteExample(r.Context(), uid, domainstudy.FavoriteExampleInput{
-		WordID: in.WordID, TargetForms: forms, NL: string(in.NL), EN: string(in.EN), ZH: string(in.ZH), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType),
+		WordID: in.WordID, TargetForms: forms, NL: string(in.NL), EN: string(in.EN), ZH: string(in.ZH), AudioURL: (*string)(in.AudioURL), SourceType: string(in.SourceType), SourceTitle: string(in.SourceTitle), SourceURL: string(in.SourceURL),
 	})
 	code := http.StatusOK
 	if created {

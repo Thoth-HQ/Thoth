@@ -451,7 +451,7 @@ func (q *Queries) ListNewDeckWords(ctx context.Context, arg ListNewDeckWordsPara
 }
 
 const listPackWords = `-- name: ListPackWords :many
-SELECT w.id, w.lemma, w.syllables, w.variants, w.is_reflexive, w.ipa, w.pos, w.poses, w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations, w.derivatives, w.morphology, w.synonyms, w.audio_word_url, dw.section
+SELECT w.id, w.lemma, w.syllables, w.variants, w.is_reflexive, w.ipa, w.pos, w.poses, w.article, w.plural, w.conjugations, w.senses, w.examples, w.collocations, w.derivatives, w.morphology, w.synonyms, w.audio_word_url, w.source, dw.section
 FROM deck_words dw JOIN words w ON w.id = dw.word_id
 JOIN decks d ON d.id = dw.deck_id
 WHERE dw.deck_id = $1 AND (d.is_public OR d.owner_user_id = $2::bigint)
@@ -496,6 +496,7 @@ func (q *Queries) ListPackWords(ctx context.Context, arg ListPackWordsParams) ([
 			&i.Word.Morphology,
 			&i.Word.Synonyms,
 			&i.Word.AudioWordURL,
+			&i.Word.Source,
 			&i.Section,
 		); err != nil {
 			return nil, err
@@ -557,7 +558,7 @@ func (q *Queries) ListPacks(ctx context.Context, userID int64) ([]ListPacksRow, 
 }
 
 const listReviewWords = `-- name: ListReviewWords :many
-SELECT id, lemma, syllables, variants, is_reflexive, ipa, pos, poses, article, plural, conjugations, senses, examples, collocations, derivatives, morphology, synonyms, audio_word_url FROM words WHERE id = ANY($1::bigint[])
+SELECT id, lemma, syllables, variants, is_reflexive, ipa, pos, poses, article, plural, conjugations, senses, examples, collocations, derivatives, morphology, synonyms, audio_word_url, source FROM words WHERE id = ANY($1::bigint[])
 `
 
 func (q *Queries) ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error) {
@@ -588,6 +589,7 @@ func (q *Queries) ListReviewWords(ctx context.Context, wordIds []int64) ([]Word,
 			&i.Morphology,
 			&i.Synonyms,
 			&i.AudioWordURL,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}

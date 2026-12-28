@@ -11,6 +11,7 @@ import (
 
 type Querier interface {
 	ActivateFallbackDeck(ctx context.Context, arg ActivateFallbackDeckParams) error
+	AddStudioWord(ctx context.Context, arg AddStudioWordParams) (int64, error)
 	AdminDatabaseCounts(ctx context.Context) (AdminDatabaseCountsRow, error)
 	BumpDeckVersion(ctx context.Context, arg BumpDeckVersionParams) (int32, error)
 	BumpDemoSessionAndLearnVersion(ctx context.Context, id int64) (int32, error)
@@ -55,6 +56,7 @@ type Querier interface {
 	GetLatestSameDayReviewRating(ctx context.Context, arg GetLatestSameDayReviewRatingParams) (string, error)
 	GetProgressTotals(ctx context.Context, arg GetProgressTotalsParams) (GetProgressTotalsRow, error)
 	GetStreakDays(ctx context.Context, arg GetStreakDaysParams) (int64, error)
+	GetStudio(ctx context.Context, arg GetStudioParams) (GetStudioRow, error)
 	GetTodayCheckin(ctx context.Context, arg GetTodayCheckinParams) (GetTodayCheckinRow, error)
 	GetUserPreferences(ctx context.Context, userID int64) (GetUserPreferencesRow, error)
 	GetWordNote(ctx context.Context, arg GetWordNoteParams) (GetWordNoteRow, error)
@@ -62,6 +64,7 @@ type Querier interface {
 	InsertDemoUser(ctx context.Context, arg InsertDemoUserParams) error
 	InsertReviewLog(ctx context.Context, arg InsertReviewLogParams) error
 	InsertSprintSession(ctx context.Context, arg InsertSprintSessionParams) (int64, error)
+	InsertStudioWord(ctx context.Context, arg InsertStudioWordParams) (int64, error)
 	InsertStudyOperation(ctx context.Context, arg InsertStudyOperationParams) error
 	ListArticlePracticeWords(ctx context.Context, arg ListArticlePracticeWordsParams) ([]ListArticlePracticeWordsRow, error)
 	ListCheckinsWindow(ctx context.Context, arg ListCheckinsWindowParams) ([]ListCheckinsWindowRow, error)
@@ -81,12 +84,14 @@ type Querier interface {
 	ListReviewQueue(ctx context.Context, arg ListReviewQueueParams) ([]ListReviewQueueRow, error)
 	ListReviewWords(ctx context.Context, wordIds []int64) ([]Word, error)
 	ListSpellingPracticeWords(ctx context.Context, arg ListSpellingPracticeWordsParams) ([]ListSpellingPracticeWordsRow, error)
+	ListStudio(ctx context.Context, arg ListStudioParams) ([]ListStudioRow, error)
 	ListUsersSummary(ctx context.Context) ([]ListUsersSummaryRow, error)
 	ListVerbPracticeWords(ctx context.Context, arg ListVerbPracticeWordsParams) ([]ListVerbPracticeWordsRow, error)
 	ListWordFormsForLemma(ctx context.Context, lower string) ([]string, error)
 	ListWordNotes(ctx context.Context, arg ListWordNotesParams) ([]ListWordNotesRow, error)
 	ListWordNotesAfter(ctx context.Context, arg ListWordNotesAfterParams) ([]ListWordNotesAfterRow, error)
 	LockIdempotencyKey(ctx context.Context, arg LockIdempotencyKeyParams) error
+	LockStudioDefault(ctx context.Context, userID int64) error
 	LockUserDeckSettings(ctx context.Context, userID int64) error
 	LockUserProgressForFlags(ctx context.Context, arg LockUserProgressForFlagsParams) (LockUserProgressForFlagsRow, error)
 	LockUserProgressForGraduate(ctx context.Context, arg LockUserProgressForGraduateParams) (LockUserProgressForGraduateRow, error)
@@ -98,10 +103,18 @@ type Querier interface {
 	PruneStudyOperations(ctx context.Context, createdAt time.Time) error
 	PullProgress(ctx context.Context, arg PullProgressParams) ([]PullProgressRow, error)
 	RemoveShelfDeck(ctx context.Context, arg RemoveShelfDeckParams) error
+	SaveStudio(ctx context.Context, arg SaveStudioParams) (int64, error)
+	SaveStudioSentence(ctx context.Context, arg SaveStudioSentenceParams) error
 	SearchCorpusFTS(ctx context.Context, arg SearchCorpusFTSParams) ([]SearchCorpusFTSRow, error)
 	SearchCorpusTrigram(ctx context.Context, arg SearchCorpusTrigramParams) ([]SearchCorpusTrigramRow, error)
 	SearchDictionary(ctx context.Context, arg SearchDictionaryParams) ([]SearchDictionaryRow, error)
+	SetStudioProgress(ctx context.Context, arg SetStudioProgressParams) (time.Time, error)
 	SpendCaptureQuota(ctx context.Context, arg SpendCaptureQuotaParams) (int64, error)
+	StudioDeck(ctx context.Context, arg StudioDeckParams) (StudioDeckRow, error)
+	StudioDictionary(ctx context.Context, token string) (DictEntry, error)
+	StudioHighlights(ctx context.Context, userID int64) ([]StudioHighlightsRow, error)
+	StudioSentence(ctx context.Context, arg StudioSentenceParams) (StudioSentenceRow, error)
+	StudioWord(ctx context.Context, token string) (StudioWordRow, error)
 	UpdateDemoEmail(ctx context.Context, email string) error
 	UpdateProgressScheduled(ctx context.Context, arg UpdateProgressScheduledParams) (UpdateProgressScheduledRow, error)
 	UpdateUserPasswordByEmail(ctx context.Context, arg UpdateUserPasswordByEmailParams) (UpdateUserPasswordByEmailRow, error)

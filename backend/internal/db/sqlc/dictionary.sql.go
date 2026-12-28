@@ -57,13 +57,13 @@ WITH tokens AS NOT MATERIALIZED (
 ), matches AS (
     SELECT c.lemma, w.id AS word_id, COALESCE(w.article, de.article) AS article, w.plural,
            COALESCE(w.ipa, de.ipa) AS ipa, COALESCE(w.pos, de.pos) AS pos,
-           w.poses, w.senses, de.entries, COALESCE(w.audio_word_url, '') AS audio_url,
+           w.poses, w.senses, w.conjugations, w.collocations, w.morphology, de.entries, COALESCE(w.audio_word_url, '') AS audio_url,
            COALESCE(de.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of ' AS stub
     FROM candidates c
     LEFT JOIN words w USING (lemma)
     LEFT JOIN dict_entries de USING (lemma)
 ), ranked AS (
-    SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, entries, audio_url, stub, row_number() OVER (ORDER BY
+    SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, conjugations, collocations, morphology, entries, audio_url, stub, row_number() OVER (ORDER BY
         ($1 <> $2 AND lemma IN ($1, lower($1))) DESC,
         (word_id IS NOT NULL AND lower(lemma) = lower($1)) DESC,
         (word_id IS NOT NULL) DESC, stub,
@@ -73,7 +73,9 @@ WITH tokens AS NOT MATERIALIZED (
     ) AS rank
     FROM matches
 )
-SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, entries, audio_url,
+SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, conjugations, collocations, morphology, entries, audio_url,
+       ARRAY(SELECT jsonb_build_object('lemma',r.lemma,'pos',r.pos,'article',r.article,'is_separable',r.conjugations->'is_separable')::text
+             FROM ranked r WHERE r.rank > 1 AND NOT r.stub ORDER BY r.rank LIMIT 3)::text[] AS related,
        ARRAY(SELECT r.lemma FROM ranked r WHERE r.rank > 1 AND NOT r.stub ORDER BY r.rank LIMIT 3)::text[] AS alternatives
 FROM ranked
 WHERE rank = 1
@@ -93,8 +95,12 @@ type LookupTokenRow struct {
 	POS          *string
 	Poses        json.RawMessage
 	Senses       json.RawMessage
+	Conjugations json.RawMessage
+	Collocations json.RawMessage
+	Morphology   json.RawMessage
 	Entries      json.RawMessage
 	AudioURL     string
+	Related      []string
 	Alternatives []string
 }
 
@@ -110,8 +116,12 @@ func (q *Queries) LookupToken(ctx context.Context, arg LookupTokenParams) (Looku
 		&i.POS,
 		&i.Poses,
 		&i.Senses,
+		&i.Conjugations,
+		&i.Collocations,
+		&i.Morphology,
 		&i.Entries,
 		&i.AudioURL,
+		&i.Related,
 		&i.Alternatives,
 	)
 	return i, err

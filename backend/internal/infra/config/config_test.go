@@ -5,11 +5,12 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func setDefaults(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("LOG_LEVEL LOG_FORMAT PORT METRICS_ADDR TRUST_CADDY VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD DEMO_USER_EMAIL DEMO_MODE AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
+	for _, key := range strings.Fields("STUDIO_SYNC_ENABLED STUDIO_SYNC_INTERVAL LOG_LEVEL LOG_FORMAT PORT METRICS_ADDR TRUST_CADDY VISION_API_KEY VISION_BASE_URL VISION_MODEL LLM_API_KEY LLM_BASE_URL LLM_MODEL CAPTURE_DAILY_LIMIT APP_TZ ALLOW_REGISTRATION SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD DEMO_USER_EMAIL DEMO_MODE AUDIO_DIR PACKS_DIR AZURE_SPEECH_KEY AZURE_SPEECH_REGION TTS_VOICE") {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://example.invalid/test")
@@ -22,7 +23,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.Location == nil || c.Location.String() != "Europe/Amsterdam" || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" || c.DemoUserEmail != "" || c.DemoMode {
+	if !c.StudioSyncEnabled || c.StudioSyncInterval != 6*time.Hour || c.LogLevel != slog.LevelInfo || c.LogFormat != "json" || c.Port != "8080" || c.Location == nil || c.Location.String() != "Europe/Amsterdam" || c.AllowRegistration || c.PacksDir != "./data/packs" || c.AudioDir != "./data/audio" || c.AzureSpeechRegion != "westeurope" || c.TTSVoice != "nl-NL-ColetteNeural" || c.AzureSpeechKey != "" || c.SeedAdminEmail != "" || c.SeedAdminPassword != "" || c.DemoUserEmail != "" || c.DemoMode {
 		t.Fatal("unexpected configuration defaults")
 	}
 }
@@ -30,7 +31,7 @@ func TestDefaults(t *testing.T) {
 func TestInvalidConfig(t *testing.T) {
 	setDefaults(t)
 	for _, tc := range []struct{ name, key, value string }{
-		{"level", "LOG_LEVEL", "verbose"}, {"format", "LOG_FORMAT", "csv"},
+		{"sync", "STUDIO_SYNC_ENABLED", "sometimes"}, {"interval", "STUDIO_SYNC_INTERVAL", "59s"}, {"level", "LOG_LEVEL", "verbose"}, {"format", "LOG_FORMAT", "csv"},
 		{"no database", "DATABASE_URL", ""},
 		{"no secret", "JWT_SECRET", ""},
 		{"placeholder secret", "JWT_SECRET", "changeme"},
@@ -196,5 +197,20 @@ func TestDemoConfig(t *testing.T) {
 				t.Fatal("accepted conflicting config")
 			}
 		})
+	}
+}
+
+func TestStudioDemoOverride(t *testing.T) {
+	setDefaults(t)
+	t.Setenv("DEMO_MODE", "true")
+	cfg, err := Load()
+	if err != nil || cfg.StudioSyncEnabled {
+		t.Fatal(err)
+	}
+	t.Setenv("STUDIO_SYNC_ENABLED", "true")
+	t.Setenv("STUDIO_SYNC_INTERVAL", "0")
+	cfg, err = Load()
+	if err != nil || !cfg.StudioSyncEnabled || cfg.StudioSyncInterval != 0 {
+		t.Fatal(err)
 	}
 }

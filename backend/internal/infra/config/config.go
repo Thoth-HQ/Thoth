@@ -73,6 +73,9 @@ type Config struct {
 	AzureSpeechKey    string
 	AzureSpeechRegion string
 	TTSVoice          string
+
+	StudioSyncEnabled  bool
+	StudioSyncInterval time.Duration
 }
 
 func (Config) String() string   { return "Config{redacted}" }
@@ -126,6 +129,14 @@ func Load() (Config, error) {
 	}
 	c.Location = base.Location
 	c.DemoMode = base.DemoMode
+	c.StudioSyncEnabled, err = strconv.ParseBool(env("STUDIO_SYNC_ENABLED", strconv.FormatBool(!c.DemoMode)))
+	if err != nil {
+		return Config{}, errors.New("STUDIO_SYNC_ENABLED must be boolean")
+	}
+	c.StudioSyncInterval, err = time.ParseDuration(env("STUDIO_SYNC_INTERVAL", "6h"))
+	if err != nil || c.StudioSyncInterval != 0 && c.StudioSyncInterval < time.Minute {
+		return Config{}, errors.New("STUDIO_SYNC_INTERVAL must be zero or at least one minute")
+	}
 	if utf8.RuneCountInString(strings.TrimSpace(c.JWTSecret)) < 16 {
 		return Config{}, errors.New("JWT_SECRET requires at least 16 characters")
 	}

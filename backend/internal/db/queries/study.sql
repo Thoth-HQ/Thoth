@@ -360,14 +360,14 @@ LIMIT sqlc.arg(page_size);
 SELECT count(*) FROM user_favorite_examples WHERE user_id = $1;
 
 -- name: ListFavoriteExamples :many
-SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListFavoriteExamplesAfter :many
-SELECT id, word_id, nl, en, zh, audio_url, source_type, created_at,
+SELECT id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at,
        COALESCE(NULLIF(target_forms, 'null'::jsonb), '[]'::jsonb)::jsonb AS target_forms
 FROM user_favorite_examples
 WHERE user_id = sqlc.arg(user_id) AND id > sqlc.arg(after_id)::bigint
@@ -375,15 +375,15 @@ ORDER BY id ASC
 LIMIT sqlc.arg(page_size);
 
 -- name: UpsertFavoriteExample :one
-INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, target_forms)
+INSERT INTO user_favorite_examples AS f (user_id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, target_forms)
 SELECT sqlc.arg(user_id)::bigint, sqlc.narg(word_id)::bigint, sqlc.arg(nl)::text,
-       sqlc.arg(en)::text, sqlc.arg(zh)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text, sqlc.arg(target_forms)::jsonb
+       sqlc.arg(en)::text, sqlc.arg(zh)::text, sqlc.narg(audio_url)::text, sqlc.arg(source_type)::text, sqlc.arg(source_title)::text, sqlc.arg(source_url)::text, sqlc.arg(target_forms)::jsonb
 WHERE sqlc.narg(word_id)::bigint IS NULL OR EXISTS (SELECT 1 FROM words WHERE id = sqlc.narg(word_id))
 ON CONFLICT (user_id, nl) DO UPDATE SET
-    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type,
+    word_id = excluded.word_id, en = excluded.en, zh = excluded.zh, audio_url = excluded.audio_url, source_type = excluded.source_type, source_title = excluded.source_title, source_url = excluded.source_url,
     target_forms = excluded.target_forms
 WHERE f.user_id = sqlc.arg(user_id)
-RETURNING id, word_id, nl, en, zh, audio_url, source_type, created_at, target_forms, (xmax = 0)::boolean AS created;
+RETURNING id, word_id, nl, en, zh, audio_url, source_type, source_title, source_url, created_at, target_forms, (xmax = 0)::boolean AS created;
 
 -- name: DeleteFavoriteExample :one
 DELETE FROM user_favorite_examples WHERE id = $1 AND user_id = $2 RETURNING id;
@@ -423,7 +423,7 @@ WHERE n.user_id = sqlc.arg(user_id)
 ORDER BY n.updated_at DESC, n.word_id LIMIT 10001;
 
 -- name: ExportSentences :many
-SELECT id, word_id, nl, en, zh, source_type, created_at
+SELECT id, word_id, nl, en, zh, source_type, source_title, source_url, created_at
 FROM user_favorite_examples WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC LIMIT 10001;
 

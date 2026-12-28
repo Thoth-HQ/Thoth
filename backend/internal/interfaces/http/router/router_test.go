@@ -24,6 +24,7 @@ import (
 	"thoth/backend/internal/application/account"
 	a "thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/studio"
 	"thoth/backend/internal/application/study"
 	d "thoth/backend/internal/domain/capture"
 	"thoth/backend/internal/domain/srs"
@@ -32,8 +33,10 @@ import (
 	"thoth/backend/internal/infra/persistence/account"
 	captures "thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/dictionary"
+	"thoth/backend/internal/infra/persistence/studio"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
+	"thoth/backend/internal/infra/studio"
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/http/account"
 	dto "thoth/backend/internal/interfaces/http/capture"
@@ -83,6 +86,11 @@ func startWithPool(t *testing.T, allow bool, pool *pgxpool.Pool) client {
 
 func startWithCaptures(t *testing.T, allow bool, pool *pgxpool.Pool, service *a.Service) client {
 	t.Helper()
+	return startWithServices(t, allow, pool, service, infrastudio.NewClient())
+}
+
+func startWithServices(t *testing.T, allow bool, pool *pgxpool.Pool, service *a.Service, fetch applicationstudio.Fetcher) client {
+	t.Helper()
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	check(t, err)
 	tokens := infrasecurity.NewJWTManager(rand.Text(), 7*24*time.Hour)
@@ -90,7 +98,8 @@ func startWithCaptures(t *testing.T, allow bool, pool *pgxpool.Pool, service *a.
 	packsDir := t.TempDir()
 	study := applicationstudy.New(infrastudy.NewCatalog(pool, packsDir), infrastudy.NewProgress(pool), domainsrs.New(), loc)
 	dictionary := applicationdictionary.New(infradictionary.New(pool), infratts.NewLocalAudioStore(t.TempDir()), infratts.NoopProvider{})
-	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary)
+	studio := applicationstudio.New(infrapersistencestudio.New(pool), fetch, infrastudio.NewCache(), false)
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, studio)
 	if service != nil {
 		router = interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, service)
 	}

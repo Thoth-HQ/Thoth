@@ -33,20 +33,25 @@ type DictPOSEntry struct {
 }
 
 type Entry struct {
-	IsFavorite   *bool
-	Query        string
-	Lemma        string
-	InWords      bool
-	WordID       *int64
-	Article      *string
-	Plural       *string
-	IPA          *string
-	Pos          *string
-	Poses        []string
-	Senses       []WordSense
-	Entries      []DictPOSEntry
-	AudioURL     string
-	Alternatives []string
+	Auxiliary, Separable string
+	Conjugation          *Conjugation
+	Degrees              *Degrees
+	Collocations         []string
+	RelatedLemmas        []RelatedLemma
+	IsFavorite           *bool
+	Query                string
+	Lemma                string
+	InWords              bool
+	WordID               *int64
+	Article              *string
+	Plural               *string
+	IPA                  *string
+	Pos                  *string
+	Poses                []string
+	Senses               []WordSense
+	Entries              []DictPOSEntry
+	AudioURL             string
+	Alternatives         []string
 }
 
 func NormalizeLookupQuery(rawToken string) (primary, fallback string, err error) {
@@ -113,4 +118,12 @@ func ValidateSearchLimit(raw string) (int, error) {
 		return 0, ErrInvalidInput
 	}
 	return n, nil
+}
+
+type Conjugation struct{ PresentSG, PastSG, PastPL, PastParticiple string }
+type Degrees struct{ Comparative, Superlative string }
+type RelatedLemma struct {
+	Lemma, Pos string
+	Article    *string
+	Separable  string
 }

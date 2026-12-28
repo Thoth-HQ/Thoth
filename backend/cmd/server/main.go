@@ -22,6 +22,7 @@ import (
 	"thoth/backend/internal/application/capture"
 	"thoth/backend/internal/application/corpus"
 	"thoth/backend/internal/application/dictionary"
+	"thoth/backend/internal/application/studio"
 	"thoth/backend/internal/application/study"
 	"thoth/backend/internal/domain/srs"
 	"thoth/backend/internal/infra/capture"
@@ -34,8 +35,10 @@ import (
 	"thoth/backend/internal/infra/persistence/capture"
 	"thoth/backend/internal/infra/persistence/corpus"
 	"thoth/backend/internal/infra/persistence/dictionary"
+	"thoth/backend/internal/infra/persistence/studio"
 	"thoth/backend/internal/infra/persistence/study"
 	"thoth/backend/internal/infra/security"
+	"thoth/backend/internal/infra/studio"
 	"thoth/backend/internal/infra/tts"
 	"thoth/backend/internal/interfaces/cli"
 	"thoth/backend/internal/interfaces/http/router"
@@ -151,7 +154,14 @@ func run(ctx context.Context) error {
 		vision = infracapture.NewOpenAIVisionClient(cfg.VisionBaseURL, cfg.VisionAPIKey, cfg.VisionModel).WithMetrics(metrics)
 	}
 	captures := applicationcapture.New(infrapersistencecapture.New(pool), infracapture.SanitizeImage, vision, cfg.CaptureDailyLimit, cfg.Location)
-	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, logger, metrics)
+	studio := applicationstudio.New(infrapersistencestudio.New(pool), infrastudio.NewClient(), infrastudio.NewCache(), cfg.DemoMode)
+	if cfg.StudioSyncEnabled {
+		workerCtx, cancel := context.WithCancel(ctx)
+		var worker sync.WaitGroup
+		worker.Go(func() { studio.RunSync(workerCtx, cfg.StudioSyncInterval) })
+		defer func() { cancel(); worker.Wait() }()
+	}
+	router := interfaceshttprouter.NewRouter(pool, tokens, accounts, study, dictionary, corpus, captures, studio, logger, metrics)
 	if cfg.TrustCaddy {
 		router = middleware.ClientIPFromHeader("X-Real-IP")(router)
 	}

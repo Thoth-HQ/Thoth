@@ -13,7 +13,7 @@ WITH tokens AS NOT MATERIALIZED (
 ), matches AS (
     SELECT c.lemma, w.id AS word_id, COALESCE(w.article, de.article) AS article, w.plural,
            COALESCE(w.ipa, de.ipa) AS ipa, COALESCE(w.pos, de.pos) AS pos,
-           w.poses, w.senses, de.entries, COALESCE(w.audio_word_url, '') AS audio_url,
+           w.poses, w.senses, w.conjugations, w.collocations, w.morphology, de.entries, COALESCE(w.audio_word_url, '') AS audio_url,
            COALESCE(de.en_meaning, '') ~* '^(inflection|plural|past participle|present participle|comparative|superlative|diminutive|obsolete spelling|alternative form|archaic) of ' AS stub
     FROM candidates c
     LEFT JOIN words w USING (lemma)
@@ -29,7 +29,9 @@ WITH tokens AS NOT MATERIALIZED (
     ) AS rank
     FROM matches
 )
-SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, entries, audio_url,
+SELECT lemma, word_id, article, plural, ipa, pos, poses, senses, conjugations, collocations, morphology, entries, audio_url,
+       ARRAY(SELECT jsonb_build_object('lemma',r.lemma,'pos',r.pos,'article',r.article,'is_separable',r.conjugations->'is_separable')::text
+             FROM ranked r WHERE r.rank > 1 AND NOT r.stub ORDER BY r.rank LIMIT 3)::text[] AS related,
        ARRAY(SELECT r.lemma FROM ranked r WHERE r.rank > 1 AND NOT r.stub ORDER BY r.rank LIMIT 3)::text[] AS alternatives
 FROM ranked
 WHERE rank = 1;

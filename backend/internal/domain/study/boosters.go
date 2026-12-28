@@ -1,6 +1,7 @@
 package domainstudy
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -65,11 +66,11 @@ func NormalizeWordNote(raw string) (string, error) {
 }
 
 type FavoriteExampleInput struct {
-	WordID      *int64
-	NL, EN, ZH  string
-	AudioURL    *string
-	SourceType  string
-	TargetForms []string
+	WordID                             *int64
+	NL, EN, ZH                         string
+	AudioURL                           *string
+	SourceType, SourceTitle, SourceURL string
+	TargetForms                        []string
 }
 
 type FavoriteExample struct {
@@ -79,6 +80,16 @@ type FavoriteExample struct {
 }
 
 func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, error) {
+	in.SourceTitle, in.SourceURL = strings.TrimSpace(in.SourceTitle), strings.TrimSpace(in.SourceURL)
+	if !validText(in.SourceTitle, 200) || !validText(in.SourceURL, 500) {
+		return FavoriteExampleInput{}, ErrInvalidInput
+	}
+	if in.SourceURL != "" {
+		u, err := url.Parse(in.SourceURL)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return FavoriteExampleInput{}, ErrInvalidInput
+		}
+	}
 	in.ZH = strings.TrimSpace(in.ZH)
 	in.NL, in.EN = strings.TrimSpace(in.NL), strings.TrimSpace(in.EN)
 	if in.NL == "" || !validText(in.NL, 500) || !validText(in.EN, 500) || !validText(in.ZH, 500) || (in.WordID != nil && *in.WordID <= 0) {
@@ -99,7 +110,7 @@ func NormalizeFavoriteExample(in FavoriteExampleInput) (FavoriteExampleInput, er
 	switch in.SourceType {
 	case "":
 		in.SourceType = "word_example"
-	case "word_example", "corpus", "manual":
+	case "word_example", "corpus", "manual", "studio":
 	default:
 		return FavoriteExampleInput{}, ErrInvalidInput
 	}
